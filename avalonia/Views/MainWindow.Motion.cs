@@ -13,16 +13,17 @@ namespace S1mp1e.Views;
 
 public partial class MainWindow
 {
-    // Same 180 ms / cubic-out keyframe animation as the page cross-fade (Animation.RunAsync — property Transitions don't
-    // advance under the capture harness's clock), so every show/hide in the launcher reads as one motion system.
+    // Same keyframe animation as the page cross-fade (Animation.RunAsync — property Transitions don't advance under the
+    // capture harness's clock), so every show/hide reads as one motion system: iOS's content springs, blur-in 1.0 / 0.3
+    // to appear and blur-out 0.8 / 0.45 to go (the ms arguments are kept for the callers but no longer set the length).
     private const int FadeMs = 180;
     private readonly Dictionary<Control, System.Threading.CancellationTokenSource> _fades = new();
 
     private static System.Threading.Tasks.Task RunOpacity(Control c, double from, double to, int ms, System.Threading.CancellationToken ct)
         => new Animation
         {
-            Duration = TimeSpan.FromMilliseconds(ms),
-            Easing = to > from ? new CubicEaseOut() : new CubicEaseIn(),
+            Duration = S1mp1e.Controls.Ios.Duration(to > from ? S1mp1e.Controls.Ios.BlurIn : S1mp1e.Controls.Ios.BlurOut, true),
+            Easing = S1mp1e.Controls.Ios.Easing(to > from ? S1mp1e.Controls.Ios.BlurIn : S1mp1e.Controls.Ios.BlurOut, true),
             FillMode = FillMode.None,
             Children =
             {
@@ -74,7 +75,8 @@ public partial class MainWindow
     {
         b.Transitions ??= new Transitions();
         if (!b.Transitions.OfType<BrushTransition>().Any(t => t.Property == Border.BackgroundProperty))
-            b.Transitions.Add(new BrushTransition { Property = Border.BackgroundProperty, Duration = TimeSpan.FromMilliseconds(ms) });
+            b.Transitions.Add(new BrushTransition { Property = Border.BackgroundProperty,
+                Duration = S1mp1e.Controls.Ios.Duration(S1mp1e.Controls.Ios.Default, true), Easing = S1mp1e.Controls.Ios.Easing(S1mp1e.Controls.Ios.Default, true) });
     }
 
     /// <summary>Fade a list container back in after all its items were replaced, so new results don't snap in.</summary>

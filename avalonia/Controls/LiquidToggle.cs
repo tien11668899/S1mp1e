@@ -14,9 +14,10 @@ namespace S1mp1e.Controls;
 /// iOS-26 liquid-glass switch, the launcher twin of the in-game one. At rest the knob is a solid white pill;
 /// on toggle it slides across while turning into a REAL refracting liquid-glass lens — a <see cref="LiquidGlassSurface"/>
 /// that refracts and slightly magnifies the track (green/grey) behind it, with a rim highlight and a soft shadow —
-/// then settles back into the white pill at the other end. Matched to the user's iOS 26 recordings (button 深/淺,
-/// 快速/慢速): the track is a wide capsule (~2.27:1), the rest knob a 1.47:1 lozenge, and the lens a wider lozenge
-/// that stretches further the faster you flip it (fast toggle → more stretch), never ballooning.
+/// then settles back into the white pill at the other end. Geometry matched to the user's iOS 26 recordings (button
+/// 深/淺, 快速/慢速): the track is a wide capsule (~2.27:1), the rest knob a 1.47:1 lozenge. Motion = iOS 26's own
+/// DesignLibrary.Switch numbers (2026-11-09): knob scale keyframes 1.0 → 1.55 (0.27 s spring) → 1.0 (0.4 s linear),
+/// travel spring 0.3 s critically damped, lens lift 0.625 / 0.27 and unlift 0.7 / 0.5, track colour 0.25 s.
 ///
 /// Derives from ToggleButton so IsChecked + click-to-toggle + IsCheckedChanged keep working. The visual tree is
 /// built in code (OnApplyTemplate) into the template's PART_Root; the motion runs on GlassMotion springs stepped
@@ -33,15 +34,13 @@ public class LiquidToggle : ToggleButton
     private const double Inset = 2;
     private const double OffCX = TX0 + Inset + KW / 2;       // 27.5
     private const double OnCX = TX0 + TW - Inset - KW / 2;   // 46.5
-    // the lens is a symmetric BALLOON keyed to flip speed (sigma 0..1): a fast flick overhangs the track top &
-    // bottom (45×31 = 2.05×TH wide, 1.40×TH tall); a slow drag just fills it (30×23, no overhang). Measured.
-    private const double LensW = 45, LensH = 31;            // FAST peak (sigma = 1)
-    private const double LensWSlow = 30, LensHSlow = 23;    // SLOW peak (sigma = 0)
-    private const double TravelS = 0.199;                       // reference toggle fraction: critical k=1000 → Tune(0.199,0)
-    private const double MorphInS = 0.34, MorphInBounce = 0.38; // knob jelly: reference scale spring k=250 ζ0.6 ≈ Tune(0.397,0.4)
-    private const double MorphOutS = 0.255;                     // ~3× slower settle back to the pill
-    private const double SpeedFull = 55.0;
-    private const double HoldSigma = 0.6;                   // a press-and-hold swells the knob to ~60% of a full flick                  // knob px/s that reads as a full-speed flick (sigma = 1)
+    // iOS 26 DesignLibrary.Switch (user 2026-11-09: 「參數要一樣」): every flip runs the knob's keyframe track — spring
+    // to 1.55x for 0.27 s (Spring(duration 0.5, bounce 0)), then linear back to 1.0x over 0.4 s (Ios.SwitchKnobScale), the
+    // same in both axes (29x19 -> 45x29.5, which is what the recordings measured as the fast-flick peak). The knob turns
+    // to clear glass on the lens lift spring (0.625 / 0.27) and frosts back to the white pill on the unlift spring
+    // (0.7 / 0.5) once the keyframes head down. Travel: response 0.47, damping 1. Track colour: the 0.25 s quick spring.
+    // Finger down (before ToggleButton flips on release): the white knob swells 1.12x on the flex tracking spring.
+    private const double PressGrow = 1.12;
 
     private static readonly Color OnColor = Color.FromRgb(0x34, 0xC7, 0x59);
 
@@ -53,11 +52,14 @@ public class LiquidToggle : ToggleButton
     private Color _offColor = Color.FromRgb(0x55, 0x55, 0x5A);
 
     private readonly GlassMotion.Clock _clock = new();
-    private readonly GlassMotion.Spring _travel = new(TravelS, 0);                 // 0 = OFF pos, 1 = ON pos
-    private readonly GlassMotion.Spring _lift = new(MorphInS, 0);                  // 0 = white pill, 1 = glass lens
+    private readonly GlassMotion.Spring _travel = new(Ios.SwitchTravel, 0);           // 0 = OFF pos, 1 = ON pos
+    private readonly GlassMotion.Spring _lift = new(Ios.LensLift, 0);                 // 0 = white pill, 1 = glass lens
+    private readonly GlassMotion.Spring _press = new(Ios.FlexSmall.Tracking, 0);      // 0 = rest, 1 = held swell
+    private readonly GlassMotion.Spring _fill = new(Ios.Quick, 0);                    // track colour 0 = off .. 1 = on
 
     private bool _lifted, _held, _frameRequested;
-    private double _lastCX = double.NaN, _speed, _sigma;
+    private long _kfStart;                 // knob keyframe clock (Stopwatch ticks; 0 = idle)
+    private double _kfFrom = 1;            // knob scale when the current keyframe run started
 
     public LiquidToggle() => ClipToBounds = false;
 
@@ -92,6 +94,7 @@ public class LiquidToggle : ToggleButton
         _root.Children.Add(pillHost);
 
         _travel.Snap(IsChecked == true ? 1 : 0);
+        _fill.Snap(IsChecked == true ? 1 : 0);
         ApplyTheme();
         ActualThemeVariantChanged += (_, _) => ApplyTheme();
         Kick();
@@ -102,9 +105,10 @@ public class LiquidToggle : ToggleButton
         base.OnPropertyChanged(change);
         if (change.Property == IsCheckedProperty && _root is not null)
         {
-            _travel.Retarget(IsChecked == true ? 1 : 0);
+            _travel.Use(Ios.SwitchTravel).Retarget(IsChecked == true ? 1 : 0);
             _lifted = true;
-            _lift.Tune(MorphInS, MorphInBounce).Retarget(1);
+            _lift.Use(Ios.LensLift).Retarget(1);
+            StartKeyframes();
             Kick();
         }
     }
@@ -113,9 +117,7 @@ public class LiquidToggle : ToggleButton
     {
         base.OnPointerPressed(e);
         if (_root is null || !e.GetCurrentPoint(this).Properties.IsLeftButtonPressed) return;
-        _held = true;
-        _lifted = true;
-        _lift.Tune(MorphInS, MorphInBounce).Retarget(1);
+        _held = true;                // the white knob swells (flex tracking spring); the flip comes on release
         Kick();
     }
 
@@ -213,6 +215,22 @@ public class LiquidToggle : ToggleButton
         Kick();
     }
 
+    /// <summary>The knob's keyframed scale right now (1 when idle).</summary>
+    private double KnobScale()
+    {
+        if (_kfStart == 0) return 1;
+        double t = (System.Diagnostics.Stopwatch.GetTimestamp() - _kfStart) / (double)System.Diagnostics.Stopwatch.Frequency;
+        if (t >= Ios.SwitchKnobUpS + Ios.SwitchKnobDownS) { _kfStart = 0; return 1; }
+        return Ios.SwitchKnobScale(_kfFrom, t);
+    }
+
+    /// <summary>A flip: the keyframe track starts from wherever the knob's scale is now.</summary>
+    private void StartKeyframes()
+    {
+        _kfFrom = KnobScale();
+        _kfStart = System.Diagnostics.Stopwatch.GetTimestamp();
+    }
+
     private void Tick()
     {
         if (_root is null || _track is null) return;
@@ -221,48 +239,38 @@ public class LiquidToggle : ToggleButton
         _travel.Settle(0.0002);
         double cx = OffCX + (OnCX - OffCX) * _travel.X;
 
-        // lens forms on the flick, then reverts once the knob has essentially arrived
-        bool arrived = Math.Abs(_travel.Target - _travel.X) < 0.05 && Math.Abs(_travel.V) < 0.5;
-        if (_lifted && arrived && !_held) { _lifted = false; _lift.Tune(MorphOutS, 0).Retarget(0); }
+        // the lens frosts back into the white pill once the keyframes head down (not while the finger is down)
+        double kt = _kfStart == 0 ? double.MaxValue
+            : (System.Diagnostics.Stopwatch.GetTimestamp() - _kfStart) / (double)System.Diagnostics.Stopwatch.Frequency;
+        if (_lifted && !_held && kt >= Ios.SwitchKnobUpS) { _lifted = false; _lift.Use(Ios.LensUnlift).Retarget(0); }
         _lift.Update(dt);
         _lift.Settle(0.002);
         double L = GlassMotion.Clamp01(_lift.X);
-        double Lraw = _lift.X;   // unclamped: lets the balloon overshoot past full size → the knob jelly-bounce
+        // finger down: flex tracking spring toward the swell; let go: the flex release spring (a little jelly)
+        _press.Use(_held ? Ios.FlexSmall.Tracking : Ios.FlexSmall.Scale).Retarget(_held ? 1 : 0).Update(dt);
+        _press.Settle(0.002);
+        _fill.Retarget(_travel.Target).Update(dt);
+        _fill.Settle(0.001);
+        double ks = KnobScale();
 
-        if (!double.IsNaN(_lastCX) && dt > 0)
-            _speed += (Math.Abs(cx - _lastCX) / dt - _speed) * GlassMotion.Ema(dt, GlassMotion.SpeedTauS);
-        _lastCX = cx;
-        // flip speed → sigma (0 = slow drag, 1 = fast flick; a click reads ~1). Hold the peak across the lift so the
-        // balloon reflects how hard it was flipped, not the knob's speed at the instant it arrives.
-        if (L > 0.02) _sigma = Math.Max(_sigma, GlassMotion.Clamp01(_speed / SpeedFull));
-        else _sigma = 0;
-        if (_held) _sigma = Math.Max(_sigma, HoldSigma);   // finger down: a held swell
-
-        double travel01 = GlassMotion.Clamp01(_travel.X);
-        PlaceKnob(cx, L, Lraw, _sigma);
-        _track.Background = new SolidColorBrush(Lerp(_offColor, OnColor, travel01));
+        PlaceKnob(cx, L, ks * (1 + (PressGrow - 1) * Math.Max(-0.5, _press.X) * (1 - L)));
+        double on = GlassMotion.Clamp01(_fill.X);
+        _track.Background = new SolidColorBrush(Lerp(_offColor, OnColor, on));
         if (_pill is not null)   // the solid pill picks up a pale-green cast toward the ON end
-            _pill.Background = new SolidColorBrush(Lerp(Color.FromRgb(0xFF, 0xFF, 0xFF), Color.FromRgb(0xEA, 0xF7, 0xEF), travel01));
+            _pill.Background = new SolidColorBrush(Lerp(Color.FromRgb(0xFF, 0xFF, 0xFF), Color.FromRgb(0xEA, 0xF7, 0xEF), on));
 
-        bool moving = _held || _lifted || _lift.X != 0 || Math.Abs(_travel.X - _travel.Target) > 1e-3
-                      || Math.Abs(_travel.V) > 1e-3 || _speed > 0.5;
+        bool moving = _held || _lifted || _lift.X != 0 || _kfStart != 0 || Math.Abs(_travel.X - _travel.Target) > 1e-3
+                      || Math.Abs(_travel.V) > 1e-3 || _press.X != 0 || Math.Abs(_fill.X - _fill.Target) > 1e-3;
         if (moving) ScheduleFrame();
-        else { _speed = 0; _lastCX = double.NaN; _clock.Reset(); }
+        else _clock.Reset();
     }
 
-    private void PlaceKnob(double cx, double L, double Lraw, double sigma)
+    /// <param name="scale">the knob's size relative to the rest pill (keyframes x press swell)</param>
+    private void PlaceKnob(double cx, double L, double scale)
     {
-        // peak lens blends slow↔fast by flip speed; the balloon grows in BOTH axes, so a fast flick overhangs the
-        // track top & bottom (h → 1.40×TH) while a slow drag just fills it (h → 1.05×TH, no overhang).
-        double pw = LensWSlow + (LensW - LensWSlow) * sigma;
-        double ph = LensHSlow + (LensH - LensHSlow) * sigma;
-        // Size follows the (bouncy) morph spring UNCLAMPED so it overshoots past full size then settles — the knob
-        // jelly-bounce. Width overshoots more than height (reference scaleX bounce 0.4 > scaleY 0.3): X is springier.
-        double Ls = Math.Max(0, Lraw);
-        double over = Ls - L;                          // the overshoot/undershoot beyond the clamped fill
-        double w = KW + (pw - KW) * (L + over);        // full anisotropy on width
-        double h = KH + (ph - KH) * (L + over * 0.55); // damped anisotropy on height
-        double cr = h / 2 * (1 - 0.10 * L * sigma);    // slightly rectangular at the fast peak, capsule at rest
+        double w = KW * scale;
+        double h = KH * scale;
+        double cr = h / 2 * (1 - 0.10 * L);           // slightly rectangular while lifted, capsule at rest
         double left = cx - w / 2, top = CY - h / 2;
 
         bool showLens = L > 0.004;

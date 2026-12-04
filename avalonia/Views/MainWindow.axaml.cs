@@ -27,6 +27,7 @@ using System.Collections.ObjectModel;
 using System.IO;
 using System.Threading;
 using System.Threading.Tasks;
+using Ios = S1mp1e.Controls.Ios;
 
 namespace S1mp1e.Views;
 
@@ -170,6 +171,7 @@ public partial class MainWindow : Window
 
     public MainWindow()
     {
+        S1mp1e.Controls.FlexPress.Install();   // iOS flex press (lift + jelly) for every launcher button
         InitializeComponent();
 
         // App / taskbar icon and the sidebar brand mark follow the light / dark theme.
@@ -177,22 +179,23 @@ public partial class MainWindow : Window
         // Code-built chips hold brush instances, not resource references: repaint them for the new variant.
         ActualThemeVariantChanged += (_, _) => { ApplyBrandIcons(); StyleCategoryChips(); StyleGameTabs(); RefreshFilterChipStyles(); };
 
-        // Smooth morph/slide for the liquid-glass selection pill.
+        // The liquid-glass selection pill moves like iOS 26's tab-bar selection (damping 0.9, response 0.4).
         SelPill.Transitions = new Transitions
         {
             new DoubleTransition
             {
                 Property = Canvas.TopProperty,
-                Duration = TimeSpan.FromMilliseconds(340),
-                Easing = new CubicEaseOut()
+                Duration = Ios.Duration(Ios.TabSelect),
+                Easing = Ios.Easing(Ios.TabSelect)
             }
         };
 
         // Sidebar hover highlight: quick slide between rows + a fade on enter/leave.
         HoverPill.Transitions = new Transitions
         {
-            new DoubleTransition { Property = Canvas.TopProperty, Duration = TimeSpan.FromMilliseconds(200), Easing = new CubicEaseOut() },
-            new DoubleTransition { Property = OpacityProperty,    Duration = TimeSpan.FromMilliseconds(140), Easing = new CubicEaseOut() },
+            // follows the pointer on the tab bar's tracking spring (0.85 / 0.2); fades on UIKit's default spring
+            new DoubleTransition { Property = Canvas.TopProperty, Duration = Ios.Duration(Ios.TabTrack), Easing = Ios.Easing(Ios.TabTrack) },
+            new DoubleTransition { Property = OpacityProperty,    Duration = Ios.Duration(Ios.Default, true), Easing = Ios.Easing(Ios.Default, true) },
         };
 
         Opened += (_, _) =>
@@ -330,7 +333,7 @@ public partial class MainWindow : Window
 
             var fadeOut = new Animation
             {
-                Duration = dur, Easing = easeIn, FillMode = FillMode.Forward,
+                Duration = Ios.Duration(Ios.BlurOut, true), Easing = Ios.Easing(Ios.BlurOut, true), FillMode = FillMode.Forward,   // iOS content blur-out (0.8 / 0.45)
                 Children = {
                     new KeyFrame { Cue = new Cue(0d), Setters = { new Setter(OpacityProperty, 1d) } },
                     new KeyFrame { Cue = new Cue(1d), Setters = { new Setter(OpacityProperty, 0d) } },
@@ -348,7 +351,7 @@ public partial class MainWindow : Window
             newPage.IsVisible = true;
             var fadeIn = new Animation
             {
-                Duration = dur, Easing = easeOut, FillMode = FillMode.Forward,
+                Duration = Ios.Duration(Ios.BlurIn, true), Easing = Ios.Easing(Ios.BlurIn, true), FillMode = FillMode.Forward,   // iOS content blur-in (1.0 / 0.3)
                 Children = {
                     new KeyFrame { Cue = new Cue(0d), Setters = { new Setter(OpacityProperty, 0d) } },
                     new KeyFrame { Cue = new Cue(1d), Setters = { new Setter(OpacityProperty, 1d) } },
@@ -746,6 +749,7 @@ public partial class MainWindow : Window
         => ShowMenuFor(anchor, items, selected, disabled: null, onPick, padRight);
     private void ShowMenuFor(Control anchor, string[] items, int selected, bool[]? disabled, Action<int> onPick, double padRight = 0)
     {
+        S1mp1e.Controls.FlexPress.Exclude(anchor);   // menu anchors keep the measured iOS menu choreography: no press lift
         bool IsDisabled(int i) => disabled is not null && i < disabled.Length && disabled[i];
         // Two paradigms behind one flag: a GlassSelect value picker is a PULL-DOWN (covers the value, non-modal, no scrim);
         // anything else (account chip, +, skin, download) is an iOS CONTEXT MENU (emerges beside the anchor, modal scrim).
@@ -802,10 +806,12 @@ public partial class MainWindow : Window
         _menuRowPitch = rowPitch;
         // Panel corner + the concentric capsule inset are both fixed now that the row pitch is known (both depend only on the
         // menu KIND and the pitch). _menuRadius is the nominal panel corner; the panel is DRAWN as a squircle of semi-axis
-        // a = 1.31 * _menuRadius (see ApplyMenuFrame), so for the capsule (a full-height stadium, corner = pitch/2) to nest
+        // a = 1.31 * _menuRadius (see ApplyMenuMorph), so for the capsule (a full-height stadium, corner = pitch/2) to nest
         // concentrically the uniform gap is a - pitch/2. Applied identically to value pickers and context menus.
-        _menuRadius = contextMenu ? CtxCornerRadius : MenuPanelRadius;   // context menus round more (iOS ~0.13*width); pull-downs keep the card corner
-        _capInset = Math.Max(4.0, 1.31 * _menuRadius - rowPitch / 2.0);
+        // iOS 26 menu platter metrics (_UIContextMenu glass menu, read from the iOS image): corner 32 pt, drawn as a plain
+        // rounded rectangle (user 2026-11-09 「版本打開後的形狀超醜」: the old height-scaled squircle read as a pill).
+        _menuRadius = MenuCornerIos;
+        _capInset = Math.Max(4.0, _menuRadius - rowPitch / 2.0);
         _menuScrolling = false;
         double viewportH = 0;
         if (fades)
@@ -856,7 +862,7 @@ public partial class MainWindow : Window
         double h = ds.Height;
         // width follows the content: each row already carries the iOS side padding (check gutter + generous right space);
         // never narrower than the trigger it grows out of
-        double w = Math.Max(ds.Width, anchor.Bounds.Width);
+        double w = Math.Max(MenuMinWidthIos, Math.Max(ds.Width, anchor.Bounds.Width));   // iOS menus are never narrower than 250 pt
 
         var pr = anchor.TranslatePoint(new Point(anchor.Bounds.Width, anchor.Bounds.Height), OverlayHost)
                  ?? new Point(0, 0);
@@ -897,39 +903,17 @@ public partial class MainWindow : Window
         _btnCX = pr.X - anchor.Bounds.Width / 2;
         _btnW = anchor.Bounds.Width;
         _menuFlipUp = flipUp;
-        if (fades)
-        {
-            // Pull-down: the seed = the anchor's own box, lying INSIDE the final rect (top and right barely move) — the value
-            // balloons in place. Origin top-right (set in AnimateMenu).
-            _seedR = Math.Min(right, anchorRight);
-            _seedL = Math.Max(_menuLeft, Math.Min(_seedR - 24, pt.X));
-            _seedT = Math.Max(_menuTop, pt.Y);
-            _seedB = Math.Min(_menuTop + h, Math.Max(_seedT + 12, pr.Y));
-        }
-        else
-        {
-            // Context menu (iOS 26 "emerge from anchor"): the panel is a UNIFORM scale about its pinned corner (top-left when
-            // growing down, bottom-left when flipped up) — both axes scale by the SAME factor, the pinned edges never move.
-            // Verified by a gradient-edge re-measure of 下拉深 (2).mp4: width% == height% at every open frame (the earlier
-            // brightness-diff re-measure's "near-full-width, height-only grow" was a detector artifact where the menu grey
-            // equals the scrimmed wallpaper and only the low-contrast top is missed). Seed a small WIDE nub (spec §2:
-            // iOS's first frame is a rounded RECT ~0.28 w x 0.12 h, not a point) so the emergence reads as iOS's does and the
-            // blob is first-visible ~1 frame in (with the phase-seed in SetupMenuAnim). The floors are small so the diluted
-            // overshoot / fitted spring stay within tolerance.
-            double seedW = (ActualThemeVariant == Avalonia.Styling.ThemeVariant.Dark ? CtxSeedWDark : CtxSeedWLight);
-            _seedL = _menuLeft;
-            _seedR = _menuLeft + seedW * w;
-            if (flipUp) { _seedB = _menuTop + h; _seedT = _seedB - CtxSeedH * h; }   // flipped: pinned bottom-left, grows up
-            else        { _seedT = _menuTop;     _seedB = _seedT + CtxSeedH * h; }   // pinned top-left, grows down + right
-        }
+        // iOS 26 button -> menu morph: the trigger's own box is the second glass shape (PrepareMorphTrigger, below).
         // Backdrop scrim floor (spec §7/§13.1): the account switcher is fully modal; the small +/skin/download popups dim
         // lightly; pull-downs are non-modal and get NO scrim (defining difference from the context menu).
         bool darkNow = ActualThemeVariant == Avalonia.Styling.ThemeVariant.Dark;
         _scrimLevel = fades ? 0
             : ReferenceEquals(anchor, AccountChip) ? (darkNow ? 0.53 : 0.22)   // dark floor 1-0.53=0.47 ~= iOS 0.481
             : (darkNow ? 0.16 : 0.13);
-        // Keep the pressed anchor lit above the scrim: paint a full-brightness clone into the overlay (spec §6/§13.10).
-        if (contextMenu) SetupAnchorClone(anchor, pt, flipUp); else HideAnchorClone();
+        // iOS 26: the trigger is absorbed into the glass. Its copy is drawn by the morph (inside both shapes, above the dim)
+        // and the live trigger is hidden until the menu has closed back into it.
+        PrepareMorphTrigger(anchor);
+        _ = pt; _ = flipUp;
         // lay the items out at their FINAL size once; the clip reveals them as the glass grows
         // top/bottom padding = _capInset (symmetric both ways of flip) so the top-row and bottom-row selection capsules sit
         // the SAME gap from the panel edge as the left/right sides — the capsule corner stays concentric with the panel's.
@@ -950,20 +934,13 @@ public partial class MainWindow : Window
         _menuAnchor = anchor;
         _anchorFades = anchor is S1mp1e.Controls.GlassSelect;
         _anchorGen++;   // stops a value-return tail still running on this trigger
-        // The backdrop below is frozen with ONE capture taken right now — before the trigger's value text has faded — so the
-        // glass kept refracting a blurred copy of the trigger's own blue "26.2 ⌃⌄" for the whole morph (the "blue text
-        // behind the menu" the user reported). iOS's glass never shows its own trigger's text: keep the trigger out of the
-        // capture while the menu owns it; RestoreAnchor / FinishAnchorReturn put it back.
-        if (_anchorFades) LiquidGlassAvaloniaUI.LiquidGlassBackdrop.SetIsExcludedFromCapture(anchor, true);
+        // The backdrop below is frozen with ONE capture taken right now; the trigger is already out of it (PrepareMorphTrigger):
+        // iOS's glass never shows its own trigger's text.
 
         // Freeze the backdrop for the morph: ONE capture whose clip already covers the FINAL menu (plus its overshoot), then
         // no re-captures while the glass grows — otherwise every growth frame re-rasterises the window (the jank).
-        if (TopLevel.GetTopLevel(this) is { } tlv)
-        {
-            var o = OverlayHost.TranslatePoint(new Point(_menuLeft, _menuTop), tlv) ?? new Point(_menuLeft, _menuTop);
-            LiquidGlassAvaloniaUI.LiquidGlassBackdrop.FreezeForAnimation(MenuGlass,
-                new Rect(o.X - 0.06 * _menuW, o.Y - (_menuFlipUp ? 0.14 * _menuH : 0), _menuW * 1.12, _menuH * 1.14));
-        }
+        FreezeMenuBackdrop();
+        _mmFresh = true;   // the next SetupMenuAnim(open) starts from this trigger's closed state
         // In capture mode the harness drives the animation on a virtual clock; don't start the live RAF loop here.
         if (!_captureMode) AnimateMenu(open: true);
     }
@@ -1023,6 +1000,19 @@ public partial class MainWindow : Window
         AnchorClone.IsVisible = false;
         AnchorClone.Background = null;
         AnchorClone.RenderTransform = null;
+        if (_morphTrigger is not null)
+        {
+            _morphTrigger.SetValue(OpacityProperty, 1.0, Avalonia.Data.BindingPriority.Animation);
+            Avalonia.Media.TextOptions.SetTextRenderingMode(_morphTrigger, Avalonia.Media.TextRenderingMode.Unspecified);
+            LiquidGlassAvaloniaUI.LiquidGlassBackdrop.SetIsExcludedFromCapture(_morphTrigger, false);
+            _morphTrigger = null;
+        }
+        MorphBtnClip.IsVisible = false;
+        MorphBtnLabel.Background = null;
+        MorphMenuLabel.Background = null;
+        MorphMenuLabel.Opacity = 0;
+        MenuGlass.MorphEnabled = false;
+        MenuGlass.MaterialAmount = 1;
         if (_clonedAnchor is not null)
         {
             // Restore at the SAME (Animation) priority we hid it at, so it wins over any Forward-filled value still sitting
@@ -1048,7 +1038,7 @@ public partial class MainWindow : Window
                 // Skin gallery has no origin — plain fade-out is fine.
                 var fade = new Animation
                 {
-                    Duration = TimeSpan.FromMilliseconds(160), Easing = new CubicEaseIn(),
+                    Duration = Ios.Duration(Ios.BlurOut, true), Easing = Ios.Easing(Ios.BlurOut, true),
                     FillMode = FillMode.Forward,
                     Children = {
                         new KeyFrame { Cue = new Cue(0d), Setters = { new Setter(OpacityProperty, 1d) } },
@@ -1061,6 +1051,7 @@ public partial class MainWindow : Window
             else
             {
                 menuClose = true;
+                // iOS: the trigger's label comes back inside the trigger shape WHILE the menu shrinks into it (the morph)
                 if (!await AnimateMenu(open: false)) return;   // a newer menu took over: leave the overlay up
             }
         }
@@ -1069,12 +1060,7 @@ public partial class MainWindow : Window
         MenuScrim.Opacity = 0;
         HideAnchorClone();
         LiquidGlassAvaloniaUI.LiquidGlassBackdrop.Unfreeze(MenuGlass);
-        if (menuClose && _menuAnchor is not null)
-        {
-            // the value text re-forms in place — blurred, then sharp — a beat after the glass has gone
-            if (_anchorFades) StartAnchorReturn(_menuAnchor);
-            else RestoreAnchor(_menuAnchor);
-        }
+        if (menuClose && _menuAnchor is not null) RestoreAnchor(_menuAnchor);   // the morph's copy has handed back to it
     }
 
     private void OnMenuDismiss(object? sender, PointerPressedEventArgs e) => CloseGlassMenu();
@@ -1100,11 +1086,12 @@ public partial class MainWindow : Window
     }
 
     private double _menuLeft, _menuTop, _menuW, _menuH, _btnCX, _btnW;
-    private double _seedL, _seedT, _seedR, _seedB;   // the trigger box the menu grows out of / collapses into
     private int _menuAnimGen;               // a newer open/close supersedes a running animation
     private const double MenuCellW = 106;          // version-grid cell width (3 columns)
     private readonly System.Collections.Generic.List<TextBlock> _menuCellLabels = new();   // grid-cell labels, index == item
     private const double MenuPanelRadius = 20;   // unified with the launcher's cards/sheets; drawn as a continuous (squircle) corner (iOS 26 ~0.13*width; a = 1.31*R)
+    /// <summary>iOS 26 glass menu: corner radius 32 pt (plain rounded rect) and minimum width 250 pt.</summary>
+    private const double MenuCornerIos = 32 * 1.0, MenuMinWidthIos = 250 * 1.0;
     private double _menuRadius = MenuPanelRadius;
 
     // ---- iOS 26 context-menu scale (spec §8/§11): every size is 1 DIP = 1 iOS pt, held in ONE knob so it can be
@@ -1161,10 +1148,6 @@ public partial class MainWindow : Window
     // ---- backdrop-scrim + context-menu animation state (shared by the live RAF loop and the capture pump) ----
     private double _scrimLevel;             // the floor this menu's scrim dims to (0 = non-modal pull-down: no scrim)
     private double _scrimFrom;              // scrim opacity captured at close-start, so the un-dim can outlast the shape
-    private S1mp1e.Controls.GlassMotion.Spring? _mSw, _mSh;   // the open springs for the running animation
-    private bool _mOpen, _mDark;
-    private double _mCloseW, _mCloseH, _mFadeT, _mFadeP, _mScrimCloseDur;
-    private Control? _mFadeAnchor;          // the anchor whose value the glass absorbs (fades path only)
     private readonly Avalonia.Media.BlurEffect _anchorBlur = new() { Radius = 0 };
     // ---- pull-down trigger-text RETURN (spec IOS26_PULLDOWN_SPEC §3b): after the glass collapses, the grey value text
     // re-forms and springs back on a HIGH-DAMPING spring (response ~0.47, dampingFraction ~0.80), blurred-then-sharp, and
@@ -1396,23 +1379,21 @@ public partial class MainWindow : Window
         public Avalonia.Media.BlurEffect Blur { get; } = new() { Radius = 0 };
     }
 
-    // iOS-26 pop-up menu, fitted to the user's 下拉深 / 下拉淺 clips (all open/close repeats tracked frame by frame
-    // with two independent methods and a re-measure; geometry and timing are the same in both themes):
-    // OPEN — the value box balloons into glass; left+right ride a width spring (zeta 0.72, measured left-edge peak
-    //   ~195 ms, +3.5%), top+bottom a height spring (zeta 0.56, measured bottom peak 84 ms, +11-12%, one overshoot,
-    //   no ringing); it holds a capsule until ~150 ms and sharpens by ~340 ms; opacity is full by ~140 ms. The value text
-    //   blurs in place and is gone within ~50 ms; the rows appear as blurred, lens-magnified ghosts — middle, top,
-    //   bottom — and sharpen in place; the ✓ lands last (~+125 ms after the first row).
-    // CLOSE — fast and monotonic, not a mirror: the glass fades at once (linear) while the shape collapses into the
-    //   trigger (u^1.5; ~75 ms dark / ~50 ms light), rows blur out bottom-first within ~40 ms, and the value text
-    //   re-forms blurred-to-sharp a beat later (StartAnchorReturn).
+    // iOS 26 button -> menu, MEASURED live in iOS 26 (user 2026-11-15: 「選單動畫的字體形狀變形模糊等等我都要和apple一樣」 then
+    // 「先把這次的菜單用在啟動器」; numbers in Ios.Menu*, model in C:\ios26pm\logs\glass-live-values.md):
+    // TWO glass shapes merged in one SDF — the TRIGGER's box (a capsule) shrinking to a disc of its height and then to a
+    // 0.25 dot that ends inside the menu, and the MENU growing out of a 14 pt disc at the trigger's centre (a W-wide box
+    // whose height goes W -> H, scaled 14/W -> 1, corner min(h/2, R)). Both contents cross-fade inside BOTH shapes on the
+    // main progress p: the menu's rows fade in un-blurring (4 pt), the trigger's label fades out blurring, and inside the
+    // menu shape that label is stretched to the menu's width. The glass material grows with p (the trigger has no glass).
+    // The merge radius (iOS CASDFLayer gaussianRadius) rises to 20 pt as the shapes start to move and falls once they land.
+    // Every value is a closed-form spring response from the state at the start (interrupting = starting from where it is).
     // Driven from animation-frame callbacks, never from Render. Returns false if a newer open/close took over.
     // The per-frame math lives in MenuTick so BOTH the live loop here and the deterministic capture pump run identically.
     private System.Threading.Tasks.Task<bool> AnimateMenu(bool open)
     {
         int gen = SetupMenuAnim(open);
         var done = new System.Threading.Tasks.TaskCompletionSource<bool>();
-        var clock = new S1mp1e.Controls.GlassMotion.Clock();
         long t0 = NowMs();
         var top = TopLevel.GetTopLevel(this);
 
@@ -1420,8 +1401,7 @@ public partial class MainWindow : Window
         {
             if (gen != _menuAnimGen) { done.TrySetResult(false); return; }
             double t = (NowMs() - t0) / 1000.0;
-            double dt = clock.Tick();
-            if (MenuTick(t, dt))
+            if (MenuTick(t, 0))
             {
                 if (open) FinishMenuAnim();
                 done.TrySetResult(true);
@@ -1432,259 +1412,175 @@ public partial class MainWindow : Window
 
         if (top is null)
         {
-            ApplyMenuFrame(open ? 1 : 0, open ? 1 : 0, open ? 1 : 0, open ? 1 : 0, 1, 1.05);
-            foreach (var r in _menuRows) SetMenuRow(r, open ? 1 : 0, 0);
-            MenuScrim.Opacity = open ? _scrimLevel : 0;
+            _mm = open ? MorphOpenState() : MorphClosedState();
+            if (open) FinishMenuAnim(); else ApplyMenuMorph(_mm);
             done.TrySetResult(true);
         }
         else Frame();   // the first frame lays down the seed state synchronously
         return done.Task;
     }
 
-    /// <summary>Build the springs and per-run state for one open/close; used by both the live loop and the capture pump.
-    /// Split "drop-then-widen" springs for the PULL-DOWN (matched to 下拉深/下拉淺); ONE uniform spring for both axes on the
-    /// CONTEXT-MENU path (spec §3: response 0.28 s, dampingFraction 0.78 -> Tune(0.28, 0.22)).</summary>
+    // ---- the morph state: p = main progress; menu shape S (scale), H (unscaled height), Cx/Cy (centre), R (unscaled corner
+    // before the h/2 cap); trigger shape Bw (unscaled width; its height is the trigger's), Bs (scale), Bx/By (centre);
+    // G = merge radius (DIP). Overlay (OverlayHost) coordinates. ----
+    private struct MorphState
+    {
+        public double P, S, H, Cx, Cy, R, Bw, Bs, Bx, By, G;
+    }
+    private MorphState _mm, _mmFrom;
+    private bool _mmOpen, _mmFresh, _mmSettledOpen;
+    private double _trigCx, _trigCy, _trigW = 1, _trigH = 1;   // the trigger's box (its centre and size)
+    private Control? _morphTrigger;                             // the live trigger, hidden while the morph draws its copy
+    private readonly Avalonia.Media.BlurEffect _morphContentBlur = new() { Radius = 0 };
+    private readonly Avalonia.Media.BlurEffect _morphMenuLabelBlur = new() { Radius = 0 };
+    private readonly Avalonia.Media.BlurEffect _morphBtnLabelBlur = new() { Radius = 0 };
+
+    private double MorphDotX() => Math.Clamp(_trigCx + Ios.MenuDotRightOfCentre * _trigW, _menuLeft + 12, _menuLeft + _menuW - 12);
+
+    /// <summary>Closed: the menu is a 14 pt disc at the trigger's centre (hidden inside it), the trigger is itself.</summary>
+    private MorphState MorphClosedState() => new()
+    {
+        P = 0, S = Ios.MenuDiscPt / Math.Max(1, _menuW), H = _menuW, Cx = _trigCx, Cy = _trigCy, R = _menuW / 2,
+        Bw = _trigW, Bs = 1, Bx = _trigCx, By = _trigCy, G = 0,
+    };
+
+    /// <summary>Open: the menu at its place and corner, the trigger a 0.25 dot inside it.</summary>
+    private MorphState MorphOpenState() => new()
+    {
+        P = 1, S = 1, H = _menuH, Cx = _menuLeft + _menuW / 2, Cy = _menuTop + _menuH / 2, R = _menuRadius,
+        Bw = _trigH, Bs = Ios.MenuTriggerDotScale, Bx = MorphDotX(),
+        By = _menuFlipUp ? _menuTop + _menuH - Ios.MenuDotInsidePt : _menuTop + Ios.MenuDotInsidePt, G = 0,
+    };
+
+    /// <summary>Every value t s into the running open / close.</summary>
+    private MorphState MorphAt(double t)
+    {
+        var f = _mmFrom;
+        var to = _mmOpen ? MorphOpenState() : MorphClosedState();
+        static double L(double a, double b, double k) => a + (b - a) * k;
+        double St(Ios.Spec sp, double delay = 0) => Ios.Step(sp, t - delay);
+        var m = new MorphState();
+        if (_mmOpen)
+        {
+            double k = St(Ios.MenuOpen), kh = St(Ios.MenuOpen, Ios.MenuBoundsLagS);
+            m.P = L(f.P, 1, k);
+            m.S = L(f.S, 1, k);
+            m.H = L(f.H, to.H, kh);
+            m.Cx = L(f.Cx, to.Cx, k);
+            m.Cy = L(f.Cy, to.Cy, St(Ios.MenuOpenY));
+            double r0 = f.P < 0.01 ? Ios.MenuOpenCornerStart * _menuW : f.R;
+            m.R = L(r0, to.R, St(Ios.MenuOpenCorner, Ios.MenuOpenCornerDelayS));
+            m.Bw = L(f.Bw, to.Bw, St(Ios.MenuOpenTriggerW, Ios.MenuOpenTriggerWDelayS));
+            m.Bs = L(f.Bs, to.Bs, kh);
+            m.Bx = L(f.Bx, to.Bx, St(Ios.MenuOpenTriggerX, Ios.MenuOpenTriggerXDelayS));
+            m.By = L(f.By, to.By, k);
+        }
+        else
+        {
+            double k = St(Ios.MenuClose), kh = St(Ios.MenuClose, Ios.MenuBoundsLagS);
+            m.P = L(f.P, 0, k);
+            m.S = L(f.S, to.S, k);
+            m.H = L(f.H, to.H, kh);
+            m.Cx = L(f.Cx, to.Cx, k);
+            m.Cy = L(f.Cy, to.Cy, St(Ios.MenuCloseY, Ios.MenuCloseYDelayS));
+            m.R = L(f.R, to.R, k);
+            m.Bw = L(f.Bw, to.Bw, kh);
+            m.Bs = L(f.Bs, 1, k);
+            m.Bx = L(f.Bx, to.Bx, St(Ios.MenuCloseTriggerX, Ios.MenuCloseTriggerXDelayS));
+            m.By = L(f.By, to.By, St(Ios.MenuCloseTriggerY, Ios.MenuCloseTriggerYDelayS));
+        }
+        // merge radius: rises to 20 pt as the shapes start to move, held, then a critically damped fall
+        double hold = _mmOpen ? Ios.MenuSmoothHoldOpenS : Ios.MenuSmoothHoldCloseS;
+        double Rise(double tt) => f.G + (Ios.MenuSmoothPt - f.G) * Ios.Step(Ios.MenuSmoothRise, tt - Ios.MenuSmoothRiseDelayS);
+        m.G = t < hold ? Rise(t) : Rise(hold) * (1 - Ios.Step(Ios.MenuSmoothFall, t - hold));
+        return m;
+    }
+
+    /// <summary>Build the per-run state for one open/close; used by both the live loop and the capture pump.</summary>
     private int SetupMenuAnim(bool open)
     {
         int gen = ++_menuAnimGen;
         MenuRoot.Opacity = 1;
+        MenuRoot.RenderTransform = null;
         MenuItems.Opacity = 1;
         MenuItems.Effect = null;
-        // Pull-down grows from its top-RIGHT (over the value); context menu is born at its top-LEFT and grows down+right.
-        MenuItems.HorizontalAlignment = _anchorFades ? Avalonia.Layout.HorizontalAlignment.Right : Avalonia.Layout.HorizontalAlignment.Left;
-        MenuItems.VerticalAlignment = _menuFlipUp ? Avalonia.Layout.VerticalAlignment.Bottom : Avalonia.Layout.VerticalAlignment.Top;
-        MenuItems.RenderTransformOrigin = new RelativePoint(_anchorFades ? 1 : 0, _menuFlipUp ? 1 : 0, RelativeUnit.Relative);
-        _mDark = ActualThemeVariant == Avalonia.Styling.ThemeVariant.Dark;
-        _mOpen = open;
-
-        if (_anchorFades)
+        MenuItems.RenderTransform = null;
+        MenuItems.HorizontalAlignment = Avalonia.Layout.HorizontalAlignment.Left;
+        MenuItems.VerticalAlignment = Avalonia.Layout.VerticalAlignment.Top;
+        foreach (var r in _menuRows) { SetMenuRow(r, 1, 0); if (r.Check is not null) r.Check.Opacity = 1; }
+        if (open && _mmFresh) _mm = MorphClosedState();   // a new menu starts from its closed trigger
+        _mmFresh = false;
+        _mmFrom = _mm;
+        if (!open)
         {
-            // iOS 26 pull-down opens on TWO different springs (spec IOS26_PULLDOWN_SPEC §4):
-            //  - HEIGHT is the fast "drop": response 0.12 s, DEADBEAT (dampingFraction ~1.0, 0 % overshoot). It lands first
-            //    (~120-180 ms), squaring the nub into a full-height bulging ellipse. (Corrects the old "+11 % height
-            //    overshoot" belief — the dedicated 下拉深/下拉淺 clips are deadbeat.)
-            //  - WIDTH is the slow, visible spring: response 0.36 s, dampingFraction ~0.70 (bounce 0.30), overshoot ~3.6-3.9 %.
-            //    It grows left and settles ~420 ms — the "widen" you actually watch.
-            _mSw = new S1mp1e.Controls.GlassMotion.Spring(0.36, open ? 0 : 1).Tune(0.36, 0.30);
-            _mSh = new S1mp1e.Controls.GlassMotion.Spring(0.12, open ? 0 : 1).Tune(0.12, 0.0);
+            _closeStartTicks = NowMs();
+            _scrimFrom = MenuScrim.Opacity;
+            HideCapsuleInstant();
+            // a pull-down's value may just have changed: take the trigger's new look and box for the return
+            if (_morphTrigger is not null && _anchorFades) { _morphTrigger.UpdateLayout(); RefreshMorphTriggerBox(_morphTrigger); SnapshotMorphTrigger(_morphTrigger); }
+            if (!_captureMode && _mmSettledOpen) FreezeMenuBackdrop();
+            // a close from the settled menu picks the 0.25 dot up on the menu's near edge (measured)
+            if (_mmSettledOpen)
+            {
+                _mmFrom.Bx = MorphDotX();
+                _mmFrom.By = _menuFlipUp ? _menuTop + _menuH - Ios.MenuDotPickupPt : _menuTop + Ios.MenuDotPickupPt;
+            }
         }
-        else
-        {
-            // iOS 26 context menu: ONE uniform spring, both axes together. Re-measured PER THEME (harness gradient-edge fit):
-            //  - response: iOS DARK 0.310 s, iOS LIGHT 0.282 s (light is the faster one). We drive dark 0.31 and light 0.29
-            //    (fit lands ~0.285, within 5 % of iOS 0.282, and only ~5 % faster than the old 0.305 so the light settle
-            //    stays within a frame of iOS 266.7 ms). One knob per theme so they can be re-tuned independently.
-            //  - bounce: DARK 0.28 with the wide-nub seed lands the fitted damping ~0.745 (iOS 0.751, within 0.03) and the
-            //    diluted bbox overshoot ~3.0 % (iOS 3.03 %, within 0.5 pp). LIGHT 0.255 lands damping ~0.772 (iOS 0.794,
-            //    within 0.03) and lifts the overshoot toward iOS; iOS light's 2.79 % overshoot is still physically
-            //    inconsistent with its own 0.794 damping (crisp-capture rim-glow), so the residual is a documented artifact.
-            double resp   = _mDark ? 0.315 : 0.285;
-            double bounce = _mDark ? 0.29  : 0.255;   // dark: a touch more bounce/response rings ~1 frame longer -> the 2% settle moves toward iOS's 316.7 ms while damping/overshoot stay in tolerance
-            _mSw = new S1mp1e.Controls.GlassMotion.Spring(resp, open ? 0 : 1).Tune(resp, bounce);
-            _mSh = new S1mp1e.Controls.GlassMotion.Spring(resp, open ? 0 : 1).Tune(resp, bounce);
-        }
-        _mSw.Retarget(1);
-        _mSh.Retarget(1);
-        // Phase-seed the context OPEN spring (spec §1/§2, iOS scale-spring t0 ~ -37 ms): advance it ~1.5 frames so the wide
-        // nub is first-visible ~1 frame in like iOS, without changing response/damping/overshoot. Pull-downs and the close
-        // keep their own onset (they were matched to the other recordings and must not shift).
-        if (open && !_anchorFades)
-        {
-            double adv = _mDark ? CtxOpenPhaseSeedDark : CtxOpenPhaseSeedLight;
-            _mSw.Update(adv);
-            _mSh.Update(adv);
-        }
-
-        long now = NowMs();
-        if (!open) { _closeStartTicks = now; _scrimFrom = MenuScrim.Opacity; HideCapsuleInstant(); }
-        // Close power curves: width u^1.6 / height u^1.1 (no overshoot); glass opacity LEADS the shape.
-        if (_anchorFades)
-        {
-            // PULL-DOWN close — matched to 下拉深/下拉淺 (T 124/112 ms dark, 105/95 ms light). Do NOT change.
-            _mCloseW = _mDark ? 0.124 : 0.105; _mCloseH = _mDark ? 0.112 : 0.095;
-            _mFadeT = 0.085; _mFadeP = _mDark ? 0.94 : 1.37;
-        }
-        else
-        {
-            // CONTEXT close — the re-measured iOS 26 clip collapses the shape in ~66.7 ms in BOTH themes (faster than the
-            // spec's 85-100 ms band and than the old 100/83 ms curves). Speed the shape to ~66.7 ms; in LIGHT speed the glass
-            // fade further (the bright light rim otherwise sweeps the fixed interior sample box ~1 frame past the row cut, so
-            // the "content cut" read 66.7 ms — a faster fade drops the rim out of the box by iOS's 50 ms).
-            _mCloseW = 0.085; _mCloseH = 0.078;
-            _mFadeT = _mDark ? 0.085 : 0.060; _mFadeP = _mDark ? 0.94 : 1.37;
-        }
-        // the scrim un-dim (250 ms) must outlast the ~100 ms shape collapse (spec §1/§7); only when this menu had a scrim.
-        _mScrimCloseDur = _scrimFrom > 0.001 ? 0.30 : 0.0;
-        _mFadeAnchor = _anchorFades ? _menuAnchor : null;   // context anchors stay lit (the clone), so they are never faded
-        // A prior close-return may have left the two trigger glyphs mid-spring; reset them so the OPEN fade composes from a
-        // clean, fully-lit trigger (the open fades the parent control; the glyphs must be at 1 underneath it).
-        if (open && _mFadeAnchor is S1mp1e.Controls.GlassSelect gsAnchor)
-        {
-            if (gsAnchor.ValueText is not null) { gsAnchor.ValueText.Opacity = 1; gsAnchor.ValueText.RenderTransform = null; }
-            if (gsAnchor.Chevron  is not null)   gsAnchor.Chevron.Opacity  = 1;
-        }
-        // the mask-blurred shadow would be re-rendered on every growth frame; skip it while growing (live only).
-        if (open && !_captureMode) MenuGlass.ShadowEnabled = false;
+        _mmSettledOpen = false;
+        _mmOpen = open;
+        // the drop shadow and the side hairlines follow the plain menu outline only: off while the shapes are merged
+        MenuGlass.ShadowEnabled = false;
+        MenuRimPath.Opacity = 0;
+        MenuGlass.MorphEnabled = true;
+        MorphBtnClip.IsVisible = true;
         return gen;
     }
 
-    /// <summary>One frame of the menu morph at animation time <paramref name="t"/> (s) with spring step <paramref name="dt"/>.
-    /// Returns true once the animation has fully finished. No self-scheduling and no completion snap (see FinishMenuAnim).</summary>
+    /// <summary>One frame of the menu morph at animation time <paramref name="t"/> (s). Returns true once it has
+    /// finished. No self-scheduling and no completion snap (see FinishMenuAnim). <paramref name="dt"/> is unused: every
+    /// value is a closed-form spring response.</summary>
     private bool MenuTick(double t, double dt)
     {
-        if (_mSw is null || _mSh is null) return true;
-        if (_mOpen)
+        _ = dt;
+        _mm = MorphAt(t);
+        ApplyMenuMorph(_mm);
+        if (t < 0.3) return false;
+        if (_mmOpen)
         {
-            _mSw.Update(dt);
-            _mSh.Update(dt);
-            if (_anchorFades)
-            {
-                // ---- PULL-DOWN open (iOS 26, spec IOS26_PULLDOWN_SPEC): a glass nub balloons out of the value into a fat,
-                // bulging ellipse (height drops first, §4), squares into a rounded rect, and its grey tint fills in LATE
-                // (§7). The content is genuinely LENSED — magnified at the fat-ellipse frame, then de-magnified/sharpened
-                // as the ellipse squares off (§6). The grey value text + chevron fade out together in ~2 frames (§3a). ----
-                double corner = MenuSmooth(0.15, 0.34, t);   // n: ellipse (2) while small -> settled squircle during the last third
-                // Ellipse-ness e(t): ~0 while the nub is tiny, ~1 at the fat, full-height ellipse (height done, corner not yet
-                // squared), back to ~0 when settled. Keys the lens to the SHAPE (peaks mid-open at the oval), not to t=0.
-                double hFrac = Math.Clamp(_mSh.X, 0, 1);
-                double e = hFrac * (1 - corner);
-                ApplyMenuFrame(_mSw.X, _mSh.X,
-                    cornerK: corner,
-                    glassA: MenuSmooth(0.15, 0.23, t),   // §7: near-transparent lens until ~150 ms, then the grey tint fills fast
-                    labelScale: 1 + 0.20 * e,            // §6: interior magnification m = 1 + 0.20*e, peaks at the fat ellipse
-                    zoom: 1.05);
-                foreach (var r in _menuRows)
-                {
-                    double d = r.OpenDelay;
-                    double op = MenuSmooth(0.02 + d, 0.11 + d, t);   // §6: readable in ~6 frames (fast-in), NOT a slow ramp
-                    SetMenuRow(r, op, 5 * e);                         // blur clears as the ellipse squares off (e -> 0): sharpen
-                    if (r.Check is not null) r.Check.Opacity = op;
-                }
-                if (_mFadeAnchor is not null)
-                {
-                    // §3a: the grey value text AND chevron fade out together, very fast (~2 frames / ~33 ms) to near-zero.
-                    _mFadeAnchor.Opacity = 1 - MenuSmooth(0.0, 0.033, t);
-                    SetAnchorBlur(_mFadeAnchor, 4 * MenuSmooth(0.0, 0.030, t));
-                }
-                MenuScrim.Opacity = _scrimLevel * MenuSmooth(0.0, 0.22, t);   // (no scrim for pull-downs: _scrimLevel==0)
-                bool wD = _mSw.Settle(0.0008), hD = _mSh.Settle(0.0008);
-                return t > 0.45 && wD && hD;
-            }
-            // ---- CONTEXT-MENU open (iOS 26 "emerge from anchor"): the ENTIRE menu — glass body AND its rows — grows as
-            // one scaled object from the pinned corner, and gains opacity as it grows. Body-alpha and row opacity both
-            // track the panel SCALE (gaps B/C), reproducing iOS's faint translucent miniature (rows visible inside the
-            // small blob) rather than an opaque block that fills, then drops the rows in at full size. ----
-            double s = 0.5 * (_mSw.X + _mSh.X);   // panel scale (0 = seed nub, 1 = settled)
-            // iOS dark body-alpha-vs-scale (measured in opus-fix/ios_body.py): ~0.24 floor while small, then a ramp that
-            // KEEPS DEEPENING as the panel settles. iOS's per-frame body alpha crosses 90% only ~117 ms in (scale ~0.92) —
-            // the old 1.60/0.30 ramp hit 90% at scale ~0.71 (~83 ms), arriving opaque ~2 frames too abruptly. DARK now ramps
-            // so 90% lands at scale ~0.92 (aK 1.254 / aS0 0.394); LIGHT keeps its (unflagged) 1.60/0.30 whitish fill-in.
-            double aK  = _mDark ? 1.254 : 1.60;
-            double aS0 = _mDark ? 0.394 : 0.30;
-            double bodyA = Math.Clamp(0.24 + aK * (s - aS0), 0.24, 1.0);
-            ApplyMenuFrame(_mSw.X, _mSh.X,
-                cornerK: MenuSmooth(0.0, 0.10, t),   // corner establishes its ~constant radius fast (reads rounder while small)
-                glassA: bodyA,
-                labelScale: 1, zoom: 1.05);
-            // Rows track scale (gap B): a faint low-opacity miniature while the panel is small (iOS shows the rows as a
-            // faint ghost inside the growing blob), then a steep rise near full size. Measured iOS row-detail-energy is
-            // ~0.1 at scale 0.5-0.7 and crosses 50 % at scale ~0.85 / 90 % ~0.95 (opus ios_body.py) -> this curve lands
-            // the launcher's energy-50 % ~100 ms and 90 % ~150 ms (gap G) while keeping the early miniature iOS-faint.
-            // Row opacity: the rows are already geometrically scaled with the panel (ApplyMenuFrame's contentScale), so they
-            // read as a miniature; a faint scale-tracked FLOOR gives their earliest presence (iOS shows ~0.1 row energy from
-            // the first frame), while the MAIN opacity is a TIME ramp that runs past the ~130 ms shape-settle so the
-            // row-detail energy lands 50 % ~100 ms / 90 % ~150 ms (iOS; gap G). The ✓ lands with its row.
-            // Early-growth miniature: iOS's rows are already faintly legible inside the small blob (row-detail energy ~0.10 at
-            // frame 2). DARK's floor 0.07 matched; LIGHT read only ~0.04 — the faint white rows were too blurred while small,
-            // so the birth blob looked featureless. LIGHT gets a higher floor and a shorter blur window so the miniature rows
-            // carry edges early, lifting frame-2 energy toward iOS ~0.095 without moving the 50%/90% crossings.
-            double rowFloor = (_mDark ? 0.07 : 0.185) * MenuSmooth(0.10, 0.32, s);
-            // dark: the opaque body raised the settled row contrast (bigger normaliser), pushing the energy 50%/90% crossings
-            // ~1 frame late — speed the dark rise back so 50% lands ~100 ms / 90% ~150 ms (iOS). light: unchanged rise, but a
-            // higher floor + a shorter blur window so the early miniature rows carry edges (frame-2 energy toward iOS ~0.095).
-            double riseHi = _mDark ? 0.150 : 0.140;
-            double blurHi = _mDark ? 0.130 : 0.042;
-            foreach (var r in _menuRows)
-            {
-                double d = r.OpenDelay;                                        // small top-first positional stagger
-                double rise = MenuSmooth(0.01 + 0.6 * d, riseHi + 0.6 * d, t);
-                double rowOp = Math.Max(rowFloor, rise);
-                SetMenuRow(r, rowOp, 5 * (1 - MenuSmooth(0.01 + 0.6 * d, blurHi + 0.6 * d, t)));
-                if (r.Check is not null) r.Check.Opacity = rowOp;
-            }
-            if (_mFadeAnchor is not null)
-            {
-                _mFadeAnchor.Opacity = 1 - MenuSmooth(0.0, 0.05, t);
-                SetAnchorBlur(_mFadeAnchor, 4 * MenuSmooth(0.0, 0.035, t));
-            }
-            // Scrim fades in to its floor (spec §7). Windows tuned so the 10->floor read matches iOS (dark 150 / light 116.7 ms).
-            double scrimInWin = _mDark ? 0.185 : 0.15;
-            MenuScrim.Opacity = _scrimLevel * MenuSmooth(0.0, scrimInWin, t);
-            bool wDone = _mSw.Settle(0.0008), hDone = _mSh.Settle(0.0008);
-            return t > 0.45 && wDone && hDone && (_scrimLevel <= 0 || t >= scrimInWin);
+            var to = MorphOpenState();
+            return Math.Abs(_mm.P - 1) < 0.003 && Math.Abs(_mm.S - 1) < 0.003 && Math.Abs(_mm.H - to.H) < 0.4
+                && Math.Abs(_mm.Cy - to.Cy) < 0.3 && Math.Abs(Math.Min(_mm.R, _mm.H / 2) - Math.Min(to.R, to.H / 2)) < 0.4
+                && _mm.G < 0.4 && Math.Abs(_mm.Bw - to.Bw) < 0.4;
         }
-        else
-        {
-            double uw = Math.Clamp(t / _mCloseW, 0, 1), uh = Math.Clamp(t / _mCloseH, 0, 1);
-            double gw = Math.Pow(uw, 1.6), gh = Math.Pow(uh, 1.1);           // measured: width u^1.6, height u^1.1, no overshoot
-            double pw = 1 - gw, ph = 1 - gh;
-            bool rowsGone = true;
-            if (_anchorFades)
-            {
-                // ---- PULL-DOWN close (iOS 26, spec §5/§7): the grey tint de-fills FIRST (leading the shape), the glass
-                // deforms back through an ellipse (squircle n~4.5 -> ellipse n~2) and collapses toward the trigger; the
-                // content LENSES (magnifies) through the deforming glass as it goes. Near-critically damped, NO glass
-                // rebound — only the trigger value TEXT rebounds afterwards (StartAnchorReturn, §3b). ----
-                double glassA = 1 - Math.Pow(Math.Clamp(t / _mFadeT, 0, 1), _mFadeP);   // tint leads the shape out
-                double corner = pw;                                  // squircle -> ellipse as it collapses
-                double eC = Math.Clamp(ph, 0, 1) * (1 - corner);     // ellipse-ness during the collapse (peaks mid)
-                ApplyMenuFrame(pw, ph, cornerK: corner, glassA: glassA, labelScale: 1 + 0.20 * eC, zoom: 1.05);
-                double rowCut = 0.035;
-                foreach (var r in _menuRows)
-                {
-                    double k = Math.Clamp((t - r.CloseDelay) / rowCut, 0, 1);
-                    SetMenuRow(r, 1 - k, 5 * k);
-                    rowsGone &= k >= 1;
-                }
-                return uw >= 1 && uh >= 1 && t >= _mFadeT && rowsGone;
-            }
-            // ---- CONTEXT-MENU close (iOS 26, gap D): the row content drops to a faint GHOST in ~1 frame, and that ghost
-            // (plus a translucent body that fades as it shrinks) collapses WITH the panel — not an opaque block over an
-            // empty rect. Body alpha reuses the open scale-ramp (so it fades to ~0 as the panel vanishes); the rows scale
-            // down via ApplyMenuFrame's contentScale. ----
-            double s = 0.5 * (pw + ph);
-            double bodyA = Math.Clamp(0.24 + 1.60 * (s - 0.30), 0.0, 1.0);   // no floor on close: the glass fades right out
-            ApplyMenuFrame(pw, ph, cornerK: pw, glassA: bodyA, labelScale: 1, zoom: 1.05);
-            // Contrast drops to a faint ghost BEFORE the shape moves (spec §4). DARK: an instant 1-frame cut — the ghost is
-            // present from the first close frame while the panel is still full size, so the interior-detail energy reads
-            // <0.15 at frame 0 like iOS (rows_close_cut ~0). LIGHT: persists ~3 frames as it blurs out (iOS reads ~50 ms).
-            const double ghost = 0.06;
-            double rowVis, rblur;
-            // iOS cuts the row CONTENT to a faint ghost in the FIRST close frame — BEFORE the shape moves (spec §4). DARK is a
-            // hard 1-frame cut to the ghost. LIGHT is NOT held crisp either: the previous curve started the first close frame
-            // at full contrast (energy 1.00) then faded over 50 ms, so the very first frame still showed crisp black rows
-            // while iOS already reads ~0.18. LIGHT now STARTS already-ghosted (~0.20 at frame 0, iOS ~0.18) and deepens to the
-            // 0.06 floor over ~3 frames, its band energy crossing 15% ~50 ms like iOS — a cut, not a fade-from-full.
-            if (_mDark) { rowVis = ghost; rblur = 5; }
-            else { double k = MenuSmooth(0.016, 0.058, t); rowVis = 0.20 * (1 - k) + ghost * k; rblur = 3 + 2 * k; }
-            rowVis *= Math.Clamp(s / 0.15, 0, 1);                  // the ghost only vanishes once the panel is nearly gone
-            foreach (var r in _menuRows)
-            {
-                SetMenuRow(r, rowVis, rblur);
-                rowsGone &= rowVis < 0.02;
-            }
-            // Scrim clears slower than the shape and outlasts it (spec §1/§5/§7). Windows tuned so 10->90 % fade-out reads
-            // iOS's 183 ms (dark) / 150 ms (light) while still outlasting the ~66.7 ms shape collapse.
-            double scrimWin = _mDark ? 0.23 : 0.195;
-            MenuScrim.Opacity = _scrimFrom * (1 - MenuSmooth(0.0, scrimWin, t));
-            return uw >= 1 && uh >= 1 && t >= _mFadeT && rowsGone && t >= _mScrimCloseDur;
-        }
+        return Math.Abs(_mm.P) < 0.003 && Math.Abs(_mm.Bs - 1) < 0.003 && Math.Abs(_mm.Bw - _trigW) < 0.4
+            && Math.Abs(_mm.Bx - _trigCx) < 0.3 && Math.Abs(_mm.By - _trigCy) < 0.3 && _mm.G < 0.4;
     }
 
-    /// <summary>Snap the open animation to its settled state (called once when MenuTick reports finished).</summary>
+    /// <summary>Snap the open animation to its settled state (called once when MenuTick reports finished): the plain menu
+    /// glass (one rounded rect) takes over from the merged shapes.</summary>
     private void FinishMenuAnim()
     {
-        ApplyMenuFrame(1, 1, 1, 1, 1, 1.05);
+        _mm = MorphOpenState();
+        ApplyMenuMorph(_mm);
+        MenuGlass.MorphEnabled = false;
+        MenuGlass.MaterialAmount = 1;
+        MorphBtnClip.IsVisible = false;
+        MorphMenuLabel.Opacity = 0;
+        Canvas.SetLeft(MenuRoot, _menuLeft);
+        Canvas.SetTop(MenuRoot, _menuTop);
+        MenuRoot.Width = _menuW;
+        MenuRoot.Height = _menuH;
+        MenuClip.Margin = new Thickness(0);
+        MenuClip.Width = _menuW;
+        MenuClip.Height = _menuH;
+        MenuGlass.CornerRadius = new CornerRadius(_menuRadius);
+        MenuGlass.CornerExponent = 2.0;
+        var outline = LiquidGlassAvaloniaUI.LiquidGlassShapes.CreateSquircleGeometry(new Rect(0, 0, _menuW, _menuH), _menuRadius, 2.0);
+        MenuClip.Clip = outline;
+        MenuRimPath.Width = _menuW;
+        MenuRimPath.Height = _menuH;
+        MenuRimPath.Data = outline;
+        MenuRimPath.Opacity = 1;
         MenuGlass.ShadowEnabled = true;
         if (!_captureMode) LiquidGlassAvaloniaUI.LiquidGlassBackdrop.Unfreeze(MenuGlass);   // back to live captures now the glass is still
         foreach (var r in _menuRows)
@@ -1693,8 +1589,8 @@ public partial class MainWindow : Window
             if (r.Check is not null) r.Check.Opacity = 1;
         }
         MenuScrim.Opacity = _scrimLevel;
-        if (_mFadeAnchor is not null) { _mFadeAnchor.Opacity = 0; SetAnchorBlur(_mFadeAnchor, 0); }
         _menuSettled = true;
+        _mmSettledOpen = true;
         // Request 2: the capsule is NO LONGER pre-placed on the current value for value pickers (_capHome is -1). It appears
         // only under the pointer. (This line stays as a guard for any future menu that would want a resting capsule.)
         if (_capActive && _capHome >= 0) ShowCapsuleAt(_capHome, animate: false);
@@ -1702,11 +1598,150 @@ public partial class MainWindow : Window
         if (_menuScrolling && _menuScroller is not null) ApplyMenuInitScroll();
     }
 
+    /// <summary>Lay one morph frame out: the overlay panel spans both shapes; the glass draws their merge; the menu's
+    /// content is clipped to the menu shape, pinned to its near edge and scaled with it; the trigger's label sits in the
+    /// trigger shape and, stretched to the menu's width, in the menu shape.</summary>
+    private void ApplyMenuMorph(in MorphState m)
+    {
+        double W = Math.Max(1, _menuW), Hm = Math.Max(1, _menuH);
+        // the menu shape: W x h at scale s, corner min(h/2, W/2, R) x s
+        double aw = Math.Max(0.5, W * m.S), ah = Math.Max(0.5, m.H * m.S);
+        double ar = Math.Max(0, Math.Min(Math.Min(m.H, W) / 2, m.R)) * m.S;
+        double ax = m.Cx - aw / 2, ay = m.Cy - ah / 2;
+        // the trigger shape: a capsule Bw x (trigger height) at scale Bs
+        double bw = Math.Max(0.5, m.Bw * m.Bs), bh = Math.Max(0.5, _trigH * m.Bs);
+        double br = Math.Min(m.Bw, _trigH) / 2 * m.Bs;
+        double bx = m.Bx - bw / 2, by = m.By - bh / 2;
+        // the overlay panel covers both (the smooth union bulges by at most a quarter of its radius)
+        double pad = m.G / 4 + 2;
+        double L0 = Math.Min(ax, bx) - pad, T0 = Math.Min(ay, by) - pad;
+        double R0 = Math.Max(ax + aw, bx + bw) + pad, B0 = Math.Max(ay + ah, by + bh) + pad;
+        Canvas.SetLeft(MenuRoot, L0);
+        Canvas.SetTop(MenuRoot, T0);
+        MenuRoot.Width = R0 - L0;
+        MenuRoot.Height = B0 - T0;
+
+        // glass: the two shapes merged, its material growing with p (the trigger itself has none)
+        MenuGlass.MorphRectA = new Rect(ax - L0, ay - T0, aw, ah);
+        MenuGlass.MorphRadiusA = ar;
+        MenuGlass.MorphRectB = new Rect(bx - L0, by - T0, bw, bh);
+        MenuGlass.MorphRadiusB = br;
+        MenuGlass.MorphSmoothing = Math.Max(0, m.G);
+        MenuGlass.MaterialAmount = Math.Clamp(m.P, 0, 1.05);
+
+        // the menu shape's content
+        MenuClip.Margin = new Thickness(ax - L0, ay - T0, 0, 0);
+        MenuClip.Width = aw;
+        MenuClip.Height = ah;
+        MenuClip.Clip = LiquidGlassAvaloniaUI.LiquidGlassShapes.CreateSquircleGeometry(new Rect(0, 0, aw, ah), ar, 2.0);
+        MenuContent.Width = W;
+        MenuContent.Height = Hm;
+        MenuContent.Margin = new Thickness(0, _menuFlipUp ? ah - Hm : 0, 0, 0);
+        MenuContent.RenderTransformOrigin = new RelativePoint(0, _menuFlipUp ? 1 : 0, RelativeUnit.Relative);
+        MenuContent.RenderTransform = Math.Abs(m.S - 1) < 0.0005 ? null : new ScaleTransform(m.S, m.S);
+        double cin = Math.Clamp(m.P, 0, 1);
+        MenuContent.Opacity = cin;
+        SetMorphBlur(MenuContent, _morphContentBlur, Ios.MenuContentBlur * (1 - cin) * m.S);
+        double stretch = W / _trigW;
+        MorphMenuLabel.Width = _trigW;
+        MorphMenuLabel.Height = _trigH;
+        MorphMenuLabel.Margin = new Thickness((aw - _trigW) / 2, (ah - _trigH) / 2, 0, 0);
+        MorphMenuLabel.RenderTransform = new ScaleTransform(stretch * m.S, stretch * m.S);
+        MorphMenuLabel.Opacity = 1 - cin;
+        SetMorphBlur(MorphMenuLabel, _morphMenuLabelBlur, Ios.MenuContentBlur * cin * stretch * m.S);
+
+        // the trigger shape and its own label (closing, the label grows with the capsule's width)
+        MorphBtnClip.Margin = new Thickness(bx - L0, by - T0, 0, 0);
+        MorphBtnClip.Width = bw;
+        MorphBtnClip.Height = bh;
+        MorphBtnClip.Clip = LiquidGlassAvaloniaUI.LiquidGlassShapes.CreateSquircleGeometry(new Rect(0, 0, bw, bh), br, 2.0);
+        double ls = m.Bs * (_mmOpen ? 1 : Math.Clamp(m.Bw / _trigW, 0, 1.2));
+        MorphBtnLabel.Width = _trigW;
+        MorphBtnLabel.Height = _trigH;
+        MorphBtnLabel.Margin = new Thickness((bw - _trigW) / 2, (bh - _trigH) / 2, 0, 0);
+        MorphBtnLabel.RenderTransform = Math.Abs(ls - 1) < 0.0005 ? null : new ScaleTransform(ls, ls);
+        MorphBtnLabel.Opacity = 1 - cin;
+        SetMorphBlur(MorphBtnLabel, _morphBtnLabelBlur, Ios.MenuContentBlur * cin * ls);
+
+        // a context menu's dim follows the same progress
+        if (_scrimLevel > 0 || !_mmOpen) MenuScrim.Opacity = (_mmOpen ? _scrimLevel : _scrimFrom) * cin;
+    }
+
+    private static void SetMorphBlur(Control c, Avalonia.Media.BlurEffect fx, double radius)
+    {
+        if (radius > 0.25) { fx.Radius = radius; c.Effect = fx; }
+        else if (ReferenceEquals(c.Effect, fx)) c.Effect = null;
+    }
+
+    /// <summary>Freeze the menu glass's backdrop for a morph: ONE capture covering the trigger, the menu, the drop below
+    /// its place and the overshoot, then no re-captures while the shapes move (every growth frame would re-rasterise the
+    /// window otherwise).</summary>
+    private void FreezeMenuBackdrop()
+    {
+        if (TopLevel.GetTopLevel(this) is not { } tlv) return;
+        double dy = Math.Abs(_menuTop + _menuH / 2 - _trigCy);
+        double fl = Math.Min(_menuLeft, _trigCx - _trigW / 2) - 0.06 * _menuW - 8;
+        double fr = Math.Max(_menuLeft + _menuW, _trigCx + _trigW / 2) + 0.06 * _menuW + 8;
+        double ft = Math.Min(_menuTop, _trigCy - _trigH / 2) - 0.15 * dy - 0.04 * _menuH - 8;
+        double fb = Math.Max(_menuTop + _menuH, _trigCy + _trigH / 2) + 0.15 * dy + 0.04 * _menuH + 8;
+        var o = OverlayHost.TranslatePoint(new Point(fl, ft), tlv) ?? new Point(fl, ft);
+        LiquidGlassAvaloniaUI.LiquidGlassBackdrop.FreezeForAnimation(MenuGlass, new Rect(o.X, o.Y, fr - fl, fb - ft));
+    }
+
+    /// <summary>Take the trigger's box (overlay coordinates) as the morph's second shape.</summary>
+    private void RefreshMorphTriggerBox(Control anchor)
+    {
+        var pt = anchor.TranslatePoint(new Point(0, 0), OverlayHost) ?? new Point(0, 0);
+        _trigW = Math.Max(1, anchor.Bounds.Width);
+        _trigH = Math.Max(1, anchor.Bounds.Height);
+        _trigCx = pt.X + _trigW / 2;
+        _trigCy = pt.Y + _trigH / 2;
+    }
+
+    /// <summary>Snapshot the trigger (the morph draws this copy in both shapes) and hide the live one for the whole morph.</summary>
+    private void PrepareMorphTrigger(Control anchor)
+    {
+        HideAnchorClone();   // also gives back a trigger an earlier menu was still holding
+        RefreshMorphTriggerBox(anchor);
+        SnapshotMorphTrigger(anchor);
+        // hidden at ANIMATION priority (a Forward-filled crossfade can hold an Animation-priority Opacity on the account
+        // chip, which a plain local value would not override) and kept out of the glass's backdrop capture
+        anchor.SetValue(OpacityProperty, 0.0, Avalonia.Data.BindingPriority.Animation);
+        LiquidGlassAvaloniaUI.LiquidGlassBackdrop.SetIsExcludedFromCapture(anchor, true);
+        _morphTrigger = anchor;
+    }
+
+    private void SnapshotMorphTrigger(Control anchor)
+    {
+        try
+        {
+            double w = anchor.Bounds.Width, h = anchor.Bounds.Height;
+            if (w < 1 || h < 1) { MorphBtnLabel.Background = null; MorphMenuLabel.Background = null; return; }
+            double scale = (TopLevel.GetTopLevel(this)?.RenderScaling) ?? 1.0;
+            // the stretched copy reaches ~W/w x: render it at twice the display resolution so it stays crisp enough
+            double k = scale * Math.Clamp(_menuW / Math.Max(1, w), 1, 2);
+            var px = new PixelSize(Math.Max(1, (int)Math.Round(w * k)), Math.Max(1, (int)Math.Round(h * k)));
+            var snap = new RenderTargetBitmap(px, new Vector(96 * k, 96 * k));
+            // grayscale text AA in the copy (subpixel fringes baked into a bitmap read as a coloured ghost when resampled)
+            Avalonia.Media.TextOptions.SetTextRenderingMode(anchor, Avalonia.Media.TextRenderingMode.Antialias);
+            bool wasHidden = ReferenceEquals(anchor, _morphTrigger);
+            if (wasHidden) anchor.SetValue(OpacityProperty, 1.0, Avalonia.Data.BindingPriority.Animation);
+            snap.Render(anchor);
+            if (wasHidden) anchor.SetValue(OpacityProperty, 0.0, Avalonia.Data.BindingPriority.Animation);
+            var brush = new ImageBrush(snap) { Stretch = Stretch.Fill };
+            RenderOptions.SetBitmapInterpolationMode(MorphBtnLabel, BitmapInterpolationMode.HighQuality);
+            RenderOptions.SetBitmapInterpolationMode(MorphMenuLabel, BitmapInterpolationMode.HighQuality);
+            MorphBtnLabel.Background = brush;
+            MorphMenuLabel.Background = brush;
+        }
+        catch (Exception ex) { LogCrash(ex); MorphBtnLabel.Background = null; MorphMenuLabel.Background = null; }
+    }
+
     // ================= deterministic 60 fps frame-capture harness =================
     // Sealed capture mode: enabled ONLY when the env var S1MP1E_MENUSHOT names an output folder. It never writes the user's
     // config/accounts (in-memory fake state), drives the menu on a virtual clock (NowMs -> _capMs, spring dt = 1/60), and
     // renders the WHOLE window (so the backdrop scrim is included) to PNG for both themes x {context menu, pull-down}.
-    private const int CapOpenMs = 700, CapCloseMs = 450;
+    private const int CapOpenMs = 800, CapCloseMs = 900;
 
     private async System.Threading.Tasks.Task RunCaptureModeAsync(string outDir)
     {
@@ -2557,22 +2592,16 @@ public partial class MainWindow : Window
             SaveWindowPng(System.IO.Path.Combine(outDir, $"{theme}_{label}_{idx:D3}.png"));
             idx++;
         }
-        // hide the overlay exactly as the live close does, then run the trigger-text return on the virtual clock
+        // hide the overlay exactly as the live close does: the morph has already brought the trigger's label back inside
+        // the trigger shape, so the live trigger simply takes over (one frame to check the hand-over is seamless)
         OverlayHost.IsVisible = false;
         MenuScrim.Opacity = 0;
         HideAnchorClone();
         LiquidGlassAvaloniaUI.LiquidGlassBackdrop.Unfreeze(MenuGlass);
-        SetupAnchorReturn(VersionBox);
-        int retN = (int)Math.Round(620 / (1000.0 / 60.0));   // ~620 ms window (dark recovery ~360 ms + chevron-last + margin)
-        for (int f = 0; f <= retN; f++)
-        {
-            bool done = AnchorReturnTick(f == 0 ? 0 : 1.0 / 60.0, f / 60.0);
-            await NextFrameAsync();
-            SaveWindowPng(System.IO.Path.Combine(outDir, $"{theme}_{label}_{idx:D3}.png"));
-            idx++;
-            if (done) break;
-        }
-        FinishAnchorReturn();
+        RestoreAnchor(VersionBox);
+        await NextFrameAsync();
+        SaveWindowPng(System.IO.Path.Combine(outDir, $"{theme}_{label}_{idx:D3}.png"));
+        idx++;
         await NextFrameAsync();
     }
 
@@ -2849,9 +2878,9 @@ public partial class MainWindow : Window
         bool dark = ActualThemeVariant == Avalonia.Styling.ThemeVariant.Dark;
         _retAnchor = a;
         _retStartMs = NowMs();
-        // §3b: response ~0.45-0.50 s, dampingFraction ~0.78-0.81 (bounce ~0.20), overshoot 1-3 % (opacity stays monotone;
-        // the spring drives the SCALE rebound and the easing curve).
-        _retSpring = new S1mp1e.Controls.GlassMotion.Spring(0.47, 0).Tune(0.47, 0.20);
+        // iOS: the trigger's label is absorbed back on the morph absorb spring (damping 0.8, response 0.7) — it drives the
+        // scale from the blur-out size (1.2) back to 1 with its small rebound — while it blurs in on 1.0 / 0.3.
+        _retSpring = new S1mp1e.Controls.GlassMotion.Spring(Ios.MorphAbsorb, 0);
         _retSpring.Retarget(1);
         // Edges clear later than brightness (blurred-then-sharp): dark legibility recovery ~344-368 ms, light ~174-189 ms.
         _retBlur0 = 0.05; _retBlur1 = dark ? 0.36 : 0.185;
@@ -2868,20 +2897,18 @@ public partial class MainWindow : Window
         var a = _retAnchor;
         if (a is null || _retSpring is null) return true;
         _retSpring.Update(dt);
-        double p = _retSpring.X;                    // 0 -> ~1.02 -> 1 (high-damping spring, slight overshoot)
-        double op = Math.Clamp(p, 0, 1);            // opacity is MONOTONIC (no visible opacity bounce, §3b)
+        double p = _retSpring.X;                                  // absorb spring 0 -> 1 (small overshoot)
+        double cin = Ios.Progress(Ios.BlurIn, t);                 // label blur-in 1.0 / 0.3
         if (a.ValueText is not null)
         {
-            a.ValueText.Opacity = op;
-            // the visible "回彈": the text re-coalesces from the anchor (right) side and scales 0.97 -> 1.0 with the spring's
-            // tiny overshoot (a cross-mode-safe substitute for the dark clip's ~15 px horizontal reform, spec §3b.4).
-            double sc = 0.97 + 0.03 * p;
+            a.ValueText.Opacity = cin;
+            double sc = Ios.BlurOutScale - (Ios.BlurOutScale - 1) * p;   // 1.2 -> 1, rebounding a hair below
             a.ValueText.RenderTransform = Math.Abs(sc - 1) < 0.002 ? null : new ScaleTransform(sc, sc);
         }
-        SetAnchorBlur(a, 4 * (1 - MenuSmooth(_retBlur0, _retBlur1, t)));   // edges sharpen after brightness
+        SetAnchorBlur(a, 4 * (1 - cin));
         if (a.Chevron is not null)
-            a.Chevron.Opacity = t <= RetChevronDelay ? 0 : MenuSmooth(RetChevronDelay, _retBlur1 + 0.02, t);   // chevron LAST
-        return t >= _retBlur1 && Math.Abs(p - 1) < 0.01;
+            a.Chevron.Opacity = Ios.Progress(Ios.BlurIn, t - Ios.MorphStepDelayS);   // the second step
+        return cin >= 1 && Math.Abs(p - 1) < 0.005 && Math.Abs(_retSpring.V) < 0.05;
     }
 
     private void FinishAnchorReturn()
@@ -2899,46 +2926,6 @@ public partial class MainWindow : Window
         _retSpring = null;
     }
 
-    /// <summary>One frame of the menu morph. pw / ph are the width / height spring positions (0 = the trigger box,
-    /// 1 = the menu, above 1 = overshoot); every edge interpolates between the two boxes. The corners blend from a
-    /// capsule (cornerK 0) to the panel radius (cornerK 1).</summary>
-    private void ApplyMenuFrame(double pw, double ph, double cornerK, double glassA, double labelScale, double zoom)
-    {
-        double menuR = _menuLeft + _menuW, menuB = _menuTop + _menuH;
-        double l = _seedL + (_menuLeft - _seedL) * pw, r = _seedR + (menuR - _seedR) * pw;
-        double t = _seedT + (_menuTop - _seedT) * ph, b = _seedB + (menuB - _seedB) * ph;
-        double w = Math.Max(4, r - l), h = Math.Max(4, b - t);
-        Canvas.SetLeft(MenuRoot, l);
-        Canvas.SetTop(MenuRoot, t);
-        MenuRoot.Width = w;
-        MenuRoot.Height = h;
-        // iOS continuous corner: the outline morphs from a capsule (superellipse n = 2, a = half the short side) to the settled
-        // squircle (n = 2.8, semi-axis a = 1.31 R, R = 0.25 h — the measured continuous corner, smoothing 0.66). The lens SDF,
-        // highlight, shadow, clip and rim all share (a, n), so nothing shows a seam.
-        double capsule = Math.Min(w, h) / 2;
-        double k = Math.Clamp(cornerK, 0, 1);
-        double a = Math.Max(0, Math.Min(capsule, capsule + (1.31 * _menuRadius - capsule) * k));
-        // Settled continuous-corner exponent. Context stays ~2.5 (soft, re-measured); the PULL-DOWN settles SQUARER
-        // (n ~4.5, spec IOS26_PULLDOWN_SPEC §5) while still being born near-elliptical (n~2 while small), so the morph
-        // reads ellipse -> squircle. Birth is near-elliptical in both because k -> 0 as the nub shrinks.
-        double n = 2 + (_anchorFades ? 2.5 : 0.5) * k;
-        MenuGlass.CornerRadius = new CornerRadius(a);
-        MenuGlass.CornerExponent = n;
-        var outline = LiquidGlassAvaloniaUI.LiquidGlassShapes.CreateSquircleGeometry(new Rect(0, 0, w, h), a, n);
-        MenuClip.Clip = outline;
-        MenuRimPath.Width = w;
-        MenuRimPath.Height = h;
-        MenuRimPath.Data = outline;
-        MenuGlass.Opacity = glassA;
-        MenuRimPath.Opacity = glassA;
-        MenuGlass.BackdropZoom = 1.0;   // faithful: interior stays 1× — the circle-map lens does the edge magnification, not a zoom
-        _ = zoom;                       // (kept in the signature; the reference panel has no centre magnifier)
-        // context: the content scales WITH the box (iOS scales the menu's content as the panel grows — verified by the row
-        // pitch growing 64 -> 86 -> 107 px through the open); pull-down uses labelScale for its lens magnify instead.
-        double contentScale = _anchorFades ? labelScale : (w / Math.Max(1.0, _menuW));
-        MenuItems.RenderTransform = Math.Abs(contentScale - 1) < 0.002 ? null : new ScaleTransform(contentScale, contentScale);
-    }
-
     /// <summary>Menu glass per theme, from the reference: dark = a translucent cool-grey frosted panel (the rows behind
     /// read as soft blobs) with a bright top rim; light = a near-opaque frosted white with a darker hairline and a
     /// clearly visible drop shadow. Both bend the backdrop at the rim with the 26.2 edge model.</summary>
@@ -2947,7 +2934,7 @@ public partial class MainWindow : Window
         bool dark = ActualThemeVariant == Avalonia.Styling.ThemeVariant.Dark;
         var g = MenuGlass;
         // Faithful circle-map lens (reference dialog/panel: refractionHeight 12, amount -24, saturation 1.5,
-        // brightness 0.2). Interior stays 1× via the circle-map early-out — NO Snell, NO BackdropZoom (see ApplyMenuFrame).
+        // brightness 0.2). Interior stays 1× via the circle-map early-out — NO Snell, NO BackdropZoom (see ApplyMenuMorph).
         g.SnellRefraction = true;   // MC 26.2 hotbar glass.fsh (reglass defaults): Snell edge band, IOR 1.4, dispersion 7 * 0.015
         g.SnellThickness = 13.15;                // REF_THICKNESS: a fixed ~13 px band from the rim
         g.SnellIor = 1.4;
@@ -4121,7 +4108,8 @@ public partial class MainWindow : Window
     private DispatcherTimer? _scrollTimer;
     private readonly System.Diagnostics.Stopwatch _scrollSw = new();
     private const double ScrollStep = 110;   // pixels per wheel notch
-    private const double ScrollDecay = 14.0; // higher = snappier settle
+    // iOS UIScrollView.DecelerationRate.fast (0.99 per ms): the wheel glide's rate = 1 / its time constant (~10 per s)
+    private static readonly double ScrollDecay = 1.0 / Ios.DecelerationTau(Ios.DecelerationFast);
 
     private void OnDetailScrollWheel(object? sender, PointerWheelEventArgs e)
     {
@@ -4350,7 +4338,7 @@ public partial class MainWindow : Window
         Canvas.SetTop(SkinGalleryRoot, (OverlayHost.Bounds.Height - 460) / 2);
         var appear = new Animation
         {
-            Duration = TimeSpan.FromMilliseconds(180), Easing = new CubicEaseOut(),
+            Duration = Ios.Duration(Ios.BlurIn, true), Easing = Ios.Easing(Ios.BlurIn, true),
             FillMode = FillMode.Forward,
             Children = {
                 new KeyFrame { Cue = new Cue(0d), Setters = { new Setter(OpacityProperty, 0d) } },
@@ -4670,7 +4658,7 @@ public partial class MainWindow : Window
 
         var fadeOut = new Animation
         {
-            Duration = dur, Easing = ease, FillMode = FillMode.Forward,
+            Duration = Ios.Duration(Ios.BlurOut, true), Easing = Ios.Easing(Ios.BlurOut, true), FillMode = FillMode.Forward,
             Children = {
                 new KeyFrame { Cue = new Cue(0d), Setters = { new Setter(OpacityProperty, 1d) } },
                 new KeyFrame { Cue = new Cue(1d), Setters = { new Setter(OpacityProperty, 0d) } },
@@ -4678,7 +4666,7 @@ public partial class MainWindow : Window
         };
         var fadeIn = new Animation
         {
-            Duration = dur, Easing = ease, FillMode = FillMode.Forward,
+            Duration = Ios.Duration(Ios.BlurIn, true), Easing = Ios.Easing(Ios.BlurIn, true), FillMode = FillMode.Forward,
             Children = {
                 new KeyFrame { Cue = new Cue(0d), Setters = {
                     new Setter(OpacityProperty, 0d),
@@ -4771,7 +4759,7 @@ public partial class MainWindow : Window
             var dur = TimeSpan.FromMilliseconds(180);
             var fadeOut = new Animation
             {
-                Duration = dur, Easing = new CubicEaseIn(), FillMode = FillMode.Forward,
+                Duration = Ios.Duration(Ios.BlurOut, true), Easing = Ios.Easing(Ios.BlurOut, true), FillMode = FillMode.Forward,
                 Children = {
                     new KeyFrame { Cue = new Cue(0d), Setters = { new Setter(OpacityProperty, 1d) } },
                     new KeyFrame { Cue = new Cue(1d), Setters = { new Setter(OpacityProperty, 0d) } },
@@ -4783,7 +4771,7 @@ public partial class MainWindow : Window
             neu.Opacity = 0; neu.IsVisible = true;
             var fadeIn = new Animation
             {
-                Duration = dur, Easing = new CubicEaseOut(), FillMode = FillMode.Forward,
+                Duration = Ios.Duration(Ios.BlurIn, true), Easing = Ios.Easing(Ios.BlurIn, true), FillMode = FillMode.Forward,
                 Children = {
                     new KeyFrame { Cue = new Cue(0d), Setters = { new Setter(OpacityProperty, 0d) } },
                     new KeyFrame { Cue = new Cue(1d), Setters = { new Setter(OpacityProperty, 1d) } },
@@ -6809,7 +6797,7 @@ public partial class MainWindow : Window
                     VerticalAlignment = Avalonia.Layout.VerticalAlignment.Bottom,
                     Margin = new Thickness(0, 0, 0, 34), ZIndex = 450, IsHitTestVisible = false, Opacity = 0,
                     BoxShadow = new BoxShadows(new BoxShadow { Blur = 24, OffsetY = 8, Color = Color.FromArgb(70, 0, 0, 0) }),
-                    Transitions = new Transitions { new DoubleTransition { Property = OpacityProperty, Duration = TimeSpan.FromMilliseconds(180) } },
+                    Transitions = new Transitions { new DoubleTransition { Property = OpacityProperty, Duration = Ios.Duration(Ios.BlurIn, true), Easing = Ios.Easing(Ios.BlurIn, true) } },
                 };
                 _toast.Bind(Border.BackgroundProperty, this.GetResourceObservable("DetailBg"));
                 root.Children.Add(_toast);
@@ -7683,8 +7671,8 @@ public partial class MainWindow : Window
 
         var collapse = new Animation
         {
-            Duration = TimeSpan.FromMilliseconds(240),
-            Easing = new CubicEaseIn(),
+            Duration = Ios.Duration(Ios.MorphShrink),   // iOS menu shrink spring (0.9 / 0.3)
+            Easing = Ios.Easing(Ios.MorphShrink),
             FillMode = FillMode.Forward,
             Children =
             {
@@ -7753,8 +7741,8 @@ public partial class MainWindow : Window
 
             var morph = new Animation
             {
-                Duration = TimeSpan.FromMilliseconds(320),
-                Easing = new CubicEaseOut(), FillMode = FillMode.Forward,
+                Duration = Ios.Duration(Ios.Morph),   // iOS button-to-menu morph spring (0.8 / 0.3)
+                Easing = Ios.Easing(Ios.Morph), FillMode = FillMode.Forward,
                 Children =
                 {
                     new KeyFrame { Cue = new Cue(0d), Setters = {
@@ -7905,7 +7893,7 @@ public partial class MainWindow : Window
             {
                 if (gen != _pillFreezeGen) return;   // a newer slide started: it owns the freeze/unfreeze
                 LiquidGlassAvaloniaUI.LiquidGlassBackdrop.Unfreeze(SelPill);
-            }, TimeSpan.FromMilliseconds(360));
+            }, Ios.Duration(Ios.TabSelect) + TimeSpan.FromMilliseconds(20));   // the pill's iOS selection spring has settled
         }
         catch
         {

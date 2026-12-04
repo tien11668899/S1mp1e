@@ -18,6 +18,7 @@ namespace LiquidGlassAvaloniaUI
         private static SKRuntimeEffect? s_interactiveHighlightEffect;
         private static SKRuntimeEffect? s_progressiveMaskEffect;
         private static SKRuntimeEffect? s_backdropTransformEffect;
+        private static SKRuntimeEffect? s_morphMaskEffect;
         private static bool s_loaded;
 
         private readonly Rect _bounds;
@@ -94,6 +95,42 @@ namespace LiquidGlassAvaloniaUI
             s_interactiveHighlightEffect = LoadRuntimeEffect("avares://LiquidGlassAvaloniaUI/Assets/Shaders/LiquidGlassInteractiveHighlight.sksl");
             s_progressiveMaskEffect = LoadRuntimeEffect("avares://LiquidGlassAvaloniaUI/Assets/Shaders/LiquidGlassProgressiveMask.sksl");
             s_backdropTransformEffect = LoadRuntimeEffect("avares://LiquidGlassAvaloniaUI/Assets/Shaders/LiquidGlassBackdropTransform.sksl");
+            s_morphMaskEffect = LoadRuntimeEffect("avares://LiquidGlassAvaloniaUI/Assets/Shaders/LiquidGlassMorphMask.sksl");
+        }
+
+        // ---- S1mp1e: iOS 26 button -> menu morph (two merged rounded boxes; see LiquidGlassSurface.MorphEnabled) ----
+        private void SetMorphShapes(SKRuntimeEffectUniforms u)
+        {
+            Rect a = _parameters.MorphRectA, b = _parameters.MorphRectB;
+            u["shapeA"] = new[] { (float)a.Center.X, (float)a.Center.Y, (float)Math.Max(0, a.Width / 2), (float)Math.Max(0, a.Height / 2) };
+            u["radiusA"] = (float)Math.Max(0, _parameters.MorphRadiusA);
+            u["shapeB"] = new[] { (float)b.Center.X, (float)b.Center.Y, (float)Math.Max(0, b.Width / 2), (float)Math.Max(0, b.Height / 2) };
+            u["radiusB"] = (float)Math.Max(0, _parameters.MorphRadiusB);
+            u["smoothK"] = (float)Math.Max(0, _parameters.MorphSmoothing);
+        }
+
+        /// <summary>One device pixel in the canvas's local units (the anti-aliasing width of the merged outline).</summary>
+        private static float PixelInLocal(SKCanvas canvas)
+        {
+            SKMatrix m = canvas.TotalMatrix;
+            float s = Math.Max(Math.Abs(m.ScaleX) + Math.Abs(m.SkewY), Math.Abs(m.ScaleY) + Math.Abs(m.SkewX));
+            return s > 1e-4f ? 1f / s : 1f;
+        }
+
+        /// <summary>Cut everything drawn into the current layer to the merged outline (DstIn with its coverage).</summary>
+        private void ApplyMorphMask(SKCanvas canvas, SKRect rect)
+        {
+            if (s_morphMaskEffect is null)
+                return;
+            using SKRuntimeEffectUniforms mu = new(s_morphMaskEffect);
+            SetMorphShapes(mu);
+            mu["aa"] = PixelInLocal(canvas);
+            using SKRuntimeEffectChildren mc = new(s_morphMaskEffect);
+            using SKShader? mask = s_morphMaskEffect.ToShader(mu, mc);
+            if (mask is null)
+                return;
+            using SKPaint maskPaint = new() { Shader = mask, BlendMode = SKBlendMode.DstIn };
+            canvas.DrawRect(rect, maskPaint);
         }
 
         private static SKRuntimeEffect? LoadRuntimeEffect(string assetUriString)
@@ -223,6 +260,11 @@ namespace LiquidGlassAvaloniaUI
                     lensUniforms["snellIor"] = (float)Math.Max(_parameters.SnellIor, 1.0001);
                     lensUniforms["snellOffset"] = (float)_parameters.SnellOffset;
                     lensUniforms["snellDispersion"] = (float)Math.Max(_parameters.SnellDispersion, 0.0);
+                    if (_parameters.MorphEnabled)
+                    {
+                        lensUniforms["morph"] = 1.0f;
+                        SetMorphShapes(lensUniforms);
+                    }
 
                     using SKRuntimeEffectChildren lensChildren = new(s_lensEffect);
                     lensChildren["content"] = lensInput;
@@ -285,15 +327,27 @@ namespace LiquidGlassAvaloniaUI
                         };
 
                         SKRect rect = SKRect.Create(0, 0, size.Width, size.Height);
-                        using SKPath clipPath = CreateOutlinePath(rect, cornerRadii);
+                        if (_parameters.MorphEnabled && s_morphMaskEffect is not null)
+                        {
+                            // merged button + menu: draw into a layer, then cut it to the merged outline
+                            canvas.SaveLayer(rect, null);
+                            canvas.DrawRect(rect, paint);
+                            DrawSurfaceOverlay(canvas, rect);
+                            ApplyMorphMask(canvas, rect);
+                            canvas.Restore();
+                        }
+                        else
+                        {
+                            using SKPath clipPath = CreateOutlinePath(rect, cornerRadii);
 
-                        canvas.Save();
-                        canvas.ClipPath(clipPath, SKClipOperation.Intersect, true);
-                        canvas.DrawRect(rect, paint);
+                            canvas.Save();
+                            canvas.ClipPath(clipPath, SKClipOperation.Intersect, true);
+                            canvas.DrawRect(rect, paint);
 
-                        DrawSurfaceOverlay(canvas, rect);
+                            DrawSurfaceOverlay(canvas, rect);
 
-                        canvas.Restore();
+                            canvas.Restore();
+                        }
                     }
                     finally
                     {
@@ -722,6 +776,23 @@ namespace LiquidGlassAvaloniaUI
             uniforms["angle"] = angleRad;
             uniforms["falloff"] = (float)Clamp(_parameters.HighlightFalloff, 0.0, 8.0);
             uniforms["backRim"] = (float)Clamp(_parameters.HighlightBackRim, 0.0, 1.0);
+
+            if (_parameters.MorphEnabled)
+            {
+                // merged button + menu: the shader draws the rim band itself along the merged outline
+                uniforms["morph"] = 1.0f;
+                SetMorphShapes(uniforms);
+                uniforms["ringWidth"] = (float)Clamp(_parameters.HighlightWidth, 0.0, 100.0);
+                uniforms["ringSoft"] = (float)Math.Max(0.5, Clamp(_parameters.HighlightBlurRadius, 0.0, 20.0));
+                uniforms["aa"] = PixelInLocal(canvas);
+                using SKRuntimeEffectChildren morphChildren = new(s_highlightEffect);
+                using SKShader? morphShader = s_highlightEffect.ToShader(uniforms, morphChildren);
+                if (morphShader is null)
+                    return;
+                using SKPaint morphPaint = new() { Shader = morphShader, BlendMode = SKBlendMode.Plus, IsAntialias = true };
+                canvas.DrawRect(SKRect.Create(0, 0, size.Width, size.Height), morphPaint);
+                return;
+            }
 
             using SKRuntimeEffectChildren children = new(s_highlightEffect);
             using SKShader? shader = s_highlightEffect.ToShader(uniforms, children);

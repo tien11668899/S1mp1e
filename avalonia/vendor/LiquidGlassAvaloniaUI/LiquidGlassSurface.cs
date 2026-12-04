@@ -175,6 +175,32 @@ namespace LiquidGlassAvaloniaUI
         public static readonly StyledProperty<double> InnerShadowOpacityProperty =
             AvaloniaProperty.Register<LiquidGlassSurface, double>(nameof(InnerShadowOpacity), 1.0);
 
+        // S1mp1e: iOS 26 button -> menu morph. While MorphEnabled, the glass is TWO rounded boxes (A, B; rects in the control's
+        // own coordinates, radii in DIP) merged by a smooth union of radius MorphSmoothing (iOS's CASDFLayer gaussianRadius),
+        // instead of the control's own rounded rect: lens, rim and clip all follow the merged outline; the drop shadow is off.
+        public static readonly StyledProperty<bool> MorphEnabledProperty =
+            AvaloniaProperty.Register<LiquidGlassSurface, bool>(nameof(MorphEnabled), false);
+
+        public static readonly StyledProperty<Rect> MorphRectAProperty =
+            AvaloniaProperty.Register<LiquidGlassSurface, Rect>(nameof(MorphRectA), default);
+
+        public static readonly StyledProperty<double> MorphRadiusAProperty =
+            AvaloniaProperty.Register<LiquidGlassSurface, double>(nameof(MorphRadiusA), 0.0);
+
+        public static readonly StyledProperty<Rect> MorphRectBProperty =
+            AvaloniaProperty.Register<LiquidGlassSurface, Rect>(nameof(MorphRectB), default);
+
+        public static readonly StyledProperty<double> MorphRadiusBProperty =
+            AvaloniaProperty.Register<LiquidGlassSurface, double>(nameof(MorphRadiusB), 0.0);
+
+        public static readonly StyledProperty<double> MorphSmoothingProperty =
+            AvaloniaProperty.Register<LiquidGlassSurface, double>(nameof(MorphSmoothing), 0.0);
+
+        // S1mp1e: how much glass there is (iOS "glass appearing": one amount scales every refraction, blur, fill, rim and
+        // shadow field — not an opacity fade). 1 = as configured; 0 = no glass at all; may overshoot slightly with a spring.
+        public static readonly StyledProperty<double> MaterialAmountProperty =
+            AvaloniaProperty.Register<LiquidGlassSurface, double>(nameof(MaterialAmount), 1.0);
+
         static LiquidGlassSurface()
         {
             // TemplatedControl defaults ClipToBounds=true, which would clip the shadow pass to the control bounds.
@@ -216,9 +242,58 @@ namespace LiquidGlassAvaloniaUI
                 ShadowRadiusProperty,
                 ShadowOffsetProperty,
                 ShadowColorProperty,
-                ShadowOpacityProperty);
+                ShadowOpacityProperty,
+                MorphEnabledProperty,
+                MorphRectAProperty,
+                MorphRadiusAProperty,
+                MorphRectBProperty,
+                MorphRadiusBProperty,
+                MorphSmoothingProperty,
+                MaterialAmountProperty);
 
             TemplateProperty.OverrideDefaultValue<LiquidGlassSurface>(CreateDefaultTemplate());
+        }
+
+        public bool MorphEnabled
+        {
+            get => GetValue(MorphEnabledProperty);
+            set => SetValue(MorphEnabledProperty, value);
+        }
+
+        public Rect MorphRectA
+        {
+            get => GetValue(MorphRectAProperty);
+            set => SetValue(MorphRectAProperty, value);
+        }
+
+        public double MorphRadiusA
+        {
+            get => GetValue(MorphRadiusAProperty);
+            set => SetValue(MorphRadiusAProperty, value);
+        }
+
+        public Rect MorphRectB
+        {
+            get => GetValue(MorphRectBProperty);
+            set => SetValue(MorphRectBProperty, value);
+        }
+
+        public double MorphRadiusB
+        {
+            get => GetValue(MorphRadiusBProperty);
+            set => SetValue(MorphRadiusBProperty, value);
+        }
+
+        public double MorphSmoothing
+        {
+            get => GetValue(MorphSmoothingProperty);
+            set => SetValue(MorphSmoothingProperty, value);
+        }
+
+        public double MaterialAmount
+        {
+            get => GetValue(MaterialAmountProperty);
+            set => SetValue(MaterialAmountProperty, value);
         }
 
         internal LiquidGlassInteractiveOverlay? InteractiveOverlay { get; private set; }
@@ -554,7 +629,7 @@ namespace LiquidGlassAvaloniaUI
             LiquidGlassDrawParameters parameters = CreateDrawParameters();
             Rect controlBounds = new(0, 0, Bounds.Width, Bounds.Height);
 
-            if (ShadowEnabled && ShadowOpacity > 0.001 && ShadowColor.A > 0 && ShadowRadius > 0.001)
+            if (ShadowEnabled && !MorphEnabled && parameters.ShadowOpacity > 0.001 && ShadowColor.A > 0 && ShadowRadius > 0.001)
                 context.Custom(new LiquidGlassShadowDrawOperation(controlBounds, parameters));
 
             LiquidGlassBackdropProvider.EnsureSnapshot(this);
@@ -638,8 +713,34 @@ namespace LiquidGlassAvaloniaUI
                         : Lerp(8.0, 2.0, -l);
             }
 
+            parameters.MorphEnabled = MorphEnabled;
+            parameters.MorphRectA = MorphRectA;
+            parameters.MorphRadiusA = MorphRadiusA;
+            parameters.MorphRectB = MorphRectB;
+            parameters.MorphRadiusB = MorphRadiusB;
+            parameters.MorphSmoothing = MorphSmoothing;
+
+            // iOS glass appearing / disappearing: one amount scales every field (refraction, blur, fills, rim, shadows).
+            double m = MaterialAmount;
+            if (Math.Abs(m - 1.0) > 1e-6)
+            {
+                m = Clamp(m, 0.0, 1.5);
+                parameters.RefractionAmount *= m;
+                parameters.SnellOffset *= m;
+                parameters.SnellDispersion *= Math.Min(m, 1.0);
+                parameters.BlurRadius = Math.Round(parameters.BlurRadius * m * 4.0) / 4.0;   // 0.25 px steps: bounded filter cache
+                parameters.SurfaceColor = ScaleAlpha(parameters.SurfaceColor, m);
+                parameters.TintColor = ScaleAlpha(parameters.TintColor, m);
+                parameters.HighlightOpacity *= m;
+                parameters.ShadowOpacity *= m;
+                parameters.InnerShadowOpacity *= m;
+            }
+
             return parameters;
         }
+
+        private static Color ScaleAlpha(Color c, double k)
+            => Color.FromArgb((byte)Math.Round(Clamp(c.A * k, 0.0, 255.0)), c.R, c.G, c.B);
 
         protected override void OnApplyTemplate(TemplateAppliedEventArgs e)
         {

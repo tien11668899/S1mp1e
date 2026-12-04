@@ -121,7 +121,7 @@
             <Setter Property="Cursor" Value="Hand"/>
             <Setter Property="Transitions">
                 <Transitions>
-                    <BoxShadowsTransition Property="BoxShadow" Duration="0:0:0.14"/>
+                    <BoxShadowsTransition Property="BoxShadow" Duration="0:0:0.612"><BoxShadowsTransition.Easing><ctl:IosDefaultEasing/></BoxShadowsTransition.Easing></BoxShadowsTransition>
                 </Transitions>
             </Setter>
         </Style>
@@ -133,7 +133,7 @@
             <Setter Property="Opacity" Value="0"/>
             <Setter Property="Transitions">
                 <Transitions>
-                    <DoubleTransition Property="Opacity" Duration="0:0:0.14"/>
+                    <DoubleTransition Property="Opacity" Duration="0:0:0.612"><DoubleTransition.Easing><ctl:IosDefaultEasing/></DoubleTransition.Easing></DoubleTransition>
                 </Transitions>
             </Setter>
         </Style>
@@ -286,7 +286,7 @@
             <!-- soft edge shadow so cards read as grounded glass, not flat fills (design rule 4) -->
             <Setter Property="BoxShadow" Value="0 3 12 0 #18000000"/>
             <Setter Property="Transitions">
-                <Transitions><BoxShadowsTransition Property="BoxShadow" Duration="0:0:0.16"/></Transitions>
+                <Transitions><BoxShadowsTransition Property="BoxShadow" Duration="0:0:0.612"><BoxShadowsTransition.Easing><ctl:IosDefaultEasing/></BoxShadowsTransition.Easing></BoxShadowsTransition></Transitions>
             </Setter>
         </Style>
         <Style Selector="Border.card:pointerover">
@@ -344,7 +344,7 @@
         <Style Selector="Border.modrow">
             <Setter Property="Transitions">
                 <Transitions>
-                    <BrushTransition Property="Background" Duration="0:0:0.14"/>
+                    <BrushTransition Property="Background" Duration="0:0:0.612"><BrushTransition.Easing><ctl:IosDefaultEasing/></BrushTransition.Easing></BrushTransition>
                 </Transitions>
             </Setter>
         </Style>
@@ -356,7 +356,7 @@
         <Style Selector="Border.navrow">
             <Setter Property="Transitions">
                 <Transitions>
-                    <BrushTransition Property="Background" Duration="0:0:0.16"/>
+                    <BrushTransition Property="Background" Duration="0:0:0.612"><BrushTransition.Easing><ctl:IosDefaultEasing/></BrushTransition.Easing></BrushTransition>
                 </Transitions>
             </Setter>
         </Style>
@@ -367,20 +367,16 @@
             <Setter Property="RenderTransformOrigin" Value="50%,50%"/>
             <Setter Property="Transitions">
                 <Transitions>
-                    <BrushTransition Property="Background" Duration="0:0:0.14"/>
-                    <BrushTransition Property="Foreground" Duration="0:0:0.14"/>
-                    <TransformOperationsTransition Property="RenderTransform" Duration="0:0:0.13" Easing="CubicEaseOut"/>
+                    <BrushTransition Property="Background" Duration="0:0:0.612"><BrushTransition.Easing><ctl:IosDefaultEasing/></BrushTransition.Easing></BrushTransition>
+                    <BrushTransition Property="Foreground" Duration="0:0:0.612"><BrushTransition.Easing><ctl:IosDefaultEasing/></BrushTransition.Easing></BrushTransition>
                 </Transitions>
             </Setter>
         </Style>
-        <!-- tactile "liquid" press: a small springy shrink -->
-        <Style Selector="Button.mini:pressed, Button.accent:pressed, Button.danger:pressed, Button.play:pressed, Button.chev:pressed">
-            <Setter Property="RenderTransform" Value="scale(0.96)"/>
-        </Style>
+        <!-- press: iOS 26 flex interaction (lift + jelly release), driven in code by Controls/FlexPress -->
         <Style Selector="Button.mini /template/ ContentPresenter, Button.accent /template/ ContentPresenter, Button.danger /template/ ContentPresenter, Button.play /template/ ContentPresenter">
             <Setter Property="Transitions">
                 <Transitions>
-                    <BrushTransition Property="Background" Duration="0:0:0.14"/>
+                    <BrushTransition Property="Background" Duration="0:0:0.612"><BrushTransition.Easing><ctl:IosDefaultEasing/></BrushTransition.Easing></BrushTransition>
                 </Transitions>
             </Setter>
         </Style>
@@ -1254,17 +1250,29 @@
                     <!-- hairline rim (dark: light top edge; light: darker contour) -->
                     <Path x:Name="MenuRimPath" IsHitTestVisible="False" StrokeThickness="1" Fill="{x:Null}" Stretch="None"
                           HorizontalAlignment="Left" VerticalAlignment="Top"/>
-                    <!-- the items are laid out at their final size and REVEALED by this clip as the glass grows -->
-                    <Border x:Name="MenuClip" ClipToBounds="True">
+                    <!-- iOS 26 button -> menu morph (measured live in iOS 26, see ApplyMenuMorph): MenuClip is the MENU shape;
+                         its content (laid out at the final size) is pinned to the shape's near edge and scales with it -->
+                    <Border x:Name="MenuClip" ClipToBounds="True" HorizontalAlignment="Left" VerticalAlignment="Top">
                         <Panel>
-                            <!-- iOS 26 selection capsule: a single rigid stadium behind the rows that springs
-                                 from row-centre to row-centre under the pointer / keyboard focus. Fill + geometry
-                                 set in code (ApplyCapsuleTheme / MenuCapsuleTick). Hidden until first hover. -->
-                            <Canvas x:Name="MenuCapsuleLayer" IsHitTestVisible="False">
-                                <Border x:Name="MenuCapsule" IsHitTestVisible="False" Opacity="0"/>
-                            </Canvas>
-                            <StackPanel x:Name="MenuItems" Margin="4"/>
+                            <!-- the trigger's label, stretched to the menu's width, fading out inside the menu shape -->
+                            <Border x:Name="MorphMenuLabel" IsHitTestVisible="False" Opacity="0"
+                                    HorizontalAlignment="Left" VerticalAlignment="Top" RenderTransformOrigin="50%,50%"/>
+                            <Panel x:Name="MenuContent" HorizontalAlignment="Left" VerticalAlignment="Top">
+                                <!-- iOS 26 selection capsule: a single rigid stadium behind the rows that springs
+                                     from row-centre to row-centre under the pointer / keyboard focus. Fill + geometry
+                                     set in code (ApplyCapsuleTheme / MenuCapsuleTick). Hidden until first hover. -->
+                                <Canvas x:Name="MenuCapsuleLayer" IsHitTestVisible="False">
+                                    <Border x:Name="MenuCapsule" IsHitTestVisible="False" Opacity="0"/>
+                                </Canvas>
+                                <StackPanel x:Name="MenuItems" Margin="4"/>
+                            </Panel>
                         </Panel>
+                    </Border>
+                    <!-- iOS 26 morph: the TRIGGER shape with its own label (shrinking into the menu / growing back) -->
+                    <Border x:Name="MorphBtnClip" ClipToBounds="True" IsHitTestVisible="False" IsVisible="False"
+                            HorizontalAlignment="Left" VerticalAlignment="Top">
+                        <Border x:Name="MorphBtnLabel" HorizontalAlignment="Left" VerticalAlignment="Top"
+                                RenderTransformOrigin="50%,50%"/>
                     </Border>
                 </Panel>
                 <!-- Mod detail sheet — same glass optics as MenuRoot but wider and

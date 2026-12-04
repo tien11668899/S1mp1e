@@ -224,11 +224,9 @@ internal sealed class GlassSliderSurface : Control
     private const double HW = 13, HH = 8.5;      // rest capsule 26×17 (iOS 111×72, 1.54 : 1)
     private const double TrackH = 4;
     private const double GrabSlop = 3;
-    // reference slider knob POSITION spring = critical k=1000 → Tune(0.199,0) (build-slider.ts:133 isToggleKnob →
-    // tg.fraction springStepCritical, methods-animation.ts:149-155). No bounce: the slide never overshoots.
-    private const double GlideS = 0.199;
-    // reference drag-velocity squash spring = k=300 ζ0.5 → Tune(0.363,0.5) (spring.ts:68-69).
-    private const double StretchDurS = 0.363;
+    // iOS: a jump (track click / typed value) on DesignLibrary's quick 0.25 s spring, a release on UIKit's default
+    // 0.5 s spring (both critically damped: the slide never overshoots).
+    private static readonly Ios.Spec GlideJump = Ios.Quick, GlideRelease = Ios.Default;
     /// <summary>Room around the track for the lens overhang and its shadow (the lens/pill hosts extend this far).</summary>
     internal const double HostPadX = 26, HostPadY = 18;
 
@@ -237,10 +235,10 @@ internal sealed class GlassSliderSurface : Control
     private readonly Border _rim;               // thin light rim over the lens (no fill)
     private readonly Border _pill;
     private readonly GlassMotion.Clock _clock = new();
-    private readonly GlassMotion.Spring _lift = new(GlassMotion.MorphInS, 0);    // 0 = white pill, 1 = glass lens
-    private readonly GlassMotion.Spring _glide = new(GlideS, 0);      // drawn ratio minus base, decays to 0
+    private readonly GlassMotion.Spring _lift = new(Ios.LensLift, 0);    // 0 = white pill, 1 = glass lens
+    private readonly GlassMotion.Spring _glide = new(Ios.Quick, 0);      // drawn ratio minus base, decays to 0
     private readonly GlassMotion.Spring _stretch =
-        new GlassMotion.Spring(StretchDurS, 1).Tune(StretchDurS, GlassMotion.StretchBounce);
+        new GlassMotion.Spring(Ios.FlexSmall.Tracking, 1);   // iOS flex: drag stretch on the tracking spring
 
     private bool _dragging, _rebase, _released, _lifted, _frameRequested;
     private double _dragT, _grabDX, _lastBase = double.NaN, _drawnT = double.NaN, _lastThumbX = double.NaN, _speed;
@@ -356,7 +354,7 @@ internal sealed class GlassSliderSurface : Control
             // on the thumb: keep the grab offset; any leftover rubber-band overshoot eases out while dragging
             double c = GlassMotion.Clamp01(t);
             _grabDX = x - (TravelX0 + Span * c);
-            _glide.Tune(GlideS, 0);
+            _glide.Use(GlideJump);
             _glide.X = t - c;
             _glide.V = 0;
             _glide.Retarget(0);
@@ -370,7 +368,7 @@ internal sealed class GlassSliderSurface : Control
         _dragging = true;
         _pressTicks = Environment.TickCount64;
         _lifted = true;
-        _lift.Tune(GlassMotion.MorphInS, 0).Retarget(1);
+        _lift.Use(Ios.LensLift).Retarget(1);
         e.Pointer.Capture(this);
         e.Handled = true;
         Apply(x);
@@ -403,7 +401,7 @@ internal sealed class GlassSliderSurface : Control
         _dragging = false;
         _released = true;
         long now = Environment.TickCount64;
-        _holdUntilTicks = (now - _pressTicks) / 1000.0 < GlassMotion.TapS ? now + (long)(GlassMotion.TapHoldS * 1000) : now;
+        _holdUntilTicks = now + (long)(Ios.LensHangS * 1000);   // iOS lensHangTime: the lens stays up 0.22 s after release
         _owner.RaiseCommitted();
         Kick();
     }
@@ -435,8 +433,8 @@ internal sealed class GlassSliderSurface : Control
         else baseT = _owner.Norm();
         if (!double.IsNaN(_lastBase) && (!_dragging || _rebase) && baseT != _lastBase)
         {
-            if (_released) _glide.Tune(GlideS, 0);                                   // let go
-            else if (_rebase || (_glide.X == 0 && _glide.V == 0)) _glide.Tune(GlideS, 0);   // track click / typed
+            if (_released) _glide.Use(GlideRelease);   // let go: UIKit default spring
+            else if (_rebase || (_glide.X == 0 && _glide.V == 0)) _glide.Use(GlideJump);   // track click / typed: DesignLibrary quick spring
             _glide.X += _lastBase - baseT;                  // keep the thumb where it was drawn, then glide to the new base
             _glide.Retarget(0);
             if (_released) _glide.SettleMonotonic(); else _glide.CapOvershoot();
@@ -454,7 +452,7 @@ internal sealed class GlassSliderSurface : Control
         if (!_dragging && _lifted && now >= _holdUntilTicks)
         {
             _lifted = false;
-            _lift.Tune(GlassMotion.MorphOutS, 0).Retarget(0);
+            _lift.Use(Ios.LensUnlift).Retarget(0);
         }
         _lift.Update(dt);
         _lift.Settle(0.002);

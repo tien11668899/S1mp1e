@@ -26,6 +26,8 @@
       <AvaloniaResource Include="Assets\Shaders\LiquidGlassProgressiveMask.sksl" />
       <None Remove="Assets\Shaders\LiquidGlassBackdropTransform.sksl" />
       <AvaloniaResource Include="Assets\Shaders\LiquidGlassBackdropTransform.sksl" />
+      <None Remove="Assets\Shaders\LiquidGlassMorphMask.sksl" />
+      <AvaloniaResource Include="Assets\Shaders\LiquidGlassMorphMask.sksl" />
     </ItemGroup>
 
 </Project>

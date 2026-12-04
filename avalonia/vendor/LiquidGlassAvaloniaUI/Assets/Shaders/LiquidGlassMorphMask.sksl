@@ -1,0 +1,30 @@
+// S1mp1e: coverage of the merged button + menu outline (iOS 26 button -> menu morph), used with DstIn to cut the glass
+// layer to that outline. Same boxes and smooth union as LiquidGlassShader.sksl; anti-aliased over aa DIP (one pixel).
+
+uniform float4 shapeA;   // centre xy, half size zw (DIP, control coordinates)
+uniform float radiusA;
+uniform float4 shapeB;
+uniform float radiusB;
+uniform float smoothK;
+uniform float aa;
+
+float sdBoxR(float2 p, float2 b, float r) {
+    r = min(r, min(b.x, b.y));
+    float2 q = abs(p) - (b - float2(r));
+    return length(max(q, 0.0)) + min(max(q.x, q.y), 0.0) - r;
+}
+
+half4 main(float2 coord) {
+    float da = sdBoxR(coord - shapeA.xy, shapeA.zw, radiusA);
+    float db = sdBoxR(coord - shapeB.xy, shapeB.zw, radiusB);
+    float k = max(smoothK, 0.0);
+    float sd;
+    if (k < 0.01) {
+        sd = min(da, db);
+    } else {
+        float h = clamp(0.5 + 0.5 * (db - da) / k, 0.0, 1.0);
+        sd = mix(db, da, h) - k * h * (1.0 - h);
+    }
+    half a = half(clamp(0.5 - sd / max(aa, 1e-4), 0.0, 1.0));
+    return half4(a, a, a, a);
+}

@@ -69,5 +69,13 @@ namespace LiquidGlassAvaloniaUI
         public Vector InnerShadowOffset { get; set; }
         public Color InnerShadowColor { get; set; }
         public double InnerShadowOpacity { get; set; }
+
+        // S1mp1e: two merged rounded boxes (button + menu) instead of the control's own outline (see LiquidGlassSurface).
+        public bool MorphEnabled { get; set; }
+        public Rect MorphRectA { get; set; }
+        public double MorphRadiusA { get; set; }
+        public Rect MorphRectB { get; set; }
+        public double MorphRadiusB { get; set; }
+        public double MorphSmoothing { get; set; }
     }
 }

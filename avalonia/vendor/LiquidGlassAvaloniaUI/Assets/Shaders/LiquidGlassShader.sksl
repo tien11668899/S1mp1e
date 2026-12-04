@@ -124,14 +124,51 @@ half4 sampleDispersed(float2 refractedCoord, float2 dispersedCoord) {
     return color;
 }
 
+// S1mp1e: iOS 26 button -> menu morph. Two rounded boxes (centre xy, half size zw; radius) merged by a smooth union of
+// radius smoothK (the polynomial smooth minimum); morph = 0 keeps the control's own outline (every existing surface).
+uniform float morph;
+uniform float4 shapeA;
+uniform float radiusA;
+uniform float4 shapeB;
+uniform float radiusB;
+uniform float smoothK;
+
+float sdBoxR(float2 p, float2 b, float r) {
+    return sdRoundedRect(p, b, min(r, min(b.x, b.y)));
+}
+
+// the per-box normal with the same widened corner (1.5 x radius) the single-box lens uses, for an even rim
+float2 gradBoxR(float2 p, float2 b, float r) {
+    return gradSdRoundedRect(p, b, min(min(r, min(b.x, b.y)) * 1.5, min(b.x, b.y)));
+}
+
 half4 main(float2 coord) {
     float2 halfSize = size * 0.5;
     float2 centeredCoord = coord - halfSize;
     float radius = radiusAt(centeredCoord, cornerRadii);
 
     bool squircle = cornerExponent > 2.001;
-    float sd = squircle ? sdSquircleRect(centeredCoord, halfSize, radius, cornerExponent)
-                        : sdRoundedRect(centeredCoord, halfSize, radius);
+    float sd;
+    float2 morphNormal = float2(0.0);
+    if (morph > 0.5) {
+        float2 pa = coord - shapeA.xy;
+        float2 pb = coord - shapeB.xy;
+        float da = sdBoxR(pa, shapeA.zw, radiusA);
+        float db = sdBoxR(pb, shapeB.zw, radiusB);
+        float k = max(smoothK, 0.0);
+        float hk = k < 0.01 ? step(da, db) : clamp(0.5 + 0.5 * (db - da) / k, 0.0, 1.0);
+        sd = k < 0.01 ? min(da, db) : mix(db, da, hk) - k * hk * (1.0 - hk);
+        float2 g = mix(gradBoxR(pb, shapeB.zw, radiusB), gradBoxR(pa, shapeA.zw, radiusA), hk);
+        morphNormal = length(g) > 1e-4 ? normalize(g) : float2(0.0, -1.0);
+        // the refraction band and the dispersion are measured against the larger (menu) box
+        halfSize = shapeA.zw;
+        centeredCoord = pa;
+        radius = radiusA;
+        squircle = false;
+    } else {
+        sd = squircle ? sdSquircleRect(centeredCoord, halfSize, radius, cornerExponent)
+                      : sdRoundedRect(centeredCoord, halfSize, radius);
+    }
 
     if (snell > 0.5) {
         // Port of LiquidGlass26 glass.fsh: xR = 1 - depth/band, thetaI = asin(xR^2), thetaT = asin(sin(thetaI)/IOR),
@@ -147,7 +184,8 @@ half4 main(float2 coord) {
         float thetaT = asin(clamp(sin(thetaI) / snellIor, -1.0, 1.0));
         float edgeFactor = -tan(thetaT - thetaI);
         float gradR = min(radius * 1.5, min(halfSize.x, halfSize.y));
-        float2 n = squircle ? gradSdSquircleRect(centeredCoord, halfSize, gradR, cornerExponent)
+        float2 n = morph > 0.5 ? morphNormal
+                 : squircle ? gradSdSquircleRect(centeredCoord, halfSize, gradR, cornerExponent)
                             : gradSdRoundedRect(centeredCoord, halfSize, gradR);
         float2 off = -n * edgeFactor * snellOffset;
         if (snellDispersion <= 0.0005) {
@@ -171,7 +209,8 @@ half4 main(float2 coord) {
 
     float d = circleMap(1.0 - (-sd / h)) * refractionAmount;
     float gradRadius = min(radius * 1.5, min(halfSize.x, halfSize.y));
-    float2 grad = squircle ? gradSdSquircleRect(centeredCoord, halfSize, gradRadius, cornerExponent)
+    float2 grad = morph > 0.5 ? morphNormal
+                : squircle ? gradSdSquircleRect(centeredCoord, halfSize, gradRadius, cornerExponent)
                            : gradSdRoundedRect(centeredCoord, halfSize, gradRadius);
     grad = normalize(grad + depthEffect * normalize(centeredCoord));
 

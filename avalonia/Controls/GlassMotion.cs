@@ -14,16 +14,16 @@ namespace S1mp1e.Controls;
 /// </summary>
 internal static class GlassMotion
 {
-    /// <summary>Grab: white pill → glass lens (the recording snaps in 50–80 ms).</summary>
-    public const double MorphInS = 0.13;
-    /// <summary>Release: lens → white pill (collapses monotonically over ~250–270 ms).</summary>
-    public const double MorphOutS = 0.28;
+    /// <summary>Grab: white pill → glass lens. iOS 26 liquid lens liftSpring: damping 0.625, response 0.27 (<see cref="Ios.LensLift"/>).</summary>
+    public const double MorphInS = 0.27;
+    /// <summary>Release: lens → white pill. iOS unLiftSpring: damping 0.7, response 0.5 (<see cref="Ios.LensUnlift"/>).</summary>
+    public const double MorphOutS = 0.50;
     /// <summary>Thumb settling onto its value after release (UIKit's default: 0.5 s, damping 1).</summary>
     public const double SettleS = 0.50;
-    /// <summary>Thumb catching up after a jump (track click, typed value).</summary>
-    public const double JumpS = 0.24;
-    /// <summary>A press shorter than this is a tap; the lens then lingers for <see cref="TapHoldS"/>.</summary>
-    public const double TapS = 0.15, TapHoldS = 0.20;
+    /// <summary>Thumb catching up after a jump (track click, typed value): DesignLibrary's 0.25 s spring.</summary>
+    public const double JumpS = 0.25;
+    /// <summary>iOS lensHangTime: the lens stays lifted 0.22 s after the touch ends.</summary>
+    public const double TapS = 0.15, TapHoldS = Ios.LensHangS;
 
     /// <summary>Pressed lens vs the rest pill (recording: 111×72 capsule → 164×114 rounded rect,
     /// corner radius 0.94 × its half-height).</summary>
@@ -44,15 +44,15 @@ internal static class GlassMotion
     public static double StretchTarget(double speedPx, double pillWidthPx)
     {
         double s = pillWidthPx <= 0 ? 0 : speedPx / pillWidthPx;
-        return 1 + 0.18 * (1 - Math.Exp(-s / 6.3));
+        return 1 + (Ios.FlexMaxScale - 1) * (1 - Math.Exp(-s / 6.3));   // iOS flex movement scale 0.9 .. 1.1
     }
 
     /// <summary>Lens at full morph for stretch λ: width / height scale and corner radius as a fraction of the
     /// half-height (relaxing to a capsule as the stretch saturates, as in the recording).</summary>
     public static (double w, double h, double corner) LensShape(double lambda)
     {
-        double l = Math.Clamp(lambda, 0.85, 1.30);
-        return (LensW * l, LensH / l, Math.Min(1, LensCorner + (1 - LensCorner) * Clamp01((l - 1) / 0.18)));
+        double l = Math.Clamp(lambda, Ios.FlexMinScale, Ios.FlexMaxScale);
+        return (LensW * l, LensH / l, Math.Min(1, LensCorner + (1 - LensCorner) * Clamp01((l - 1) / (Ios.FlexMaxScale - 1))));
     }
 
     public static double Ema(double dt, double tau) => 1 - Math.Exp(-dt / Math.Max(1e-4, tau));
@@ -78,6 +78,12 @@ internal static class GlassMotion
         public double X, V, Target;
 
         public Spring(double durationS, double initial) { Tune(durationS, 0); Snap(initial); }
+
+        /// <summary>An iOS spring (damping ratio + response, <see cref="Ios"/>).</summary>
+        public Spring(Ios.Spec spec, double initial) { Use(spec); Snap(initial); }
+
+        /// <summary>Re-tunes to an iOS spring, keeping the position and velocity.</summary>
+        public Spring Use(Ios.Spec s) => Tune(s.Response, s.Bounce);
 
         public Spring Tune(double durationS, double bounce)
         {

@@ -74,22 +74,61 @@ float2 gradSdSquircleRect(float2 coord, float2 halfSize, float a, float n) {
     }
 }
 
+// S1mp1e: iOS 26 button -> menu morph (see LiquidGlassShader.sksl). In morph mode the rim is not a stroked path: this
+// shader covers the whole control and draws the band itself, ringWidth inside the merged edge with a ringSoft inner edge
+// (standing in for the stroke's mask blur), anti-aliased over aa DIP (one device pixel).
+uniform float morph;
+uniform float4 shapeA;
+uniform float radiusA;
+uniform float4 shapeB;
+uniform float radiusB;
+uniform float smoothK;
+uniform float ringWidth;
+uniform float ringSoft;
+uniform float aa;
+
+float sdBoxR(float2 p, float2 b, float r) {
+    return sdRoundedRect(p, b, min(r, min(b.x, b.y)));
+}
+
+float2 gradBoxR(float2 p, float2 b, float r) {
+    return gradSdRoundedRect(p, b, min(min(r, min(b.x, b.y)) * 1.5, min(b.x, b.y)));
+}
+
 half4 main(float2 coord) {
     float2 halfSize = size * 0.5;
     float2 centeredCoord = coord - halfSize;
     float radius = radiusAt(centeredCoord, cornerRadii);
 
     // Compute the "surface normal" using SDF gradient.
-    float gradRadius = min(radius * 1.5, min(halfSize.x, halfSize.y));
-    float2 grad = cornerExponent > 2.001 ? gradSdSquircleRect(centeredCoord, halfSize, gradRadius, cornerExponent)
-                                         : gradSdRoundedRect(centeredCoord, halfSize, gradRadius);
+    float2 grad;
+    float ring = 1.0;
+    if (morph > 0.5) {
+        float2 pa = coord - shapeA.xy;
+        float2 pb = coord - shapeB.xy;
+        float da = sdBoxR(pa, shapeA.zw, radiusA);
+        float db = sdBoxR(pb, shapeB.zw, radiusB);
+        float k = max(smoothK, 0.0);
+        float hk = k < 0.01 ? step(da, db) : clamp(0.5 + 0.5 * (db - da) / k, 0.0, 1.0);
+        float sd = k < 0.01 ? min(da, db) : mix(db, da, hk) - k * hk * (1.0 - hk);
+        float inner = clamp((sd + ringWidth + ringSoft) / max(2.0 * ringSoft + aa, 1e-3), 0.0, 1.0);
+        inner = inner * inner * (3.0 - 2.0 * inner);
+        ring = inner * clamp(0.5 - sd / max(aa, 1e-4), 0.0, 1.0);
+        if (ring <= 0.0) return half4(0.0);
+        float2 g = mix(gradBoxR(pb, shapeB.zw, radiusB), gradBoxR(pa, shapeA.zw, radiusA), hk);
+        grad = length(g) > 1e-4 ? normalize(g) : float2(0.0, -1.0);
+    } else {
+        float gradRadius = min(radius * 1.5, min(halfSize.x, halfSize.y));
+        grad = cornerExponent > 2.001 ? gradSdSquircleRect(centeredCoord, halfSize, gradRadius, cornerExponent)
+                                      : gradSdRoundedRect(centeredCoord, halfSize, gradRadius);
+    }
     float2 normal = float2(cos(angle), sin(angle));
 
     float d = dot(grad, normal);
     float f = max(falloff, 0.0);
     // Directional rim: the light-facing edge (d>0) at full strength, the opposite edge (d<0) scaled by backRim.
     // backRim == 1 reduces exactly to pow(abs(d), falloff) — the original symmetric rim.
-    float intensity = pow(max(d, 0.0), f) + backRim * pow(max(-d, 0.0), f);
+    float intensity = (pow(max(d, 0.0), f) + backRim * pow(max(-d, 0.0), f)) * ring;
     // Skia expects premultiplied output colors.
     half a = half(color.a * intensity);
     half3 rgb = half3(color.rgb) * a;

@@ -122,6 +122,7 @@ namespace LiquidGlassAvaloniaUI
 
             _pressProgress.Target = 1.0;
             _position.Target = _startPosition;
+            TuneFlex(true);
 
             HookTopLevel();
             ApplyDeformation();
@@ -160,6 +161,16 @@ namespace LiquidGlassAvaloniaUI
             EndInteraction();
         }
 
+        /// <summary>iOS flex springs for this element's size: tracking while pressed, the release (scale) spring after.</summary>
+        private void TuneFlex(bool pressed)
+        {
+            var flex = IosFlex.For(Math.Max(Bounds.Width, Bounds.Height));
+            double k = IosFlex.Stiffness(pressed ? flex.TrackingResponse : flex.ScaleResponse);
+            double z = pressed ? flex.TrackingDamping : flex.ScaleDamping;
+            _pressProgress.Tune(k, z);
+            _position.Tune(k, z);
+        }
+
         private void EndInteraction()
         {
             _activePointerId = null;
@@ -167,6 +178,7 @@ namespace LiquidGlassAvaloniaUI
 
             _pressProgress.Target = 0.0;
             _position.Target = _startPosition;
+            TuneFlex(false);
             ApplyDeformation();
             InvalidateSubscriberVisual();
             InteractiveOverlay?.InvalidateVisual();
@@ -224,11 +236,11 @@ namespace LiquidGlassAvaloniaUI
             double width = Bounds.Width;
             double height = Bounds.Height;
 
-            double progress = Clamp(_pressProgress.Value, 0.0, 1.0);
-            double maxScale = Math.Max(0.0, InteractiveMaxScaleDip);
-
-            // Matches LiquidButton.kt layerBlock math (dp converted to px there; DIPs here).
-            double scale = Lerp(1.0, 1.0 + maxScale / height, progress);
+            // iOS 26 flex interaction (S1mp1e 2026-11-09): the press LIFTS the element by its variant's liftScalePoints at
+            // the associated dimension (small 44 pt: +16, large 160 pt: +4, interpolated by size), unclamped so the release
+            // spring's undershoot shows; a drag stretches it by up to movementScalePts (scale 0.9 .. 1.1).
+            var flex = IosFlex.For(Math.Max(width, height));
+            double scale = 1.0 + (flex.LiftScale - 1.0) * Math.Max(-0.5, _pressProgress.Value);
 
             Point offset = _position.Value - _startPosition;
 
@@ -238,7 +250,7 @@ namespace LiquidGlassAvaloniaUI
             double tx = minDim * Math.Tanh(InitialDerivative * offset.X / minDim);
             double ty = minDim * Math.Tanh(InitialDerivative * offset.Y / minDim);
 
-            double maxDragScale = maxScale / height;
+            double maxDragScale = Math.Min(IosFlex.MaxScale - 1.0, flex.MovementPt / flex.DimensionPt);
             double angle = Math.Atan2(offset.Y, offset.X);
 
             double aspectX = Math.Min(width / height, 1.0);
@@ -298,8 +310,8 @@ namespace LiquidGlassAvaloniaUI
 
         private sealed class SpringDouble
         {
-            private readonly double _stiffness;
-            private readonly double _dampingRatio;
+            private double _stiffness;
+            private double _dampingRatio;
             private readonly double _threshold;
 
             public SpringDouble(double stiffness, double dampingRatio, double threshold)
@@ -312,6 +324,13 @@ namespace LiquidGlassAvaloniaUI
             public double Value { get; private set; }
             public double Velocity { get; private set; }
             public double Target { get; set; }
+
+            /// <summary>Another spring from here on (iOS: tracking while pressed, release spring after); keeps the motion.</summary>
+            public void Tune(double stiffness, double dampingRatio)
+            {
+                _stiffness = stiffness;
+                _dampingRatio = dampingRatio;
+            }
 
             public void SnapTo(double value)
             {
@@ -328,9 +347,15 @@ namespace LiquidGlassAvaloniaUI
                 double k = _stiffness;
                 double c = 2.0 * _dampingRatio * Math.Sqrt(k);
 
-                double a = -k * (x - target) - c * v;
-                v += a * dt;
-                x += v * dt;
+                // sub-steps of at most 1/480 s: the stiffer iOS springs stay exact at any frame rate
+                int n = Math.Max(1, (int)Math.Ceiling(dt * 480));
+                double h = dt / n;
+                for (int i = 0; i < n; i++)
+                {
+                    double a = -k * (x - target) - c * v;
+                    v += a * h;
+                    x += v * h;
+                }
 
                 Value = x;
                 Velocity = v;
@@ -370,6 +395,12 @@ namespace LiquidGlassAvaloniaUI
                     _x.Target = value.X;
                     _y.Target = value.Y;
                 }
+            }
+
+            public void Tune(double stiffness, double dampingRatio)
+            {
+                _x.Tune(stiffness, dampingRatio);
+                _y.Tune(stiffness, dampingRatio);
             }
 
             public void SnapTo(Point value)

@@ -46,7 +46,7 @@ namespace LiquidGlassAvaloniaUI
             if (surface.HighlightEnabled)
                 context.Custom(new LiquidGlassDrawOperation(bounds, parameters, null, LiquidGlassDrawPass.Highlight));
 
-            if (surface.InnerShadowEnabled && parameters.InnerShadowOpacity > 0.001 && parameters.InnerShadowColor.A > 0)
+            if (surface.InnerShadowEnabled && !parameters.MorphEnabled && parameters.InnerShadowOpacity > 0.001 && parameters.InnerShadowColor.A > 0)
                 context.Custom(new LiquidGlassInnerShadowDrawOperation(bounds, parameters));
         }
     }

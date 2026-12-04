@@ -36,7 +36,7 @@ public partial class MainWindow
                 VerticalAlignment = Avalonia.Layout.VerticalAlignment.Center };
             var chip = new Border { CornerRadius = new CornerRadius(8), Padding = new Thickness(13, 5),
                 Cursor = new Cursor(StandardCursorType.Hand), Child = label };
-            chip.Transitions = new Transitions { new BrushTransition { Property = Border.BackgroundProperty, Duration = TimeSpan.FromMilliseconds(160) } };
+            chip.Transitions = new Transitions { new BrushTransition { Property = Border.BackgroundProperty, Duration = S1mp1e.Controls.Ios.Duration(S1mp1e.Controls.Ios.Default, true), Easing = S1mp1e.Controls.Ios.Easing(S1mp1e.Controls.Ios.Default, true) } };
             var k = key;
             chip.PointerPressed += (_, _) => { if (_gameTab != k) { _gameTab = k; _ = RefreshGamePageAsync(); } };
             _gameChips.Add((key, chip, label));
@@ -285,7 +285,7 @@ public partial class MainWindow
         foreach (var f in shots.Take(120))
         {
             var img = new Image { Stretch = Stretch.UniformToFill, Opacity = 0,
-                Transitions = new Transitions { new DoubleTransition { Property = OpacityProperty, Duration = TimeSpan.FromMilliseconds(220) } } };
+                Transitions = new Transitions { new DoubleTransition { Property = OpacityProperty, Duration = S1mp1e.Controls.Ios.Duration(S1mp1e.Controls.Ios.BlurIn, true), Easing = S1mp1e.Controls.Ios.Easing(S1mp1e.Controls.Ios.BlurIn, true) } } };
             var tile = new Border { Width = 208, Height = 117, Margin = new Thickness(0, 0, 12, 12), CornerRadius = new CornerRadius(10),
                 ClipToBounds = true, Background = new SolidColorBrush(Color.Parse("#22808080")), Cursor = new Cursor(StandardCursorType.Hand),
                 Child = img };
@@ -337,7 +337,7 @@ public partial class MainWindow
             if (ServerList.Children.Count > 0) ServerList.Children.Add(RowDivider());
             var sl = s;
             var status = new TextBlock { Text = "連線中…", FontSize = 11, VerticalAlignment = Avalonia.Layout.VerticalAlignment.Center,
-                Transitions = new Transitions { new DoubleTransition { Property = OpacityProperty, Duration = TimeSpan.FromMilliseconds(180) } } };
+                Transitions = new Transitions { new DoubleTransition { Property = OpacityProperty, Duration = S1mp1e.Controls.Ios.Duration(S1mp1e.Controls.Ios.BlurIn, true), Easing = S1mp1e.Controls.Ios.Easing(S1mp1e.Controls.Ios.BlurIn, true) } } };
             status.Bind(TextBlock.ForegroundProperty, this.GetResourceObservable("TextSub"));
             var join = MiniButton("加入", () => JoinServer(sl, mc));
             ToolTip.SetTip(join, $"用 {mc} 開啟遊戲並直接連進 {sl.Address}");

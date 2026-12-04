@@ -48,7 +48,7 @@ public partial class MainWindow
                 if (c is Border { RenderTransform: not null } b)
                     b.RenderTransform = Avalonia.Media.Transformation.TransformOperations.Parse("scale(0.97)");
             }
-            DispatcherTimer.RunOnce(() => { try { root.Children.Remove(host); } catch { } }, TimeSpan.FromMilliseconds(220));
+            DispatcherTimer.RunOnce(() => { try { root.Children.Remove(host); } catch { } }, S1mp1e.Controls.Ios.Duration(S1mp1e.Controls.Ios.BlurIn, true));   // after the fade
         }
 
         for (int i = 0; i < buttons.Count; i++)
@@ -89,18 +89,21 @@ public partial class MainWindow
         };
         card.Bind(Border.BackgroundProperty, this.GetResourceObservable("DetailBg"));
 
-        // Enter: scrim fades up while the card fades in and settles from 94 % scale (Apple-style ease, no bounce).
-        var ease = new Avalonia.Animation.Easings.SplineEasing(0.32, 0.72, 0, 1);
+        // Enter (iOS springs): scrim and card fade in on the content blur-in spring (1.0 / 0.3) while the card settles from
+        // 94 % scale on the button-to-menu morph spring (0.8 / 0.3).
+        var ease = S1mp1e.Controls.Ios.Easing(S1mp1e.Controls.Ios.BlurIn, true);
+        var fadeDur = S1mp1e.Controls.Ios.Duration(S1mp1e.Controls.Ios.BlurIn, true);
         scrim.Opacity = 0;
         scrim.Transitions = new Avalonia.Animation.Transitions
-            { new Avalonia.Animation.DoubleTransition { Property = OpacityProperty, Duration = TimeSpan.FromMilliseconds(200), Easing = ease } };
+            { new Avalonia.Animation.DoubleTransition { Property = OpacityProperty, Duration = fadeDur, Easing = ease } };
         card.Opacity = 0;
         card.RenderTransformOrigin = RelativePoint.Center;
         card.RenderTransform = Avalonia.Media.Transformation.TransformOperations.Parse("scale(0.94)");
         card.Transitions = new Avalonia.Animation.Transitions
         {
-            new Avalonia.Animation.DoubleTransition { Property = OpacityProperty, Duration = TimeSpan.FromMilliseconds(200), Easing = ease },
-            new Avalonia.Animation.TransformOperationsTransition { Property = Visual.RenderTransformProperty, Duration = TimeSpan.FromMilliseconds(280), Easing = ease },
+            new Avalonia.Animation.DoubleTransition { Property = OpacityProperty, Duration = fadeDur, Easing = ease },
+            new Avalonia.Animation.TransformOperationsTransition { Property = Visual.RenderTransformProperty,
+                Duration = S1mp1e.Controls.Ios.Duration(S1mp1e.Controls.Ios.Morph), Easing = S1mp1e.Controls.Ios.Easing(S1mp1e.Controls.Ios.Morph) },
         };
         host.Children.Add(scrim);
         host.Children.Add(card);
