@@ -60,6 +60,9 @@ Corner corner(uint v) {
     // 區域裡的第幾個區塊（打包方式見 Sodium 的 LocalSectionIndex）
     uvec3 rel = (uvec3(c.light >> 24u) >> uvec3(5u, 0u, 2u)) & uvec3(7u, 3u, 7u);
     c.pos = vec3(p) * (32.0 / 1048576.0) - 8.0 + u_RegionOffset + vec3(rel) * 16.0;
+#ifdef SODIUM_CAMERA_OFFSET
+    c.pos -= u_CameraOffset;   // Sodium 0.9.3：相機的小數位移另外放（見 terrain.vsh）
+#endif
     return c;
 }
 

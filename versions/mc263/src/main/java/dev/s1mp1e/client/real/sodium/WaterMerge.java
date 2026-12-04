@@ -91,11 +91,13 @@ public final class WaterMerge {
         if (!Real.waterMergeOn || !RealBlockClass.currentIsWater()) return false;
         if (facing != ModelQuadFacing.POS_Y && facing != ModelQuadFacing.NEG_Y) return false;
         if (material == null || !material.isTranslucent() || builder == null) return false;
-        float y = quad.getY(0);
+        // 頂點經 QuadAccess 讀（Sodium 0.9.3 把 ModelQuadView 的 getX 這些改名成 sodium$getX）
+        if (!QuadAccess.OK) return false;
+        float y = QuadAccess.y(quad, 0);
         int corners = 0;
         for (int i = 0; i < 4; i++) {
-            if (quad.getY(i) != y) return false;
-            float x = quad.getX(i), z = quad.getZ(i);
+            if (QuadAccess.y(quad, i) != y) return false;
+            float x = QuadAccess.x(quad, i), z = QuadAccess.z(quad, i);
             int cx = x == 0.0F ? 0 : x == 1.0F ? 1 : -1, cz = z == 0.0F ? 0 : z == 1.0F ? 1 : -1;
             if (cx < 0 || cz < 0) return false;
             corners |= (cx | cz << 1) << (i * 2);
@@ -120,14 +122,14 @@ public final class WaterMerge {
         q.facing = facing;
         q.flip = flip;
         q.material = material;
-        q.sprite = quad.getSprite();
+        q.sprite = QuadAccess.sprite(quad);
         q.corners = corners;
         q.light = light[0];
         q.ao = ao[0];
         q.color = colors[0];
         for (int i = 0; i < 4; i++) {
-            q.uv[i * 2] = quad.getTexU(i);
-            q.uv[i * 2 + 1] = quad.getTexV(i);
+            q.uv[i * 2] = QuadAccess.u(quad, i);
+            q.uv[i * 2 + 1] = QuadAccess.v(quad, i);
         }
         a.quads.add(q);
         return true;

@@ -50,6 +50,10 @@ void main() {
     // 區域裡的第幾個區塊（打包方式見 Sodium 的 LocalSectionIndex）
     uvec3 rel = (uvec3(_draw_id) >> uvec3(5u, 0u, 2u)) & uvec3(7u, 3u, 7u);
     vec3 position = _vert_position + u_RegionOffset + vec3(rel) * 16.0;
+#ifdef SODIUM_CAMERA_OFFSET
+    // Sodium 0.9.3 起 u_RegionOffset 只到相機所在的整數格，相機在格子裡的小數位移在 u_Globals 的 u_CameraOffset（SodiumCompat）
+    position -= u_CameraOffset;
+#endif
     int blockClass = int(_material_params >> 3u);
 #if defined AB_NOPLANTS || defined AB_NOLEAVES   // 效能 A/B：這一類方塊整個不畫，量它們佔多少
 #ifdef AB_NOPLANTS

@@ -616,6 +616,8 @@ public final class RealPipelines {
         // REAL_VK：Vulkan 後端。OpenGL 後端（GlStateManager）只有 12 個貼圖單元：地形著色器再多讀的貼圖（水面倒影的頂面高度圖、
         // 方塊光高光的光源方向圖）只編在 Vulkan 的管線裡（2026-12-03 OpenGL 測試：第 13 個貼圖單元 → 陣列越界當掉）
         if (vulkan()) defines.define("REAL_VK");
+        // Sodium 0.9.3 起相機的小數位移不在 u_RegionOffset 裡，要另外減 u_CameraOffset（sodium.SodiumCompat）；網格版照抄這裡的 #define
+        if (dev.s1mp1e.client.real.sodium.SodiumCompat.CAMERA_OFFSET) defines.define("SODIUM_CAMERA_OFFSET");
         List<BindGroupLayout> layouts = new ArrayList<>(sodium.getBindGroupLayouts());
         layouts.add(REAL);
         ColorTargetState[] targets = recolor(sodium.getColorTargetStates(), format);
