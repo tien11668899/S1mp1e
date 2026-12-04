@@ -97,6 +97,7 @@
     "NameTagGlassMixin",
     "NameTagProjectionMixin",
     "LevelLoadingScreenGlassMixin",
+    "ReceivingLevelScreenGlassMixin",
     "EditBoxTypingMixin",
     "ScrollAreaAppleScrollerMixin",
     "SelectionListGlideMixin",

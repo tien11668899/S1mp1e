@@ -2,43 +2,46 @@ package com.seagull.liquidglass.client.mixin;
 
 import dev.s1mp1e.client.gui.LiquidLoader;
 import dev.s1mp1e.client.gui.LoadingCard;
-import net.minecraft.client.Minecraft;
-import net.minecraft.client.gui.Font;
 import net.minecraft.client.gui.GuiGraphics;
+import net.minecraft.client.gui.screens.Screen;
 import net.minecraft.network.chat.Component;
 import org.spongepowered.asm.mixin.Mixin;
-import org.spongepowered.asm.mixin.Shadow;
 import org.spongepowered.asm.mixin.injection.At;
 import org.spongepowered.asm.mixin.injection.Inject;
+import org.spongepowered.asm.mixin.injection.ModifyArg;
 import org.spongepowered.asm.mixin.injection.callback.CallbackInfo;
 
 /**
- * Progress screen: a glass status card around the header (y 70), the stage/percent line (y 90 — vanilla draws it only
- * when there is a stage and the progress is non-zero) and a {@link LiquidLoader} one {@link LoadingCard#GAP} below the
- * text: determinate at the percent, indeterminate while it is still 0.
+ * Progress screen in the {@link LoadingCard} look: pure black, the {@link LiquidLoader} drop above the header (y 70)
+ * and the header and the stage/percent line (y 90, drawn by vanilla only once there is a stage and some progress) in
+ * the quiet grey. The percent stays in its text line; the drop has no determinate look.
+ *
+ * <p>1.21.6+ (verified with javap): no {@code renderBackground} override, so this mixin adds it; {@code render} returns
+ * early (closing the screen) once stopped, otherwise calls {@code super.render} and draws both lines through
+ * {@code GuiGraphics.drawCenteredString(Font, Component, III)}.
  */
 @Mixin(net.minecraft.client.gui.screens.ProgressScreen.class)
-public abstract class ProgressScreenGlassMixin {
-   @Shadow private Component header;
-   @Shadow private Component stage;
-   @Shadow private int progress;
+public abstract class ProgressScreenGlassMixin extends Screen {
+   protected ProgressScreenGlassMixin(Component title) {
+      super(title);
+   }
 
-   @Inject(method = "render", at = @At("HEAD"))
-   private void lg$statusCard(GuiGraphics g, int mouseX, int mouseY, float delta, CallbackInfo ci) {
-      Font font = Minecraft.getInstance().font;
-      if (font == null) {
-         return;
-      }
-      boolean stageLine = this.stage != null && this.progress != 0;
-      int textW = this.header == null ? 0 : font.width(this.header);
-      if (stageLine) {
-         textW = Math.max(textW, font.width(Component.empty().append(this.stage).append(" " + this.progress + "%")));
-      }
-      float cx = Minecraft.getInstance().getWindow().getGuiScaledWidth() / 2.0F;
-      float textBottom = stageLine ? 90.0F + LoadingCard.TEXT_H : 70.0F + LoadingCard.TEXT_H;
-      float loaderTop = textBottom + LoadingCard.GAP;
-      float w = Math.max(textW, LiquidLoader.TRACK_W);
-      LoadingCard.box(g, cx - w / 2.0F, 70.0F, cx + w / 2.0F, loaderTop + LiquidLoader.ROW_H);
-      LiquidLoader.draw(g, this, cx, loaderTop + LiquidLoader.ROW_H / 2.0F, stageLine ? this.progress / 100.0F : -1.0F);
+   @Override
+   public void renderBackground(GuiGraphics g, int mouseX, int mouseY, float delta) {
+      LoadingCard.black(g, this.width, this.height);
+   }
+
+   @Inject(method = "render", at = @At(value = "INVOKE",
+         target = "Lnet/minecraft/client/gui/screens/Screen;render(Lnet/minecraft/client/gui/GuiGraphics;IIF)V",
+         shift = At.Shift.AFTER))
+   private void lg$drop(GuiGraphics g, int mouseX, int mouseY, float delta, CallbackInfo ci) {
+      LiquidLoader.draw(g, this, this.width / 2.0F, 70.0F - LiquidLoader.RISE, -1.0F);
+   }
+
+   @ModifyArg(method = "render", at = @At(value = "INVOKE",
+         target = "Lnet/minecraft/client/gui/GuiGraphics;drawCenteredString(Lnet/minecraft/client/gui/Font;Lnet/minecraft/network/chat/Component;III)V"),
+         index = 4)
+   private int lg$textGrey(int color) {
+      return LoadingCard.TEXT_ARGB;
    }
 }

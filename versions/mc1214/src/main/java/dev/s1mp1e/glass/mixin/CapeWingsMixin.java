@@ -25,5 +25,7 @@ public abstract class CapeWingsMixin {
                                          CallbackInfo ci) {
         ClientPlayerEntity player = MinecraftClient.getInstance().player;
         if (player != null && state.id == player.getId() && DragonWingsModule.showsOn(player)) ci.cancel();
+        // the glass cape takes the cape's place on the local player too
+        if (dev.s1mp1e.client.cape.GlassCape.replacesCapeOn(state)) ci.cancel();
     }
 }

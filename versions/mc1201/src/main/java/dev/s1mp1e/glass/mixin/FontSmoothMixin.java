@@ -1,10 +1,15 @@
 package dev.s1mp1e.glass.mixin;
 
+import com.mojang.blaze3d.platform.GlStateManager;
 import net.minecraft.client.font.GlyphAtlasTexture;
 import net.minecraft.client.texture.AbstractTexture;
+import org.lwjgl.opengl.GL11;
+import org.lwjgl.opengl.GL12;
 import org.spongepowered.asm.mixin.Mixin;
 import org.spongepowered.asm.mixin.injection.At;
+import org.spongepowered.asm.mixin.injection.Inject;
 import org.spongepowered.asm.mixin.injection.ModifyVariable;
+import org.spongepowered.asm.mixin.injection.callback.CallbackInfo;
 
 /**
  * Anti-aliases the TTF font. MC's text render phase calls
@@ -28,5 +33,20 @@ public class FontSmoothMixin {
             return true;   // LINEAR filtering for the font atlas -> smooth AA instead of jaggies
         }
         return bilinear;
+    }
+
+    /**
+     * Clamp the font atlas's edges instead of repeating them (26.3's {@code FontTextureSmoothMixin} does the same for its
+     * world-text sampler): with LINEAR filtering a glyph on the atlas border would otherwise blend in texels from the
+     * opposite side. Every glyph upload ({@code NativeImage.upload(..., clamp=false)}) sets REPEAT again, so this runs on
+     * each draw: javap (1.20.1) shows {@code setFilter} binds the texture ({@code bindTexture()}) before its two
+     * {@code _texParameter} calls, so at TAIL the atlas is the bound texture.
+     */
+    @Inject(method = "setFilter(ZZ)V", at = @At("TAIL"))
+    private void s1mp1e$clampFontAtlas(boolean bilinear, boolean mipmap, CallbackInfo ci) {
+        if ((Object) this instanceof GlyphAtlasTexture) {
+            GlStateManager._texParameter(GL11.GL_TEXTURE_2D, GL11.GL_TEXTURE_WRAP_S, GL12.GL_CLAMP_TO_EDGE);
+            GlStateManager._texParameter(GL11.GL_TEXTURE_2D, GL11.GL_TEXTURE_WRAP_T, GL12.GL_CLAMP_TO_EDGE);
+        }
     }
 }

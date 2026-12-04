@@ -83,5 +83,7 @@ public abstract class HudDriverMixin {
         // GuiRenderer.render HEAD (after this extraction), and Glass mode cancelled the vanilla tags, so the backdrop is
         // clean terrain where each plate refracts. Drawn here (before the hotbar) so tags sit under it, like vanilla.
         dev.s1mp1e.client.gui.NameTagGlass.render(g);
+        // TNT fuse labels: same world-space glass, same layer (under the hotbar)
+        dev.s1mp1e.client.gui.TntCountdown.render(g);
     }
 }

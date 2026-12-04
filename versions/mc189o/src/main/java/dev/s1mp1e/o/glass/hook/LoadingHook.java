@@ -3,94 +3,46 @@ package dev.s1mp1e.o.glass.hook;
 import dev.s1mp1e.o.client.gui.LiquidLoader;
 import dev.s1mp1e.o.client.gui.LoadingCard;
 import dev.s1mp1e.o.glass.render.GlassProgram;
-import dev.s1mp1e.o.glass.render.SceneCapture;
-import net.minecraft.client.Minecraft;
-import net.minecraft.client.render.TextRenderer;
-import net.minecraft.client.gui.screen.DownloadingTerrainScreen;
-import net.minecraft.client.gui.screen.Screen;
 import net.minecraft.client.gui.screen.ProgressScreen;
-import net.minecraft.client.gui.screen.ConnectScreen;
-import net.minecraft.client.resource.language.I18n;
-
-import java.lang.reflect.Field;
+import net.minecraft.client.gui.screen.Screen;
 
 /**
- * Glass status cards on the text loading screens (group 10) — the 1.12.2 counterpart of mc1144's
- * {@code ConnectScreenGlassMixin} / {@code ProgressScreenGlassMixin}. The coremod splices {@link #card} right AFTER the
- * background call of each screen's {@code drawScreen} (javap-verified):
+ * The text loading screens (group 10) in the {@link LoadingCard} look — the 1.8.9 (Ornithe) counterpart of mc1144's
+ * {@code ConnectScreenGlassMixin} / {@code ProgressScreenGlassMixin} / {@code DownloadingTerrainScreenGlassMixin}.
+ * {@code LoadingCardMixin} calls {@link #card} right AFTER the background call of each screen's {@code render} and
+ * passes vanilla's white text colour through {@link #textColor} (javap-verified):
  * <ul>
- *   <li>{@code ConnectScreen} — after {@code drawDefaultBackground}; status at {@code height/2 - 50}; indeterminate
- *       loader one {@link LoadingCard#GAP} below;</li>
- *   <li>{@code DownloadingTerrainScreen} — after {@code drawBackground(0)}; "Downloading terrain" at {@code height/2 - 50};
- *       indeterminate loader;</li>
- *   <li>{@code ProgressScreen} — after {@code drawDefaultBackground}; title at y 70 + stage line at 90 (when there
- *       is a stage and progress); determinate loader at the percent, indeterminate while 0.</li>
+ *   <li>{@code ConnectScreen} — after {@code renderBackground()}; status at {@code height/2 - 50};</li>
+ *   <li>{@code DownloadingTerrainScreen} — after {@code drawBackgroundTexture(0)}; "Downloading terrain" at
+ *       {@code height/2 - 50};</li>
+ *   <li>{@code ProgressScreen} — after {@code renderBackground()}; title at y 70, the stage line at 90.</li>
  * </ul>
- * The backdrop is grabbed after the background so the card refracts it; vanilla's text is drawn afterwards, on top.
+ * {@link #card} paints the whole screen black over vanilla's background and draws the {@link LiquidLoader} drop
+ * {@link LiquidLoader#RISE} above the first text line; vanilla's text follows in the grey. Without the liquid program
+ * (an old GPU) the screen stays vanilla.
  */
 public final class LoadingHook {
 
     private LoadingHook() {}
 
+    /** Whether {@link #card} drew the black backdrop in the current {@code render}: the text after it turns grey. */
+    private static boolean active;
+
     public static void card(Screen screen) {
+        active = false;
         try {
-            if (!GlassProgram.ensureReady() || !GlassProgram.usable()) return;
-            TextRenderer font = Minecraft.getInstance().textRenderer;
-            if (font == null) return;
-            float cx = screen.width / 2.0F;
-            float top, textBottom, textW;
-            float progress = -1f;
-            if (screen instanceof ProgressScreen) {
-                String title = str(screen, dev.s1mp1e.o.util.Names.of("title", "f_08695595"), "title");
-                String stage = str(screen, dev.s1mp1e.o.util.Names.of("task", "f_68994733"), "stage");
-                int prog = intField(screen, dev.s1mp1e.o.util.Names.of("progress", "f_42986021"), "progress");
-                // 1.12.2 draws the "stage N%" line at y 90 unconditionally (unlike 1.14+), so the card always holds it;
-                // the loader is determinate once there is progress, indeterminate at 0
-                textW = title == null ? 0 : font.getWidth(title);
-                textW = Math.max(textW, font.getWidth((stage == null ? "" : stage) + " " + prog + "%"));
-                top = 70f;
-                textBottom = 90f + LoadingCard.TEXT_H;
-                if (prog > 0) progress = prog / 100f;
-            } else {
-                String s = screen instanceof ConnectScreen
-                        ? I18n.translate(networkManager(screen) == null ? "connect.connecting" : "connect.authorizing")
-                        : I18n.translate("multiplayer.downloadingTerrain");
-                textW = font.getWidth(s);
-                top = screen.height / 2 - 50;
-                textBottom = top + LoadingCard.TEXT_H;
-            }
-            float loaderTop = textBottom + LoadingCard.GAP;
-            float w = Math.max(textW, LiquidLoader.TRACK_W);
-            SceneCapture.forceGrab();
-            LoadingCard.box(cx - w / 2f, top, cx + w / 2f, loaderTop + LiquidLoader.ROW_H);
-            LiquidLoader.draw(screen, cx, loaderTop + LiquidLoader.ROW_H / 2f, progress);
+            if (!GlassProgram.ensureReady() || !GlassProgram.liquidUsable()) return;
+            LoadingCard.black(screen.width, screen.height);
+            float top = screen instanceof ProgressScreen ? 70f : screen.height / 2 - 50;
+            LiquidLoader.draw(screen, screen.width / 2.0F, top - LiquidLoader.RISE, -1f);
+            active = true;
         } catch (Throwable t) {
             // cosmetic: the vanilla screen still draws its text
         }
     }
 
-    private static Object networkManager(Screen s) {
-        return get(ConnectScreen.class, s, dev.s1mp1e.o.util.Names.of("connection", "f_43637456"), "networkManager");
+    /** The colour of a status line: the quiet grey once {@link #card} drew the black backdrop, else vanilla's own. */
+    public static int textColor(int color) {
+        return active ? LoadingCard.TEXT_RGB : color;
     }
-
-    private static String str(Screen s, String srg, String mcp) {
-        Object v = get(ProgressScreen.class, s, srg, mcp);
-        return v instanceof String ? (String) v : null;
-    }
-
-    private static int intField(Screen s, String srg, String mcp) {
-        Object v = get(ProgressScreen.class, s, srg, mcp);
-        return v instanceof Integer ? (Integer) v : 0;
-    }
-
-    private static Object get(Class<?> owner, Object o, String srg, String mcp) {
-        for (String n : new String[]{srg, mcp}) {
-            try { Field f = owner.getDeclaredField(n); f.setAccessible(true); return f.get(o); }
-            catch (Throwable ignored) {}
-        }
-        return null;
-    }
-
-    @SuppressWarnings("unused")
-    private static boolean isTerrain(Screen s) { return s instanceof DownloadingTerrainScreen; }
 }

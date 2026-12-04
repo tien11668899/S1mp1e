@@ -19,6 +19,7 @@ public abstract class CapeWingsMixin {
                                          AbstractClientPlayerEntity player, float limbAngle, float limbDistance,
                                          float tickDelta, float animationProgress, float headYaw, float headPitch,
                                          CallbackInfo ci) {
-        if (DragonWingsModule.showsOn(player)) ci.cancel();
+        // the Dragon Wings or the glass cape take the cape's place on the local player
+        if (DragonWingsModule.showsOn(player) || dev.s1mp1e.client.cape.GlassCape.replacesCapeOn(player)) ci.cancel();
     }
 }

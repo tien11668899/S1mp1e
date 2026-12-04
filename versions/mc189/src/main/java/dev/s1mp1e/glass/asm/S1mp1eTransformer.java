@@ -103,6 +103,11 @@ public final class S1mp1eTransformer implements IClassTransformer {
     private static final String DIRT_SRG  = "func_146278_c";
     private static final String DIRT_DESC = "(I)V";
 
+    // drawCenteredString(FontRenderer, String, III)V — Gui 的置中文字：載入畫面的狀態列
+    private static final String CENTERED_MCP  = "drawCenteredString";
+    private static final String CENTERED_SRG  = "func_73732_a";
+    private static final String CENTERED_DESC = "(Lnet/minecraft/client/gui/FontRenderer;Ljava/lang/String;III)V";
+
     // drawTexturedModalRect(int,int,int,int,int,int)V — the panel blit
     private static final String BLIT_MCP  = "drawTexturedModalRect";
     private static final String BLIT_SRG  = "func_73729_b";
@@ -1420,31 +1425,43 @@ public final class S1mp1eTransformer implements IClassTransformer {
     }
 
     /**
-     * 第 10 組載入卡：drawScreen 裡「第一個」背景呼叫（drawDefaultBackground()V 或 drawBackground(I)V）之後，呼叫
-     * LoadingHook.card(this)——一個 void push＋呼叫，堆疊不變。原版的文字在卡片之後畫，所以浮在卡片上。
+     * 第 10 組載入畫面：drawScreen 裡「第一個」背景呼叫（drawDefaultBackground()V 或 drawBackground(I)V）之後，呼叫
+     * LoadingHook.card(this)——一個 void push＋呼叫，堆疊不變；之後每個 drawCenteredString 的顏色（呼叫前堆疊頂端的 int）
+     * 先經過 LoadingHook.textColor(I)I，黑底畫出來時狀態文字就變灰。
      */
     private static byte[] patchLoadingCard(byte[] basic, String name) {
         ClassNode cn = read(basic);
         MethodNode m = find(cn, DRAW_SCREEN_MCP, DRAW_SCREEN_SRG, DRAW_SCREEN_DESC);
         String site = name.substring(name.lastIndexOf('.') + 1) + ".drawScreen (loading card)";
         if (m == null) { auditFail(site, "method not found"); return basic; }
+        boolean card = false;
+        int texts = 0;
         for (AbstractInsnNode insn = m.instructions.getFirst(); insn != null; insn = insn.getNext()) {
             if (insn.getOpcode() != Opcodes.INVOKEVIRTUAL) continue;
             MethodInsnNode c = (MethodInsnNode) insn;
-            boolean bg = (("drawDefaultBackground".equals(c.name) || "func_146276_q_".equals(c.name)) && "()V".equals(c.desc))
-                    || ((DIRT_MCP.equals(c.name) || DIRT_SRG.equals(c.name)) && DIRT_DESC.equals(c.desc));
-            if (!bg) continue;
-            InsnList after = new InsnList();
-            after.add(new VarInsnNode(Opcodes.ALOAD, 0));
-            after.add(new MethodInsnNode(Opcodes.INVOKESTATIC, "dev/s1mp1e/glass/hook/LoadingHook", "card",
-                    "(Lnet/minecraft/client/gui/GuiScreen;)V", false));
-            m.instructions.insert(c, after);
-            System.out.println("[S1mp1e/ASM] patched " + site);
-            auditOk(site);
-            return write(cn);
+            if (!card) {
+                boolean bg = (("drawDefaultBackground".equals(c.name) || "func_146276_q_".equals(c.name)) && "()V".equals(c.desc))
+                        || ((DIRT_MCP.equals(c.name) || DIRT_SRG.equals(c.name)) && DIRT_DESC.equals(c.desc));
+                if (!bg) continue;
+                InsnList after = new InsnList();
+                after.add(new VarInsnNode(Opcodes.ALOAD, 0));
+                after.add(new MethodInsnNode(Opcodes.INVOKESTATIC, "dev/s1mp1e/glass/hook/LoadingHook", "card",
+                        "(Lnet/minecraft/client/gui/GuiScreen;)V", false));
+                m.instructions.insert(c, after);
+                card = true;
+            } else if ((CENTERED_MCP.equals(c.name) || CENTERED_SRG.equals(c.name)) && CENTERED_DESC.equals(c.desc)) {
+                m.instructions.insertBefore(c, new MethodInsnNode(Opcodes.INVOKESTATIC, "dev/s1mp1e/glass/hook/LoadingHook",
+                        "textColor", "(I)I", false));
+                texts++;
+            }
         }
-        auditFail(site, "background call not found");
-        return basic;
+        if (!card) {
+            auditFail(site, "background call not found");
+            return basic;
+        }
+        System.out.println("[S1mp1e/ASM] patched " + site + ", " + texts + " grey text call(s)");
+        auditOk(site);
+        return write(cn);
     }
 
     /** 第 7 組：GuiIngame.renderScoreboard 的畫面記錄（drawRect／drawString 經過 ScoreboardHook），計分板消失後用來淡出。 */

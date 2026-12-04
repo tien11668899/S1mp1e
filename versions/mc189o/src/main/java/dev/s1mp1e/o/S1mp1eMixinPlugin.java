@@ -17,7 +17,10 @@ public final class S1mp1eMixinPlugin implements IMixinConfigPlugin {
 
     @Override public String getRefMapperConfig() { return null; }
 
-    @Override public boolean shouldApplyMixin(String targetClassName, String mixinClassName) { return true; }
+    /** The GPU timeline hooks every profiler push/pop (hundreds a frame): only woven in for a GPU-profiled bench run. */
+    @Override public boolean shouldApplyMixin(String targetClassName, String mixinClassName) {
+        return !mixinClassName.endsWith(".ProfilerGpuMixin") || "1".equals(System.getenv("S1MP1E_BENCH_GPUPROF"));
+    }
 
     @Override public void acceptTargets(Set<String> myTargets, Set<String> otherTargets) {}
 

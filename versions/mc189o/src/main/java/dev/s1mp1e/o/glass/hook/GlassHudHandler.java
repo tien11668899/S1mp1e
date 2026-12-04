@@ -78,7 +78,16 @@ public final class GlassHudHandler {
         // Earliest point in the overlay pass: open the frame BEFORE anything can
         // grab, so per-frame freshness checks mean what they say.
         SceneCapture.newFrame();
+        dev.s1mp1e.o.client.perf.GpuProfile.pushOwn("s1:backdropCopy");   // bench GPU timeline only
         SceneCapture.grabOnce();   // world only — shared with the item-name popup
+        dev.s1mp1e.o.client.perf.GpuProfile.popOwn();
+    }
+
+    /** The HUD is done (world and HUD drawn, the screen not yet): a screen dissolve deferred by DirectRender takes its
+     *  snapshot now. */
+    @SubscribeEvent(priority = EventPriority.LOWEST)
+    public void onOverlayDone(RenderGameOverlayEvent.Post e) {
+        if (e.type == RenderGameOverlayEvent.ElementType.ALL) dev.s1mp1e.o.glass.render.ScreenDissolve.onHudDone();
     }
 
     // ---- lift the decorations so they clear the scaled bar ----------------
@@ -209,6 +218,7 @@ public final class GlassHudHandler {
         GlStateManager.scalef(SCALE, SCALE, 1f);
         GlStateManager.translatef(-center, -bottom, 0f);
         if (screenOpen) GlassProgram.setShadowScale(0f);
+        dev.s1mp1e.o.client.perf.GpuProfile.pushOwn("hud:hotbar");   // bench GPU timeline only
         try {
             int stripX0 = center - 91;
             int stripY0 = bottom - 22;
@@ -253,6 +263,7 @@ public final class GlassHudHandler {
             // one call, so cancelling it takes the items with it — draw them back.
             renderItems(mc, stripX0, stripY0, e.partialTicks);
         } finally {
+            dev.s1mp1e.o.client.perf.GpuProfile.popOwn();
             if (screenOpen) GlassProgram.setShadowScale(1f);
             GlStateManager.popMatrix();
         }

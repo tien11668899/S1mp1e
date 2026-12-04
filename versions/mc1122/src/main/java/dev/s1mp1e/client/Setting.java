@@ -63,6 +63,20 @@ public final class Setting {
         return s;
     }
 
+    /**
+     * A key-binding setting, edited with the press-a-key chip ({@code KeyWidget}, 26.3): an INT named "… (GLFW)" (a GLFW
+     * key code, the number shared with the newer versions' configs) or one of the LWJGL-coded ones
+     * ({@link #keyIsLwjgl()}). Recognised by name so every existing key setting (and its saved value) stays as it is.
+     */
+    public boolean isKey() {
+        return type == Type.INT && (name.endsWith("(GLFW)") || keyIsLwjgl());
+    }
+
+    /** True when the stored key code is an LWJGL 2 {@code Keyboard.KEY_*} code rather than a GLFW one. */
+    public boolean keyIsLwjgl() {
+        return type == Type.INT && "Locker key".equals(name);
+    }
+
     public static Setting integer(String name, int def, int min, int max) {
         int d = (int) clamp(def, min, max);
         Setting s = new Setting(name, Type.INT, false, d, 0.0, 0, null);

@@ -52,6 +52,14 @@ void main() {
     float shadow = exp(-abs(ds) / SHADOW_EXPAND) * 0.6 * SHADOW_FACTOR * ShadowScale;
 
     if (cov <= 0.001 && shadow <= 0.004) discard;
+    // Outside the glass (coverage exactly 0) only the drop shadow shows: mix(shadow, glass, 0.0) is the shadow alone, so
+    // skip the refraction and the frost taps (up to 27 per pixel). Same pixels as before; the pad around a panel is most
+    // of its quad (2026-11-07 FPS work).
+    if (cov == 0.0) {
+        gl_FragColor = vec4(0.0, 0.0, 0.0, shadow) * ColorModulator;
+        gl_FragColor.a *= vColor.b;
+        return;
+    }
 
     // Snell edge factor
     float nmerged = max(-d, 0.0);
@@ -78,7 +86,26 @@ void main() {
     // per-element frost from vertex ALPHA: a=1 sharp, a<1 gaussian
     float frostPx = (1.0 - vColor.a) * 4.0;
     vec3  col;
-    if (frostPx > 0.1) {
+    if (edgeFactor == 0.0) {
+        // No refraction at this pixel (deeper inside than the refraction band): the three channels read the same
+        // spot, so one tap per position gives all of them. Same result, a third of the texture reads (2026-11-07).
+        if (frostPx > 0.1) {
+            vec2 texel = 1.0 / ScreenSize;
+            col = vec3(0.0);
+            float wsum = 0.0;
+            for (int j = -1; j <= 1; j++) {
+                for (int i = -1; i <= 1; i++) {
+                    float wg = (i == 0 && j == 0) ? 4.0 : ((i == 0 || j == 0) ? 2.0 : 1.0);
+                    vec2  o  = vec2(float(i), float(j)) * frostPx * texel;
+                    col  += texture2D(Sampler0, base + o).rgb * wg;
+                    wsum += wg;
+                }
+            }
+            col /= wsum;
+        } else {
+            col = texture2D(Sampler0, base).rgb;
+        }
+    } else if (frostPx > 0.1) {
         vec2 texel = 1.0 / ScreenSize;
         col = vec3(0.0);
         float wsum = 0.0;

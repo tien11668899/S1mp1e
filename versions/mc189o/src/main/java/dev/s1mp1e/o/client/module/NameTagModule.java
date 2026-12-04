@@ -20,7 +20,9 @@ import dev.s1mp1e.o.client.Setting;
  */
 public final class NameTagModule extends Module {
 
-    public final Setting background = add(Setting.mode("Background", "Glass", "Glass", "Vanilla", "Off"));
+    /** Glass = the frosted tint (default, and the fallback of Refract); Refract = REAL refracting glass at the GUI
+     *  stage (26.3 NameTagGlass, opt-in: see glass.hook.NameTagGlass); Vanilla; Off (no plate). */
+    public final Setting background = add(Setting.mode("Background", "Glass", "Glass", "Refract", "Vanilla", "Off"));
 
     /** Last-constructed instance, read on the per-tag hot path to avoid a manager lookup. */
     private static volatile NameTagModule instance;
@@ -29,6 +31,12 @@ public final class NameTagModule extends Module {
         super("NameTags", "Visual");
         this.enabled = true;   // on by default: keeps the frosted plate 1.8.9 has always drawn
         instance = this;
+    }
+
+    /** True when the module is on and the look is {@code Refract}: tags move to the GUI stage as refracting glass. */
+    public static boolean refractMode() {
+        NameTagModule m = instance;
+        return m != null && m.enabled && "Refract".equals(m.background.modeValue);
     }
 
     /** The plate look in effect: "Glass", "Vanilla" or "Off" ("Vanilla" when the module is off). */

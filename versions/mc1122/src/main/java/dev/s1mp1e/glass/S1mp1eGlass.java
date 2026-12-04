@@ -31,15 +31,31 @@ public final class S1mp1eGlass {
     @Mod.EventHandler
     @SideOnly(Side.CLIENT)
     public void init(FMLInitializationEvent e) {
+        // 26.3 perf experiments, on the main (render) thread; both stay off unless their environment variable is set.
+        // Guarded here too: CoreIsolation links against JNA.
+        try { dev.s1mp1e.client.perf.CoreIsolation.start(); } catch (Throwable t) { System.out.println("[S1mp1e] core isolation unavailable: " + t); }
+        try { dev.s1mp1e.client.perf.ThreadPriorities.start(); } catch (Throwable ignored) { }
         MinecraftForge.EVENT_BUS.register(new GlassHudHandler());
+        // NameTags "Refract": tags captured in EntityRenderer.drawNameplate (GlassExtrasTransformer) are drawn as
+        // refracting glass in the HUD pass, right after GlassHudHandler grabbed the world-only backdrop.
+        MinecraftForge.EVENT_BUS.register(new dev.s1mp1e.glass.hook.NameTagGlass());
+        // TNT fuse labels over lit TNT (projected at RenderWorldLastEvent, drawn in the HUD pass with the name tags)
+        MinecraftForge.EVENT_BUS.register(new dev.s1mp1e.glass.hook.TntCountdown());
+        // the glass cape: cloth stepped and drawn at RenderWorldLastEvent (after the world, before the hand)
+        MinecraftForge.EVENT_BUS.register(new dev.s1mp1e.client.cape.GlassCape.Hook());
         // In-world blur behind non-container screens (pause menu, Options). Registered
         // BEFORE the container handler so containers still keep their own gradient.
         MinecraftForge.EVENT_BUS.register(new dev.s1mp1e.glass.hook.GlassMenuBlurHandler());
         MinecraftForge.EVENT_BUS.register(new dev.s1mp1e.glass.hook.GlassContainerHandler());
+        // The book page on glass (26.3 BookGlassMixin; ported from mc189's GlassScreenHandler)
+        MinecraftForge.EVENT_BUS.register(new dev.s1mp1e.glass.hook.GlassScreenHandler());
         // Feature (F): the status-effect list as one glass strip, drawn before the
         // tooltip (R1). Registered AFTER the container handler so its LOW-priority
         // BackgroundDrawnEvent handler reuses the container's fresh grab (R4).
         MinecraftForge.EVENT_BUS.register(new dev.s1mp1e.glass.hook.GlassEffectHandler());
+        // Wave 3: the inventory glides when the recipe book opens/closes (DrawScreenEvent Pre/Post at HIGHEST; the
+        // book's slide + the recipe cascade are coremod splices into GuiRecipeBook / GuiButtonRecipe / RecipeBookPage).
+        MinecraftForge.EVENT_BUS.register(new dev.s1mp1e.glass.hook.RecipeBookGlideHandler());
         // R1 + group 5: the frame's top layer (RenderTickEvent END, after the toasts): the glass tooltip recorded in
         // the screen pass, its fade-out ghost, and the screen cross-dissolve snapshot. Replaces GlassTooltipHandler
         // (whose overlay-time ghost pass did not run over the title screen and sat under the toasts).
@@ -68,6 +84,14 @@ public final class S1mp1eGlass {
         // half is CameraTransformer/CameraHooks. Registered once, after init() so every
         // module the handlers read already exists (mc189 registration order).
         MinecraftForge.EVENT_BUS.register(new dev.s1mp1e.client.CameraEvents());
+
+        // Chinese input fix: the IME off in the world, on in text boxes (Forge events; this build has no mixins).
+        MinecraftForge.EVENT_BUS.register(new dev.s1mp1e.client.ImeEvents());
+
+        // Forge-event side of the modules ported from 26.3 by way of mc189o (ToggleSprint's latches, Freelook's
+        // per-frame step, the minimap): mc189o drives them from Minecraft.tick / GameRenderer.render, here from
+        // ClientTickEvent END and RenderTickEvent START.
+        MinecraftForge.EVENT_BUS.register(new dev.s1mp1e.client.ModuleEvents());
 
         // One central per-frame HUD dispatch (the 1.12.2 counterpart of mc1211's
         // HudRenderCallback): iterates the modules and calls renderHud() on each enabled

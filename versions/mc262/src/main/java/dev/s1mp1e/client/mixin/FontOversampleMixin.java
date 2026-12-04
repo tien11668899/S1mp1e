@@ -43,7 +43,12 @@ public class FontOversampleMixin {
                 if (gs >= 1) os = gs;
             }
         } catch (Throwable ignored) {}
-        int cap = dev.s1mp1e.client.film.Film.isActive() ? 12 : 8;   // film macro shots run past gui 9
-        return os < 1 ? 1f : (os > cap ? (float) cap : (float) os);
+        // the JSON oversample picks a multiple of the GUI scale: default.json 2 -> x1; the name-tag fonts
+        // (assets/s1mp1e/font/nametag_x2|x4|x8.json, 4/8/16) -> x2/x4/x8, clamped to 18 so a tall glyph still fits a
+        // 256x256 atlas page (see NameTagGlass)
+        float tier = original > 2.0f ? original / 2.0f : 1.0f;
+        float cap = tier > 1.0f ? 18f : (dev.s1mp1e.client.film.Film.isActive() ? 12f : 8f);   // film macro shots run past gui 9
+        float v = os * tier;
+        return v < 1f ? 1f : (v > cap ? cap : v);
     }
 }

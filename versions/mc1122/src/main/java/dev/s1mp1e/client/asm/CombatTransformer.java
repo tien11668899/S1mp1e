@@ -19,10 +19,10 @@ import java.util.ArrayList;
 import java.util.List;
 
 /**
- * Render-only combat-feel patches (1.12.2 line). Three surgical rewrites, all against
- * RENDERING classes only (EntityRenderer, RenderLivingBase, ItemRenderer) so the
- * coremod stays auditable and nothing here can touch movement, attacks, blocking
- * timing or the network.
+ * Render-only combat-feel patches (1.12.2 line). Surgical rewrites, all against
+ * RENDERING classes only (EntityRenderer, RenderLivingBase, ItemRenderer, and for the
+ * modules ported from 26.3 ParticleManager and LayerCape) so the coremod stays auditable
+ * and nothing here can touch movement, attacks, blocking timing or the network.
  *
  * <ol>
  *   <li><b>{@code EntityRenderer.hurtCameraEffect}</b> — a
@@ -40,6 +40,18 @@ import java.util.List;
  *       swing transform in exactly the frames 1.12.2 drops it (main hand, item in use). 1.8.9's
  *       {@code transformFirstPersonItem} retarget has no 1.12.2 counterpart
  *       ({@code func_178096_b} does not exist) and is not ported.</li>
+ *   <li><b>{@code ParticleManager.addEffect}</b> and both {@code emitParticleAtEntity} overloads
+ *       (Particles, ported from 26.3 by way of mc189o's {@code ParticleLimitMixin}) — the
+ *       {@code INVOKEINTERFACE Queue.add(Object)Z} each of them appends with is redirected to
+ *       {@code INVOKESTATIC CombatHooks.addParticle/addEmitter(Queue,Object)Z}: the receiver queue
+ *       becomes the hook's first argument, so the swap is stack-neutral, reads no local and adds no
+ *       branch. The hook skips the add when the module drops that particle (the caller pops the
+ *       boolean either way).</li>
+ *   <li><b>{@code LayerCape.doRenderLayer(AbstractClientPlayer,FFFFFFF)}</b> (DragonWings, mc189o's
+ *       {@code CapeLayerWingsMixin}) — its {@code INVOKEVIRTUAL AbstractClientPlayer.isInvisible()Z}
+ *       test becomes {@code INVOKESTATIC CombatHooks.capeHidden(AbstractClientPlayer)Z}, so vanilla's
+ *       own {@code && !isInvisible()} short-circuit skips the local player's cape while the wings
+ *       show. Stack-neutral, no branch, no local read.</li>
  * </ol>
  *
  * <p><b>Why the swing hook is split in two.</b> The obvious shape — read the locals straight
@@ -98,6 +110,32 @@ public final class CombatTransformer implements IClassTransformer {
     private static final String SIDE_DESC =
             "(Lnet/minecraft/entity/EntityLivingBase;Lnet/minecraft/item/ItemStack;Lnet/minecraft/client/renderer/block/model/ItemCameraTransforms$TransformType;Z)V";
 
+    // Particles: ParticleManager.addEffect(Particle)V and emitParticleAtEntity(Entity, EnumParticleTypes[, int])V
+    private static final String PARTICLE_MANAGER = "net.minecraft.client.particle.ParticleManager";
+    private static final String ADD_EFFECT_MCP  = "addEffect";
+    private static final String ADD_EFFECT_SRG  = "func_78873_a";
+    private static final String ADD_EFFECT_DESC = "(Lnet/minecraft/client/particle/Particle;)V";
+    private static final String EMIT_MCP   = "emitParticleAtEntity";
+    private static final String EMIT_SRG   = "func_178926_a";
+    private static final String EMIT_DESC  = "(Lnet/minecraft/entity/Entity;Lnet/minecraft/util/EnumParticleTypes;)V";
+    private static final String EMIT_N_SRG  = "func_191271_a";
+    private static final String EMIT_N_DESC = "(Lnet/minecraft/entity/Entity;Lnet/minecraft/util/EnumParticleTypes;I)V";
+    // java.util.Queue.add(Object)Z: the particle queue / the emitter queue each of them appends to (JDK, never renamed)
+    private static final String QUEUE_OWNER    = "java/util/Queue";
+    private static final String QUEUE_ADD      = "add";
+    private static final String QUEUE_ADD_DESC = "(Ljava/lang/Object;)Z";
+
+    // DragonWings: LayerCape.doRenderLayer(AbstractClientPlayer, FFFFFFF)V (the typed method, not the bridge) and the
+    // AbstractClientPlayer.isInvisible()Z test at its head
+    private static final String LAYER_CAPE     = "net.minecraft.client.renderer.entity.layers.LayerCape";
+    private static final String CAPE_MCP       = "doRenderLayer";
+    private static final String CAPE_SRG       = "func_177141_a";
+    private static final String CAPE_DESC      = "(Lnet/minecraft/client/entity/AbstractClientPlayer;FFFFFFF)V";
+    private static final String CLIENT_PLAYER  = "net/minecraft/client/entity/AbstractClientPlayer";
+    private static final String INVISIBLE_MCP  = "isInvisible";
+    private static final String INVISIBLE_SRG  = "func_82150_aj";
+    private static final String INVISIBLE_DESC = "()Z";
+
     private static final String HOOKS = "dev/s1mp1e/client/asm/CombatHooks";
 
     /** Hook descriptors, next to the names they are emitted with. */
@@ -108,6 +146,10 @@ public final class CombatTransformer implements IClassTransformer {
             "(Lnet/minecraft/client/entity/AbstractClientPlayer;Lnet/minecraft/util/EnumHand;F)V";
     /** Call-site hook: no arguments, so it needs no local to be live there. */
     static final String SWING_DESC = "()V";
+    /** Particles: the redirected {@code Queue.add} — receiver queue first, then the element; boolean out. */
+    static final String QUEUE_HOOK_DESC = "(Ljava/util/Queue;Ljava/lang/Object;)Z";
+    /** DragonWings: the redirected {@code isInvisible()} test of the cape layer — the player in, boolean out. */
+    static final String CAPE_HOOK_DESC  = "(L" + CLIENT_PLAYER + ";)Z";
 
     // Per-patch success flags. Kept on the transformer (never on the hook class) so the
     // transform path class-loads nothing new — see CameraTransformer for the hazard.
@@ -118,6 +160,10 @@ public final class CombatTransformer implements IClassTransformer {
     public static volatile boolean hurtFlashPatched = false;
     /** True once the swing-while-using splice went in. */
     public static volatile boolean swingPatched = false;
+    /** True once the {@code ParticleManager.addEffect} queue-add redirect went in (Particles). */
+    public static volatile boolean particlesPatched = false;
+    /** True once the {@code LayerCape.doRenderLayer} invisibility redirect went in (DragonWings hides the cape). */
+    public static volatile boolean capePatched = false;
 
     @Override
     public byte[] transform(String name, String transformedName, byte[] basicClass) {
@@ -131,6 +177,12 @@ public final class CombatTransformer implements IClassTransformer {
             }
             if (ITEM_RENDERER.equals(transformedName)) {
                 return patchOldAnimations(basicClass);
+            }
+            if (PARTICLE_MANAGER.equals(transformedName)) {
+                return patchParticles(basicClass);
+            }
+            if (LAYER_CAPE.equals(transformedName)) {
+                return patchCape(basicClass);
             }
         } catch (Throwable t) {
             // Never take the game down over a failed patch — fall back to vanilla.
@@ -262,6 +314,95 @@ public final class CombatTransformer implements IClassTransformer {
         swingPatched = true;
         System.out.println("[S1mp1e/ASM] patched ItemRenderer." + m.name + " (swing sites: " + sites.size() + ")");
         return out;
+    }
+
+    // -----------------------------------------------------------------------
+    // 4) ParticleManager.addEffect / emitParticleAtEntity (x2): Particles
+    //    (the queue add -> CombatHooks.addParticle / addEmitter)
+    // -----------------------------------------------------------------------
+    private static byte[] patchParticles(byte[] basic) {
+        ClassNode cn = read(basic);
+        int effects = redirectQueueAdd(find(cn, ADD_EFFECT_MCP, ADD_EFFECT_SRG, ADD_EFFECT_DESC), "addParticle");
+        if (effects == 0) {
+            // addEffect is the funnel every particle passes; without it the module could only cut emitters, so
+            // leave the whole class vanilla instead of half-working.
+            System.out.println("[S1mp1e/ASM] ParticleManager.addEffect queue add not found (particle sites: 0) — Particles disabled");
+            return basic;
+        }
+        int emitters = redirectQueueAdd(find(cn, EMIT_MCP, EMIT_SRG, EMIT_DESC), "addEmitter")
+                     + redirectQueueAdd(find(cn, EMIT_MCP, EMIT_N_SRG, EMIT_N_DESC), "addEmitter");
+        byte[] out;
+        try {
+            out = write(cn);
+        } catch (Throwable t) {
+            System.out.println("[S1mp1e/ASM] ParticleManager rewrite failed, Particles disabled: " + t);
+            return basic;
+        }
+        particlesPatched = true;
+        System.out.println("[S1mp1e/ASM] patched ParticleManager (particle sites: " + effects
+                + ", emitter sites: " + emitters + ")");
+        return out;
+    }
+
+    // -----------------------------------------------------------------------
+    // 5) LayerCape.doRenderLayer: DragonWings replaces the local player's cape
+    //    (its isInvisible() test -> CombatHooks.capeHidden)
+    // -----------------------------------------------------------------------
+    private static byte[] patchCape(byte[] basic) {
+        ClassNode cn = read(basic);
+        MethodNode m = find(cn, CAPE_MCP, CAPE_SRG, CAPE_DESC);
+        if (m == null) {
+            System.out.println("[S1mp1e/ASM] LayerCape.doRenderLayer not found (cape sites: 0) — DragonWings draws over the cape");
+            return basic;
+        }
+        List<MethodInsnNode> sites = new ArrayList<MethodInsnNode>();
+        for (AbstractInsnNode insn = m.instructions.getFirst(); insn != null; insn = insn.getNext()) {
+            if (insn.getOpcode() != Opcodes.INVOKEVIRTUAL) continue;
+            MethodInsnNode call = (MethodInsnNode) insn;
+            if (!CLIENT_PLAYER.equals(call.owner) || !INVISIBLE_DESC.equals(call.desc)) continue;
+            if (INVISIBLE_MCP.equals(call.name) || INVISIBLE_SRG.equals(call.name)) sites.add(call);
+        }
+        if (sites.size() != 1) {
+            System.out.println("[S1mp1e/ASM] LayerCape.doRenderLayer isInvisible test not found once (cape sites: " + sites.size()
+                    + ") — DragonWings draws over the cape");
+            return basic;
+        }
+        // `&& !player.isInvisible()` becomes `&& !CombatHooks.capeHidden(player)`: the player is already on the stack and
+        // a boolean comes back, so vanilla's own short-circuit skips the cape — no new branch, no frame, no local read.
+        m.instructions.set(sites.get(0), new MethodInsnNode(Opcodes.INVOKESTATIC, HOOKS, "capeHidden", CAPE_HOOK_DESC, false));
+        byte[] out;
+        try {
+            out = write(cn);
+        } catch (Throwable t) {
+            System.out.println("[S1mp1e/ASM] LayerCape rewrite failed, left vanilla: " + t);
+            return basic;
+        }
+        capePatched = true;
+        System.out.println("[S1mp1e/ASM] patched LayerCape." + m.name + " (cape sites: 1)");
+        return out;
+    }
+
+    /**
+     * Swap every {@code INVOKEINTERFACE java/util/Queue.add(Object)Z} in {@code m} for
+     * {@code INVOKESTATIC CombatHooks.<hook>(Queue, Object)Z}. The receiver and the element are already on
+     * the stack in that order and a boolean comes back, so the swap is stack-neutral, reads no local and
+     * adds no branch target: the method's own stack-map frames stay valid.
+     * @return the number of sites redirected (0 if {@code m} is null)
+     */
+    private static int redirectQueueAdd(MethodNode m, String hook) {
+        if (m == null) return 0;
+        List<AbstractInsnNode> sites = new ArrayList<AbstractInsnNode>();
+        for (AbstractInsnNode insn = m.instructions.getFirst(); insn != null; insn = insn.getNext()) {
+            if (insn.getOpcode() != Opcodes.INVOKEINTERFACE) continue;
+            MethodInsnNode call = (MethodInsnNode) insn;
+            if (QUEUE_OWNER.equals(call.owner) && QUEUE_ADD.equals(call.name) && QUEUE_ADD_DESC.equals(call.desc)) {
+                sites.add(call);
+            }
+        }
+        for (int i = 0; i < sites.size(); i++) {
+            m.instructions.set(sites.get(i), new MethodInsnNode(Opcodes.INVOKESTATIC, HOOKS, hook, QUEUE_HOOK_DESC, false));
+        }
+        return sites.size();
     }
 
     // ---- helpers ----------------------------------------------------------

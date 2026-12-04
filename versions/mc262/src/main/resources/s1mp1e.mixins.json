@@ -49,6 +49,7 @@
     "FreelookCameraMixin", "FreelookMouseMixin",
     "MinimapChunkMixin", "MinimapBlockMixin",
     "LivingEntityRendererLayersInvoker", "AvatarRendererWingsMixin", "CapeLayerWingsMixin",
+    "MotionBlurMixin", "FontTextureFixMixin", "ImeChatMixin", "TextInputManagerAccessor", "TntCameraMixin", "ItemCooldownsAccessor", "CooldownInstanceAccessor", "GlassCapeMixin",
     "VulkanSwapchainMixin", "VulkanFastSyncMixin", "FrontendSurfaceFastSyncMixin"
   ],
   "injectors": {

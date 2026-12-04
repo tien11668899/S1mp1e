@@ -71,7 +71,7 @@ public final class S1mp1eConfigScreen extends Screen {
     private long lastScrollNanos;
 
     private float px0, py0, px1, py1, railX1, listY0, listY1, detailX0, setY0, setY1;
-    private final float[][] tabRect = new float[3][4];
+    private final float[][] tabRect = new float[TABS.length][4];
     private final float[][] modRowRect = new float[64][4];
     private final float[] resetAllRect = new float[4];
     private final float[] editHudRect  = new float[4];
@@ -146,8 +146,8 @@ public final class S1mp1eConfigScreen extends Screen {
         railX1 = px0 + RAIL_W;
 
         // tabs span the rail, PAD inset each side, PAD below the panel top
-        float tabY = py0 + PAD, tw = (railX1 - px0 - 2f * PAD) / 3f;
-        for (int i = 0; i < 3; i++) {
+        float tabY = py0 + PAD, tw = (railX1 - px0 - 2f * PAD) / TABS.length;
+        for (int i = 0; i < TABS.length; i++) {
             float tx0 = px0 + PAD + i * tw;
             tabRect[i][0] = tx0; tabRect[i][1] = tabY; tabRect[i][2] = tx0 + tw; tabRect[i][3] = tabY + TAB_H;
         }
@@ -224,7 +224,7 @@ public final class S1mp1eConfigScreen extends Screen {
         float hx0 = tabRect[0][0] + tp * tw;
         float tcy = (tabRect[0][1] + tabRect[0][3]) / 2f;
         GlassWidgets.capsule(matrices, hx0 + 2, tcy - TAB_PILL_H / 2f, hx0 + tw - 2, tcy + TAB_PILL_H / 2f, 1f, 0.6f, a, true);
-        for (int i = 0; i < 3; i++) {
+        for (int i = 0; i < TABS.length; i++) {
             float[] r = tabRect[i];
             float prox = Math.max(0f, 1f - Math.abs(tp - i));
             GlassWidgets.label(matrices, TAB_LABELS[i], r[0] + (r[2] - r[0] - GlassWidgets.strW(TAB_LABELS[i])) / 2f,
@@ -323,7 +323,7 @@ public final class S1mp1eConfigScreen extends Screen {
         for (Widget w : moduleToggles) if (w.captures()) { w.mouseClickedPrecise(mxd, myd, btn); return true; }
         // Tab switch: slide the highlight now, but fade the page out first — render()
         // swaps to the new tab once pageFade hits 0, then fades it back in.
-        for (int i = 0; i < 3; i++) if (hit(tabRect[i], mx, my)) {
+        for (int i = 0; i < TABS.length; i++) if (hit(tabRect[i], mx, my)) {
             if (i != tab && pendingTab != i) { tabSlide.to(i); pendingTab = i; pageFade.to(0f); }
             return true;
         }

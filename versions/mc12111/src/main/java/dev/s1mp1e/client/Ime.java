@@ -1,0 +1,105 @@
+package dev.s1mp1e.client;
+
+import dev.s1mp1e.client.module.ImeFixModule;
+import net.minecraft.client.Minecraft;
+import net.minecraft.client.gui.components.AbstractWidget;
+import net.minecraft.client.gui.screens.Screen;
+import net.minecraft.client.gui.screens.inventory.AbstractSignEditScreen;
+import net.minecraft.client.gui.screens.inventory.BookEditScreen;
+import org.lwjgl.glfw.GLFWNativeWin32;
+import org.lwjgl.system.JNI;
+import org.lwjgl.system.Platform;
+import org.lwjgl.system.windows.WindowsLibrary;
+
+/**
+ * The Windows input method (IME) while playing. Before 26.x the game leaves the IME on all the time, so in the world
+ * W/A/S/D go into Zhuyin or Cangjie, open a candidate window and never reach the game. As 26.x does with SDL3, this
+ * takes the window's input context off while no text box has focus ({@code ImmAssociateContext(hwnd, NULL)}) and puts
+ * the default one back when one has ({@code ImmAssociateContextEx(hwnd, NULL, IACE_DEFAULT)}); the IME keeps its own
+ * Chinese / English state in between. Text boxes: a focused {@code EditBox} or {@code MultiLineEditBox}, sign and book
+ * editing, and Essential's screens (its text inputs are not vanilla widgets). A chat line that starts with "/" is a
+ * command and counts as no text box, so it is typed in English. imm32 is called through LWJGL's JNI trampolines, so
+ * nothing is bundled; the Imm calls only run when the wanted state changes. Does nothing off Windows.
+ */
+public final class Ime {
+    private Ime() {
+    }
+
+    private static final boolean WINDOWS = Platform.get() == Platform.WINDOWS;
+    private static final int IACE_DEFAULT = 0x0010;
+    private static boolean failed;
+    private static long immAssociateContext, immAssociateContextEx;
+    /** Whether the window has its input context, as last set here (a new window has one). */
+    private static boolean on = true;
+    /** The text box that took focus last; dropped when the screen changes. */
+    private static AbstractWidget textBox;
+    /** The open chat line starts with "/". */
+    private static boolean command;
+    /** The last screen looked at, and whether it takes text without a focused widget (signs, books, Essential). */
+    private static Screen judged;
+    private static boolean judgedText;
+
+    /** A text box gained or lost focus. */
+    public static void focused(AbstractWidget box, boolean focused) {
+        if (focused) textBox = box;
+        else if (textBox == box) textBox = null;
+        update();
+    }
+
+    /** {@code Minecraft.setScreen} is about to switch screens: the old screen's focus no longer counts. */
+    public static void screenChanging() {
+        textBox = null;
+        command = false;
+    }
+
+    /** The chat line is ({@code true}) or no longer is ({@code false}) a command. */
+    public static void commandMode(boolean isCommand) {
+        command = isCommand;
+        update();
+    }
+
+    /** The chat closed; the screen switch that follows turns the IME off. */
+    public static void chatClosed() {
+        command = false;
+    }
+
+    /** Apply the wanted IME state if it changed. Main thread: focus changes, screen switches, every client tick. */
+    public static void update() {
+        if (!WINDOWS || failed) return;
+        boolean want = !ImeFixModule.active() || (wantsText() && !(command && ImeFixModule.commandEnglish()));
+        if (want == on) return;
+        try {
+            long hwnd = GLFWNativeWin32.glfwGetWin32Window(Minecraft.getInstance().getWindow().handle());
+            if (hwnd == 0L) return;
+            if (immAssociateContext == 0L) bind();
+            if (want) JNI.callPPI(hwnd, 0L, IACE_DEFAULT, immAssociateContextEx);
+            else JNI.callPPP(hwnd, 0L, immAssociateContext);
+            on = want;
+        } catch (Throwable t) {
+            failed = true;
+            System.out.println("[S1mp1e] IME control unavailable: " + t);
+        }
+    }
+
+    private static boolean wantsText() {
+        Screen s = Minecraft.getInstance().screen;
+        if (s == null) return false;
+        if (s != judged) {
+            judged = s;
+            judgedText = s instanceof AbstractSignEditScreen || s instanceof BookEditScreen
+                    || s.getClass().getName().startsWith("gg.essential.");
+        }
+        if (judgedText) return true;
+        AbstractWidget box = textBox;
+        return box != null && box.isFocused() && box.visible;
+    }
+
+    private static void bind() {
+        WindowsLibrary imm = new WindowsLibrary("imm32");
+        long associate = imm.getFunctionAddress("ImmAssociateContext");
+        long associateEx = imm.getFunctionAddress("ImmAssociateContextEx");
+        if (associate == 0L || associateEx == 0L) throw new IllegalStateException("imm32 entry points missing");
+        immAssociateContext = associate;
+        immAssociateContextEx = associateEx;
+    }
+}

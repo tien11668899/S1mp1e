@@ -122,6 +122,16 @@ public final class ModuleManager {
         add("FreelookModule",      safeFreelook());
         add("MinimapModule",       safeMinimap());
         add("DragonWingsModule",   safeDragonWings());
+        // motion blur (26.3 first): the world frame blended with the ones before it, the HUD stays sharp
+        add("MotionBlurModule",    safeMotionBlur());
+        add("ImeFixModule",        safeImeFix());
+        // TNT fuse countdown over lit TNT (never through walls) and item cooldown rings in the HUD
+        add("TntCountdownModule",  safeTntCountdown());
+        add("CooldownsModule",     safeCooldowns());
+        // a liquid-glass cloth cape on your own back
+        add("GlassCapeModule",     safeGlassCape());
+        // what the crosshair is on, in a glass card at the top
+        add("TargetCardModule",    safeTargetCard());
         // 正在播放：靈動島外觀已棄用（改做 iOS 控制中心「正在播放」玻璃卡，打開畫面才顯示）。
         // MediaClient/AlbumArt/DynamicIslandModule 類別先保留給卡片重用，但不再註冊成 HUD 模組。
         // add("DynamicIslandModule", safeDynamicIsland());
@@ -264,6 +274,30 @@ public final class ModuleManager {
 
     private static Module safeAttackRing() {
         try { return new AttackRingModule(); } catch (Throwable t) { return fail("AttackRingModule", t); }
+    }
+
+    private static Module safeMotionBlur() {
+        try { return new dev.s1mp1e.client.module.MotionBlurModule(); } catch (Throwable t) { return fail("MotionBlurModule", t); }
+    }
+
+    private static Module safeImeFix() {
+        try { return new dev.s1mp1e.client.module.ImeFixModule(); } catch (Throwable t) { return fail("ImeFixModule", t); }
+    }
+
+    private static Module safeTntCountdown() {
+        try { return new dev.s1mp1e.client.module.TntCountdownModule(); } catch (Throwable t) { return fail("TntCountdownModule", t); }
+    }
+
+    private static Module safeCooldowns() {
+        try { return new dev.s1mp1e.client.module.CooldownsModule(); } catch (Throwable t) { return fail("CooldownsModule", t); }
+    }
+
+    private static Module safeGlassCape() {
+        try { return new dev.s1mp1e.client.module.GlassCapeModule(); } catch (Throwable t) { return fail("GlassCapeModule", t); }
+    }
+
+    private static Module safeTargetCard() {
+        try { return new dev.s1mp1e.client.module.TargetCardModule(); } catch (Throwable t) { return fail("TargetCardModule", t); }
     }
 
     private static Module safeHitMarker() {

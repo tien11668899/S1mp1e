@@ -1,9 +1,14 @@
 package dev.s1mp1e.client.asm;
 
 import dev.s1mp1e.client.module.ForeignZoomKeys;
+import dev.s1mp1e.client.module.FreelookModule;
 import dev.s1mp1e.client.module.FullbrightModule;
 import dev.s1mp1e.client.module.HandPositionModule;
+import dev.s1mp1e.client.module.MotionBlurModule;
+import dev.s1mp1e.client.module.ToggleSprintModule;
 import dev.s1mp1e.client.module.ZoomModule;
+import dev.s1mp1e.client.post.MotionBlur;
+import net.minecraft.client.entity.EntityPlayerSP;
 import net.minecraft.client.renderer.GlStateManager;
 import net.minecraft.client.settings.KeyBinding;
 import net.minecraft.util.EnumHand;
@@ -111,6 +116,68 @@ public final class CameraHooks {
     }
 
     // -----------------------------------------------------------------------
+    // MotionBlur: the world frame, between the world and the GUI
+    // -----------------------------------------------------------------------
+
+    /**
+     * Spliced right after {@code mcProfiler.endStartSection("gui")} in {@code EntityRenderer.updateCameraAndRender},
+     * inside its {@code world != null} branch: renderWorld (with the hand), the world-list icon, the entity outlines
+     * and the shader group are drawn and the main framebuffer is bound again; the HUD and the screen come after. One
+     * static check while MotionBlur is off; {@link MotionBlur#apply()} catches its own failures.
+     */
+    public static void motionBlur() {
+        try {
+            if (MotionBlurModule.active()) MotionBlur.apply();
+        } catch (Throwable ignored) {
+            // never out of the frame
+        }
+    }
+
+    // -----------------------------------------------------------------------
+    // Freelook (ported from 26.3 by way of mc189o)
+    // -----------------------------------------------------------------------
+
+    /** True when the two splices Freelook cannot work without are live: the turn redirect and the camera wrap. */
+    public static boolean freelookReady() {
+        return CameraTransformer.freelookTurnPatched && CameraTransformer.freelookCameraPatched;
+    }
+
+    /**
+     * Replaces both {@code mc.player.turn(dx, dy)} calls in {@code EntityRenderer.updateCameraAndRender} (the deltas
+     * already carry sensitivity, smooth camera, invert and the zoom look scale): while freelook captures the mouse the
+     * delta turns the freelook camera and the player's rotation is left exactly as it was; otherwise the player turns as
+     * in vanilla. Only the module query is guarded, so a vanilla turn behaves exactly like vanilla.
+     */
+    public static void turnPlayer(EntityPlayerSP player, float dx, float dy) {
+        boolean camera;
+        try {
+            camera = FreelookModule.capturing();
+            if (camera) FreelookModule.turn(dx, dy);
+        } catch (Throwable t) {
+            camera = false;
+        }
+        if (!camera) player.turn(dx, dy);
+    }
+
+    /** Spliced after each camera-entity yaw read of the view code: the freelook yaw while it holds the camera. */
+    public static float viewYaw(float v) {
+        try {
+            return FreelookModule.viewYaw(v);
+        } catch (Throwable t) {
+            return v;
+        }
+    }
+
+    /** As {@link #viewYaw}, for pitch reads. */
+    public static float viewPitch(float v) {
+        try {
+            return FreelookModule.viewPitch(v);
+        } catch (Throwable t) {
+            return v;
+        }
+    }
+
+    // -----------------------------------------------------------------------
     // Zoom "Block other zoom": foreign camera-zoom key filters
     //
     // Spliced before each IRETURN of KeyBinding.isKeyDown/isPressed and the static
@@ -139,6 +206,22 @@ public final class CameraHooks {
             return !isForeign(kb);
         } catch (Throwable t) {
             return pressed;
+        }
+    }
+
+    /**
+     * Spliced before each {@code IRETURN} of {@code KeyBinding.isKeyDown} (the held read): the zoom filter
+     * ({@link #filterHeld}) first, then ToggleSprint's latch — a latched sprint / sneak key reads as held, the
+     * counterpart of mc189o's {@code KeyBindingMixin}. The static {@code GameSettings.isKeyDown} funnel keeps the
+     * zoom filter alone ({@link #filterHeldCurrent}), as on mc189o; vanilla reads sprint and sneak through
+     * {@code KeyBinding.isKeyDown} only.
+     */
+    public static boolean keyDown(boolean pressed, KeyBinding kb) {
+        boolean v = filterHeld(pressed, kb);
+        try {
+            return v || ToggleSprintModule.held(kb);
+        } catch (Throwable t) {
+            return v;
         }
     }
 

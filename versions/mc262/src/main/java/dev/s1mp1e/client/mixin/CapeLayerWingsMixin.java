@@ -17,6 +17,7 @@ public abstract class CapeLayerWingsMixin {
             at = @At("HEAD"), cancellable = true)
     private void s1mp1e$wingsReplaceCape(PoseStack poseStack, SubmitNodeCollector collector, int light,
                                          AvatarRenderState state, float yRot, float xRot, CallbackInfo ci) {
-        if (DragonWingsModule.showsOn(state)) ci.cancel();
+        // the Dragon Wings or the glass cape take the cape's place on the local player
+        if (DragonWingsModule.showsOn(state) || dev.s1mp1e.client.cape.GlassCape.replacesCapeOn(state)) ci.cancel();
     }
 }

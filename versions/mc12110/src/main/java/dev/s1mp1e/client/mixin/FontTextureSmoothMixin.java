@@ -1,10 +1,14 @@
 package dev.s1mp1e.client.mixin;
 
+import com.mojang.blaze3d.textures.AddressMode;
 import com.mojang.blaze3d.textures.FilterMode;
+import com.mojang.blaze3d.textures.GpuTexture;
 import net.minecraft.client.gui.font.FontTexture;
 import org.spongepowered.asm.mixin.Mixin;
 import org.spongepowered.asm.mixin.injection.At;
+import org.spongepowered.asm.mixin.injection.Inject;
 import org.spongepowered.asm.mixin.injection.ModifyArg;
+import org.spongepowered.asm.mixin.injection.callback.CallbackInfo;
 
 /**
  * Companion to {@link FontSmoothMixin} for WORLD-SPACE text (name tags, signs, text displays).
@@ -31,5 +35,13 @@ public class FontTextureSmoothMixin {
             index = 0)
     private FilterMode s1mp1e$linearWorldText(FilterMode filter) {
         return FilterMode.LINEAR;
+    }
+
+    // As 26.x's clamped sampler: with a linear filter, a glyph on the atlas border would otherwise blend in texels from
+    // the opposite side. The texture starts REPEAT (GpuTexture's default; the constructor never sets an address mode).
+    @Inject(method = "<init>", at = @At("RETURN"))
+    private void s1mp1e$clampAtlas(CallbackInfo ci) {
+        GpuTexture tex = ((FontTexture) (Object) this).getTexture();
+        if (tex != null) tex.setAddressMode(AddressMode.CLAMP_TO_EDGE);
     }
 }

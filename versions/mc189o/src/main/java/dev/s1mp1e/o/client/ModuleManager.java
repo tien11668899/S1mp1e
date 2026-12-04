@@ -136,6 +136,15 @@ public final class ModuleManager {
         add("HitboxModule",        safeHitbox());
         add("EntityCullingModule", safeEntityCulling());
         add("EntityDistanceModule", safeEntityDistance());
+        // motion blur (26.3 first): the world frame blended with the ones before it, the HUD stays sharp
+        add("MotionBlurModule",    safeMotionBlur());
+        add("ImeFixModule",        safeImeFix());
+        // TNT fuse countdown over lit TNT (never through walls); 1.8.9 has no item cooldowns
+        add("TntCountdownModule",  safeTntCountdown());
+        // a liquid-glass cloth cape on your own back
+        add("GlassCapeModule",     safeGlassCape());
+        // what the crosshair is on, in a glass card at the top
+        add("TargetCardModule",    safeTargetCard());
 
         S1mp1eConfig.load();
 
@@ -296,6 +305,26 @@ public final class ModuleManager {
 
     private static Module safeChromaHud() {
         try { return new ChromaHudModule(); } catch (Throwable t) { return fail("ChromaHudModule", t); }
+    }
+
+    private static Module safeMotionBlur() {
+        try { return new dev.s1mp1e.o.client.module.MotionBlurModule(); } catch (Throwable t) { return fail("MotionBlurModule", t); }
+    }
+
+    private static Module safeImeFix() {
+        try { return new dev.s1mp1e.o.client.module.ImeFixModule(); } catch (Throwable t) { return fail("ImeFixModule", t); }
+    }
+
+    private static Module safeTntCountdown() {
+        try { return new dev.s1mp1e.o.client.module.TntCountdownModule(); } catch (Throwable t) { return fail("TntCountdownModule", t); }
+    }
+
+    private static Module safeTargetCard() {
+        try { return new dev.s1mp1e.o.client.module.TargetCardModule(); } catch (Throwable t) { return fail("TargetCardModule", t); }
+    }
+
+    private static Module safeGlassCape() {
+        try { return new dev.s1mp1e.o.client.module.GlassCapeModule(); } catch (Throwable t) { return fail("GlassCapeModule", t); }
     }
 
     private static Module fail(String label, Throwable t) {

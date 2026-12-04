@@ -63,7 +63,26 @@ public final class ScreenDissolve {
 
     public static boolean canDissolve() {
         Minecraft mc = Minecraft.getInstance();
-        return mc != null && GLX.useFbo() && mc.getRenderTarget() != null;
+        return mc != null && (GLX.useFbo() || dev.s1mp1e.o.client.perf.DirectRender.isActive()) && mc.getRenderTarget() != null;
+    }
+
+    /** The snapshot waits for the next frame's HUD (see {@link #begin}); frames waited so far. */
+    private static boolean pendingSnapshot;
+    private static int pendingFrames;
+
+    /**
+     * RenderGameOverlayEvent.Post(ALL): a snapshot deferred by {@link #begin}. The menu that just opened draws through
+     * the main target again (DirectRender), which now holds this frame's world and HUD but not yet the menu: the
+     * picture the player saw a frame ago.
+     */
+    public static void onHudDone() {
+        if (!pendingSnapshot) return;
+        pendingSnapshot = false;
+        if (!grabSnapshot()) {
+            active = false;
+            return;
+        }
+        startNs = System.nanoTime();
     }
 
     private static boolean excluded(Screen s) {
@@ -74,6 +93,16 @@ public final class ScreenDissolve {
         Minecraft mc = Minecraft.getInstance();
         if (!mc.isOnSameThread()) return false;
         if (!canDissolve()) return false;
+        if (dev.s1mp1e.o.client.perf.DirectRender.isActive()) {
+            // the last frame went straight into the window, which holds nothing reliable after the buffer swap: take the
+            // snapshot in the next frame, after its world and HUD (onHudDone)
+            pendingSnapshot = true;
+            pendingFrames = 0;
+            startNs = System.nanoTime();
+            active = true;
+            return true;
+        }
+        pendingSnapshot = false;
         if (!grabSnapshot()) return false;
         startNs = System.nanoTime();
         active = true;
@@ -121,6 +150,11 @@ public final class ScreenDissolve {
     /** 把淡出中的快照畫在這一幀所有東西上面（GlassTopLayer，GUI 正交投影已設好）。 */
     public static void draw() {
         if (!active) { lastAlpha = -1f; return; }
+        if (pendingSnapshot) {
+            // no HUD pass came (no world any more): give up after a few frames rather than wait forever
+            if (++pendingFrames > 3) { pendingSnapshot = false; active = false; }
+            return;
+        }
         Minecraft mc = Minecraft.getInstance();
         float t = (System.nanoTime() - startNs) / 1.0e9f / DURATION_S;
         RenderTarget fb = mc.getRenderTarget();

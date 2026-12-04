@@ -84,7 +84,8 @@ final class DevShotVerify {
             String t = m.trim();
             if (t.equals("lists") || t.equals("vcombat") || t.equals("newmenu") || t.equals("newanim") || t.equals("sodium")
                     || t.equals("settings") || t.equals("trans") || t.equals("gap") || t.equals("tooltips")
-                    || t.equals("effects") || t.equals("flicker") || t.equals("appear")) return true;
+                    || t.equals("effects") || t.equals("flicker") || t.equals("appear") || t.equals("loader")) return true;
+            if (t.equals("mblur")) return true;   // MotionBlur (26.3 port)
         }
         return false;
     }
@@ -171,12 +172,14 @@ final class DevShotVerify {
             case "flicker":  buildFlicker();  break;
             case "vcombat":  buildCombat();   break;
             case "newmenu":  buildNewMenu();  break;
+            case "loader":   buildLoader();   break;
             case "newanim":  buildNewAnim();  break;
             case "sodium":   buildSodium();   break;
             case "settings": buildSettings(); break;
             case "trans":    buildTrans();    break;
             case "gap":      buildGap();      break;
             case "appear":   buildAppear();   break;
+            case "mblur":    buildMblur();    break;
             default: say("unknown mode " + mode);
         }
         add(action(c -> { close(c); hx = hy = -1; }));
@@ -512,6 +515,100 @@ final class DevShotVerify {
         // put the frame cap back (the vsync OPTION was never touched): nothing of this sweep may reach options.txt
         add(action(c -> { if (flkFps > 0) c.options.maxFps = flkFps; }));
     }
+
+    // ---- mblur: MotionBlur off / on while the camera turns, settle, teleport, cost (26.3 DevShot's mode) ----------
+
+    private static int mbStage, mbFrames, mbCount;
+    private static long mbT0, mbLastNs, mbSumNs;
+    private static float mbYaw;
+    private static double mbOffMs, mbX, mbZ;
+
+    /**
+     * Shots: still / turning with the blur off, turning at strength 0.5 and 0.9 (the HUD must stay sharp), still again
+     * at 0.9 (must match the still-off shot: no trail left behind), and two frames after a 40-block teleport lands (no
+     * smear). Then the cost: mean frame time while turning, blur off vs on, with the frame cap and vsync lifted on the
+     * window only (1.18.2 reads its cap from the window; the options are never written, so nothing reaches options.txt).
+     */
+    private static void buildMblur() {
+        add(action(c -> {
+            snapshotModules();
+            Module m = ModuleManager.byName("MotionBlur");
+            if (m != null) m.setEnabled(false);
+            modSetD("MotionBlur", "Blur strength", 0.5);
+            gamemode(c, GameMode.CREATIVE);
+            lookDown(c, 10f);
+            mbYaw = 0f;
+            mbNext(System.nanoTime(), 0);
+        }));
+        add((c, fr, ms) -> stepMblur(c));
+        add(action(c -> {
+            Module m = ModuleManager.byName("MotionBlur");
+            if (m != null) m.setEnabled(false);   // frees the history; restoreModules puts the saved flag back
+            restoreModules();
+        }));
+    }
+
+    private static boolean stepMblur(MinecraftClient c) {
+        Module m = ModuleManager.byName("MotionBlur");
+        Setting strength = m == null ? null : m.setting("Blur strength");
+        ClientPlayerEntity p = c.player;
+        if (p == null || m == null || strength == null) { say("mblur: no player / MotionBlur module"); return true; }
+        long now = System.nanoTime();
+        boolean turning = mbStage == 1 || mbStage == 2 || mbStage == 3 || mbStage == 6 || mbStage == 7;
+        if (turning) {
+            mbYaw += 4.0F;   // per frame: a fast flick at any frame rate
+            p.setYaw(mbYaw);
+            p.prevYaw = mbYaw;
+        }
+        if (mbStage == 6 || mbStage == 7) {   // cost: frame time after a 0.5 s warm-up
+            if ((now - mbT0) > 500_000_000L && mbLastNs != 0L) { mbSumNs += now - mbLastNs; mbCount++; }
+            mbLastNs = now;
+        }
+        double secs = (now - mbT0) / 1e9;
+        switch (mbStage) {
+            case 0: if (secs > 3.0) { mbShot(c, "mb-01-still-off"); mbNext(now, 1); } break;
+            case 1: if (secs > 0.5) { mbShot(c, "mb-02-turn-off"); mbNext(now, 2); m.setEnabled(true); } break;
+            case 2: if (secs > 0.5) { mbShot(c, "mb-03-turn-on-50"); mbNext(now, 3); strength.setDouble(0.9); } break;
+            case 3: if (secs > 0.5) { mbShot(c, "mb-04-turn-on-90"); mbNext(now, 4); } break;
+            case 4: if (secs > 1.5) {
+                        mbShot(c, "mb-05-still-on-90"); mbNext(now, 5);
+                        mbX = p.getX(); mbZ = p.getZ(); mbFrames = -1;
+                        cmd(c, "execute as @p at @s run tp @s ~40 ~ ~");
+                    } break;
+            case 5: {
+                double jx = p.getX() - mbX, jz = p.getZ() - mbZ;
+                if (mbFrames < 0 && jx * jx + jz * jz > 64.0) mbFrames = 0;   // the teleport has landed on the client
+                if (mbFrames >= 0) mbFrames++;
+                if (mbFrames >= 2 || secs > 3.0) {   // the second frame after it (or give up)
+                    if (mbFrames < 2) say("mblur: teleport not seen within 3 s");
+                    mbShot(c, "mb-06-after-teleport"); mbNext(now, 6);
+                    strength.setDouble(0.5); m.setEnabled(false);
+                    try { c.getWindow().setFramerateLimit(260); c.getWindow().setVsync(false); }   // 260 = unlimited
+                    catch (Throwable t) { skip("mblur frame cap", t); }
+                }
+                break;
+            }
+            case 6: if (secs > 3.5) { mbOffMs = mbCount == 0 ? 0.0D : mbSumNs / 1e6 / mbCount; mbNext(now, 7); m.setEnabled(true); } break;
+            case 7: if (secs > 3.5) {
+                        double onMs = mbCount == 0 ? 0.0D : mbSumNs / 1e6 / mbCount;
+                        say(String.format(java.util.Locale.ROOT, "mblur frame ms off=%.3f on=%.3f (fps %.0f -> %.0f, cost %.3f ms)",
+                                mbOffMs, onMs, mbOffMs > 0 ? 1000.0 / mbOffMs : 0.0, onMs > 0 ? 1000.0 / onMs : 0.0, onMs - mbOffMs));
+                        m.setEnabled(false);
+                        try { c.getWindow().setFramerateLimit(c.options.maxFps); c.getWindow().setVsync(c.options.enableVsync); }
+                        catch (Throwable t) { skip("mblur frame cap restore", t); }
+                        mbNext(now, 8);
+                    } break;
+            default: return secs > 0.5;
+        }
+        return false;
+    }
+
+    private static void mbShot(MinecraftClient c, String name) {
+        capture(c, name + ".png");
+        say("shot " + name);
+    }
+
+    private static void mbNext(long now, int stage) { mbStage = stage; mbT0 = now; mbLastNs = 0L; mbSumNs = 0L; mbCount = 0; }
 
     private static int flkFps;
 
@@ -1581,6 +1678,43 @@ final class DevShotVerify {
                 dev.s1mp1e.glass.render.SfIcons.devBypass = false;
             }
         };
+    }
+
+    /**
+     * Loading screens (2026-10-29 redesign): pure black, the LiquidLoader drop above grey status text. The connect screen
+     * is shot several times while it stays open (pop-in, split, spin); the others once each (1.18.2 has no TaskScreen).
+     */
+    private static void buildLoader() {
+        add(action(c -> {
+            try {
+                java.lang.reflect.Constructor<net.minecraft.client.gui.screen.ConnectScreen> k =
+                        net.minecraft.client.gui.screen.ConnectScreen.class.getDeclaredConstructor(Screen.class);
+                k.setAccessible(true);
+                open(c, k.newInstance(new net.minecraft.client.gui.screen.TitleScreen()));
+            } catch (Throwable t) { skip("connect screen", t); }
+        }));
+        add(shot("ld-connect-a", null, 60));
+        add(shot("ld-connect-b", null, 120));
+        add(shot("ld-connect-c", null, 250));
+        add(shot("ld-connect-d", null, 400));
+        add(shot("ld-connect-e", null, 600));
+        add(action(c -> close(c)));
+        add(waitMs(300));
+        add(shot("ld-terrain", c -> open(c, new net.minecraft.client.gui.screen.DownloadingTerrainScreen()), 900));
+        add(shot("ld-progress", c -> {
+            net.minecraft.client.gui.screen.ProgressScreen ps = new net.minecraft.client.gui.screen.ProgressScreen(false);
+            open(c, ps);
+            ps.setTitle(new net.minecraft.text.LiteralText("正在儲存世界"));
+        }, 900));
+        add(shot("ld-progress-percent", c -> {
+            net.minecraft.client.gui.screen.ProgressScreen ps = new net.minecraft.client.gui.screen.ProgressScreen(false);
+            open(c, ps);
+            ps.setTitle(new net.minecraft.text.LiteralText("正在儲存世界"));
+            ps.setTask(new net.minecraft.text.LiteralText("寫入區塊"));
+            ps.progressStagePercentage(45);
+        }, 900));
+        add(action(c -> close(c)));
+        add(waitMs(300));
     }
 
     // ============================================================================================================

@@ -37,9 +37,11 @@ public final class GlassProgram {
     public static final int RING  = 7;
     /** Glass minimap (minimap.fsh): the map texture, player-marker glass, heading beam and dots - dev.s1mp1e.o.minimap. */
     public static final int MINIMAP = 8;
+    /** The loading screens' liquid drop (liquid.fsh, no backdrop): two discs joined by a smooth-min neck - LiquidLoader. */
+    public static final int LIQUID = 9;
 
-    private static final int COUNT = 9;
-    private static final String[] FSH_NAME = { "glass", "glass_line", "glass_btn", "menu_blur", "round", "edge", "glass_lens", "glass_ring", "minimap" };
+    private static final int COUNT = 10;
+    private static final String[] FSH_NAME = { "glass", "glass_line", "glass_btn", "menu_blur", "round", "edge", "glass_lens", "glass_ring", "minimap", "liquid" };
 
     private static final int[] program   = new int[COUNT];
     private static final int[] uSampler0 = new int[COUNT];
@@ -51,6 +53,7 @@ public final class GlassProgram {
     private static final int[] uCorner   = new int[COUNT];
     private static final int[] uShadow   = new int[COUNT];
     private static final int[] uMapSize  = new int[COUNT];
+    private static final int[] uLiquid   = new int[COUNT];
 
     /** Drop-shadow multiplier for the GLASS program (1 = normal, 0 = suppressed).
      *  Persistent: applied on every GLASS bind; the hotbar drops it to 0 while a
@@ -72,6 +75,7 @@ public final class GlassProgram {
     public static boolean lensUsable() { return state == 1 && program[LENS]  != 0; }
     public static boolean ringUsable() { return state == 1 && program[RING]  != 0; }
     public static boolean minimapUsable() { return state == 1 && program[MINIMAP] != 0; }
+    public static boolean liquidUsable() { return state == 1 && program[LIQUID] != 0; }
 
     /** Build all three once. Returns false if this GPU can't run the glass path. */
     public static boolean ensureReady() {
@@ -144,6 +148,7 @@ public final class GlassProgram {
             uEdgeMode[kind] = GL20.glGetUniformLocation(p, "EdgeMode");
             uCorner[kind]   = GL20.glGetUniformLocation(p, "Corner");
             uShadow[kind]   = GL20.glGetUniformLocation(p, "ShadowScale");
+            uLiquid[kind]   = GL20.glGetUniformLocation(p, "Liquid");
             uMapSize[kind]  = GL20.glGetUniformLocation(p, "MapSize");
             return p;
         } catch (Throwable t) {
@@ -186,6 +191,12 @@ public final class GlassProgram {
     /** Corner scale (0..1 of the half-size) for the ROUND program; call right after {@link #bind}. */
     public static void setCorner(float corner) {
         if (uCorner[ROUND] >= 0) GL20.glUniform1f(uCorner[ROUND], corner);
+    }
+
+    /** LIQUID uniforms, in half-quad units: disc B's centre offset ({@code bx}, {@code by}; disc A is mirrored), the
+     *  disc radius and the smooth-min neck width; call right after {@link #bind}(LIQUID). */
+    public static void setLiquid(float bx, float by, float radius, float neck) {
+        if (uLiquid[LIQUID] >= 0) GL20.glUniform4f(uLiquid[LIQUID], bx, by, radius, neck);
     }
 
     /** Scroll-edge uniforms (max blur radius px + max dim) for the dedicated EDGE program

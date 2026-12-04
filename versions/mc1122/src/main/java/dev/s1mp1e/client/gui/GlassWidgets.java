@@ -375,6 +375,12 @@ public final class GlassWidgets {
     }
 
     public static void beginScissor(float x0, float y0, float x1, float y1) {
+        // inside an ambient clip (the sliding recipe book) a nested clip stays within it — see GuiAmbient
+        float[] amb = dev.s1mp1e.glass.render.GuiAmbient.current();
+        if (amb != null) {
+            x0 = Math.max(x0, amb[0]); y0 = Math.max(y0, amb[1]);
+            x1 = Math.max(x0, Math.min(x1, amb[2])); y1 = Math.max(y0, Math.min(y1, amb[3]));
+        }
         ScaledResolution sr = new ScaledResolution(mc());
         int sf = sr.getScaleFactor();
         int x = Math.round(x0 * sf);
@@ -386,6 +392,7 @@ public final class GlassWidgets {
     }
 
     public static void endScissor() {
+        if (dev.s1mp1e.glass.render.GuiAmbient.restore()) return;   // back to the ambient clip, not off
         GL11.glDisable(GL11.GL_SCISSOR_TEST);
     }
 }

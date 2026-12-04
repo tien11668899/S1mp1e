@@ -1,6 +1,7 @@
 package dev.s1mp1e.glass.render;
 
 import net.minecraft.client.renderer.GlStateManager;
+import net.minecraft.client.renderer.OpenGlHelper;
 import org.lwjgl.opengl.GL11;
 import org.lwjgl.opengl.GL13;
 
@@ -84,6 +85,8 @@ public final class GlassRenderer {
         if (kind == GlassProgram.ROUND && !GlassProgram.roundUsable())return false;
         if (kind == GlassProgram.EDGE  && !GlassProgram.edgeUsable()) return false;
         if (kind == GlassProgram.LENS  && !GlassProgram.lensUsable()) return false;
+        if (kind == GlassProgram.LIQUID && !GlassProgram.liquidUsable()) return false;
+        if (kind == GlassProgram.RING  && !GlassProgram.ringUsable()) return false;
         batchTex = GlassProgram.needsBackdrop(kind);
         if (batchTex && !SceneCapture.hasBackdrop()) return false;
 
@@ -190,6 +193,22 @@ public final class GlassRenderer {
      * never flickers). {@code radiusPx} is the corner radius in GUI px (clamped to the
      * half-size); {@code argb} is the packed fill colour.
      */
+    /**
+     * The loading screens' liquid drop (liquid.fsh): two discs of radius {@code r} at ({@code cx} ± {@code bx},
+     * {@code cy} ± {@code by}) joined by a smooth-min neck of width {@code neck}, all in GUI px, filled flat with
+     * {@code argb} and SDF anti-aliased, no backdrop. Drawn on a square of half-size {@code half} around the centre, which
+     * must hold the whole drop ({@code |b| + r + neck / 4}).
+     */
+    public static void liquid(float cx, float cy, float half, float bx, float by, float r, float neck, int argb) {
+        if (half <= 0f || !beginState(GlassProgram.LIQUID)) return;
+        GlassProgram.setLiquid(bx / half, by / half, r / half, neck / half);   // BEFORE glBegin — glUniform is illegal inside a primitive
+        openQuads();
+        float a = ((argb >>> 24) & 255) / 255f, rr = ((argb >> 16) & 255) / 255f,
+              g = ((argb >> 8) & 255) / 255f, b = (argb & 255) / 255f;
+        batchQuad(cx - half, cy - half, cx + half, cy + half, 0f, rr, g, b, a);
+        endBatch();
+    }
+
     public static void roundRect(float x0, float y0, float x1, float y1, float radiusPx, int argb) {
         if (!beginState(GlassProgram.ROUND)) return;
         float half = Math.min(x1 - x0, y1 - y0) / 2f;
@@ -234,5 +253,45 @@ public final class GlassRenderer {
         GL11.glColor4f(1f, 1f, opacity, 1f);
         GL11.glTexCoord2f(u, v);
         GL11.glVertex2f(x, y);
+    }
+
+    /**
+     * Liquid-glass RING (glass_ring.fsh): the glass material on a circular band of outer radius {@code outerR} and
+     * {@code thickness} GUI px centred at (cx, cy), refracting the backdrop - the round minimap's bezel.
+     */
+    public static void ring(float cx, float cy, float outerR, float thickness, float opacity) {
+        if (outerR <= 0f || opacity <= 0f) return;
+        float t = Math.max(0.02f, Math.min(1f, thickness / outerR));
+        draw(GlassProgram.RING, cx - outerR, cy - outerR, cx + outerR, cy + outerR, 10f, t, 1f, opacity, FROST_PANEL);
+    }
+
+    /**
+     * Quads that sample their OWN texture on unit 0 instead of the backdrop (the minimap: {@link GlassProgram#MINIMAP}
+     * with the map texture), streamed from packed lists: x, y, u, v per vertex in {@code xyuv} and ARGB in {@code argb},
+     * four vertices per quad wound top-left, bottom-left, bottom-right, top-right like {@link #batchQuad}.
+     * {@code texSize} is the texture side in texels (the MINIMAP program's MapSize).
+     */
+    public static void texturedQuads(int kind, int textureId, float texSize, float[] xyuv, int[] argb, int vertices) {
+        if (vertices < 4 || !GlassProgram.ensureReady()) return;
+        if (kind == GlassProgram.MINIMAP && !GlassProgram.minimapUsable()) return;
+        batchKind = kind;
+        batchTex = true;
+        GlStateManager.enableBlend();
+        GlStateManager.tryBlendFuncSeparate(770, 771, 1, 0);
+        GlStateManager.disableAlpha();
+        GlStateManager.depthMask(false);
+        GlStateManager.enableTexture2D();
+        GlStateManager.setActiveTexture(OpenGlHelper.defaultTexUnit);
+        GlStateManager.bindTexture(textureId);
+        GlassProgram.bind(kind);
+        if (kind == GlassProgram.MINIMAP) GlassProgram.setMapSize(texSize);   // BEFORE glBegin
+        openQuads();
+        for (int i = 0, end = vertices & ~3; i < end; i++) {
+            int o = i * 4, c = argb[i];
+            GL11.glColor4f(((c >> 16) & 255) / 255f, ((c >> 8) & 255) / 255f, (c & 255) / 255f, ((c >>> 24) & 255) / 255f);
+            GL11.glTexCoord2f(xyuv[o + 2], xyuv[o + 3]);
+            GL11.glVertex2f(xyuv[o], xyuv[o + 1]);
+        }
+        endBatch();
     }
 }

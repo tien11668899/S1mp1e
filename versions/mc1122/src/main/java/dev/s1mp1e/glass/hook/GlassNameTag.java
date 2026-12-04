@@ -13,7 +13,8 @@ import net.minecraft.client.renderer.BufferBuilder;
  * <p><b>FAIR PLAY (world space).</b> Name tags are drawn in world space, so there is no GUI backdrop
  * to refract — this is a pure colour re-skin. It does NOT change when or where a name shows, does NOT
  * disable depth or show names through walls, and reads no distance / target data. Only the plate's
- * RGB changes; the alpha (visibility) is passed through untouched.
+ * RGB changes; the alpha (visibility) is passed through untouched, except that the NameTags module's
+ * "Off" look zeroes it so only the name text shows.
  */
 public final class GlassNameTag {
 
@@ -26,12 +27,21 @@ public final class GlassNameTag {
 
     /**
      * Redirect target for {@code BufferBuilder.color(float,float,float,float)} inside
-     * {@code drawNameplate}. Swaps the plate RGB to the frosted charcoal, keeping the caller's alpha
-     * exactly (and returning the same builder so the fluent {@code .color(..).endVertex()} chain is
-     * preserved).
+     * {@code drawNameplate}. NameTags module (ported from 26.3 via mc189o): Glass swaps the plate RGB to
+     * the frosted charcoal keeping the caller's alpha exactly, Vanilla leaves it alone, Off zeroes the
+     * alpha so only the text shows. Always returns the same builder so the fluent
+     * {@code .color(..).endVertex()} chain is preserved.
      */
     public static BufferBuilder color(BufferBuilder wr, float r, float g, float b, float a) {
         if (a <= 0f) return wr.color(r, g, b, a);   // fully transparent: leave as-is (keep vanilla visibility)
+        String mode;
+        try {
+            mode = dev.s1mp1e.client.module.NameTagModule.mode();
+        } catch (Throwable t) {
+            mode = "Glass";                          // never-throw: the plate S1mp1e always drew
+        }
+        if ("Vanilla".equals(mode)) return wr.color(r, g, b, a);
+        if ("Off".equals(mode)) return wr.color(r, g, b, 0f);
         return wr.color(PR, PG, PB, a);
     }
 }

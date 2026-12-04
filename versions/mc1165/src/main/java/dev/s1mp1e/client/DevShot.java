@@ -154,6 +154,10 @@ public final class DevShot {
                              P_LOOPPREV = 130,
                              // all-glass #1-#26 verification modes (DevAudit / DevAllGlass / DevMenus steppers)
                              P_AUDIT = 210, P_ALLGLASS = 211, P_MENUS = 212;
+    /** MBLUR mode (S1MP1E_SHOT_MODE=mblur): MotionBlur off / on while turning, settle, teleport, cost ({@link MblurShot}). */
+    private static final int P_MBLUR = 213;
+    /** CAPE / CARD modes (S1MP1E_SHOT_MODE=cape, card, capecard): the glass cape and the target card ({@link CapeCardShot}). */
+    private static final int P_CAPECARD = 214;
 
     /** S1MP1E_SHOT_MODE, lower-cased ("" = this line's own full pipeline). */
     private static String mode = "";
@@ -292,6 +296,8 @@ public final class DevShot {
                 case P_WAIT_WORLD:      stepWaitWorld(client);                   break;
                 case P_WORLD_SETTLE:    stepWorldSettle(client);                 break;
                 case P_COMBAT:          if (CombatShot.step(client)) goPhase(P_STOP);  break;
+                case P_MBLUR:           if (MblurShot.step(client)) goPhase(P_STOP);   break;
+                case P_CAPECARD:        if (CapeCardShot.step(client, mode, outDir)) goPhase(P_STOP);   break;
                 case P_WORLD:           stepWorld(client);                       break;
                 case P_WAIT_CONFIG2:    stepWaitConfig(client, P_CONFIG_WORLD);  break;
                 case P_CONFIG_WORLD:    stepConfigWorld(client);                 break;
@@ -579,6 +585,11 @@ public final class DevShot {
     // ---- world -------------------------------------------------------------
 
     private static void stepWaitWorld(MinecraftClient client) {
+        // an unfocused test window must not stop on the pause menu at world join
+        try { client.options.pauseOnLostFocus = false; } catch (Throwable ignored) {}
+        if (client.world != null && client.player != null && client.currentScreen instanceof net.minecraft.client.gui.screen.GameMenuScreen) {
+            try { client.openScreen(null); } catch (Throwable ignored) {}
+        }
         // Intro mode: while the real world-entry LevelLoadingScreen is up (it carries the MODE_LOOP loop under the
         // glass mixin), grab a ~20 fps strip so the seamless loop can be judged frame by frame.
         if (introWorld && client.currentScreen instanceof net.minecraft.client.gui.screen.LevelLoadingScreen) {
@@ -605,6 +616,8 @@ public final class DevShot {
             return;
         }
         if ("combat".equals(mode)) { goPhase(P_COMBAT); return; }   // 26.2 combat trio
+        if ("mblur".equals(mode)) { goPhase(P_MBLUR); return; }     // MotionBlur off / on, teleport, cost
+        if ("cape".equals(mode) || "card".equals(mode) || "capecard".equals(mode)) { goPhase(P_CAPECARD); return; }
         if ("allglass".equals(mode)) { goPhase(P_ALLGLASS); return; }   // all-glass in-world elements (#12-#23)
         if ("audit".equals(mode)) { goPhase(P_AUDIT); return; }         // sweep every vanilla screen
         if (DevShotVerify.handles(mode)) {  // the 1.21.1 feature-set sweeps (2026-10 port round)

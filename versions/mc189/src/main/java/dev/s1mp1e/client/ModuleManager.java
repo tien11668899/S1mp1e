@@ -108,6 +108,23 @@ public final class ModuleManager {
         add("ChromaHudModule",     safeChromaHud());
         add("HitMarkerModule",     safeHitMarker());   // 1.8.9 combat (no cooldown -> no AttackRing)
         add("LowFireModule",       safeLowFire());
+        // ported from 26.3 (by way of mc189o): particles, the name-tag plate, toggle sprint / sneak, hold-key freelook
+        add("ParticlesModule",     safeParticles());
+        add("NameTagModule",       safeNameTag());
+        add("ToggleSprintModule",  safeToggleSprint());
+        add("FreelookModule",      safeFreelook());
+        add("DragonWingsModule",   safeDragonWings());
+        add("MinimapModule",       safeMinimap());     // glass minimap + M full-screen map
+        // motion blur (26.3 first): the world frame blended with the ones before it, the HUD stays sharp
+        add("MotionBlurModule",    safeMotionBlur());
+        add("ImeFixModule",        safeImeFix());
+        // TNT fuse countdown over lit TNT (never through walls); 1.8.9 has no item cooldowns
+        add("TntCountdownModule",  safeTntCountdown());
+        // a liquid-glass cloth cape on your own back
+        add("GlassCapeModule",     safeGlassCape());
+        // what the crosshair is on, in a glass card at the top
+        add("TargetCardModule",    safeTargetCard());
+        add("CS2KnifeModule",      safeKnife());       // CS2 knives on swords (viewmodel / skins / boxing arms), from mc189o
 
         S1mp1eConfig.load();
 
@@ -216,6 +233,54 @@ public final class ModuleManager {
 
     private static Module safeChromaHud() {
         try { return new ChromaHudModule(); } catch (Throwable t) { return fail("ChromaHudModule", t); }
+    }
+
+    private static Module safeParticles() {
+        try { return new dev.s1mp1e.client.module.ParticlesModule(); } catch (Throwable t) { return fail("ParticlesModule", t); }
+    }
+
+    private static Module safeNameTag() {
+        try { return new dev.s1mp1e.client.module.NameTagModule(); } catch (Throwable t) { return fail("NameTagModule", t); }
+    }
+
+    private static Module safeToggleSprint() {
+        try { return new dev.s1mp1e.client.module.ToggleSprintModule(); } catch (Throwable t) { return fail("ToggleSprintModule", t); }
+    }
+
+    private static Module safeFreelook() {
+        try { return new dev.s1mp1e.client.module.FreelookModule(); } catch (Throwable t) { return fail("FreelookModule", t); }
+    }
+
+    private static Module safeDragonWings() {
+        try { return new dev.s1mp1e.client.module.DragonWingsModule(); } catch (Throwable t) { return fail("DragonWingsModule", t); }
+    }
+
+    private static Module safeMinimap() {
+        try { return new dev.s1mp1e.client.module.MinimapModule(); } catch (Throwable t) { return fail("MinimapModule", t); }
+    }
+
+    private static Module safeMotionBlur() {
+        try { return new dev.s1mp1e.client.module.MotionBlurModule(); } catch (Throwable t) { return fail("MotionBlurModule", t); }
+    }
+
+    private static Module safeImeFix() {
+        try { return new dev.s1mp1e.client.module.ImeFixModule(); } catch (Throwable t) { return fail("ImeFixModule", t); }
+    }
+
+    private static Module safeTntCountdown() {
+        try { return new dev.s1mp1e.client.module.TntCountdownModule(); } catch (Throwable t) { return fail("TntCountdownModule", t); }
+    }
+
+    private static Module safeTargetCard() {
+        try { return new dev.s1mp1e.client.module.TargetCardModule(); } catch (Throwable t) { return fail("TargetCardModule", t); }
+    }
+
+    private static Module safeGlassCape() {
+        try { return new dev.s1mp1e.client.module.GlassCapeModule(); } catch (Throwable t) { return fail("GlassCapeModule", t); }
+    }
+
+    private static Module safeKnife() {
+        try { return new dev.s1mp1e.client.module.KnifeModule(); } catch (Throwable t) { return fail("CS2KnifeModule", t); }
     }
 
     private static Module fail(String label, Throwable t) {

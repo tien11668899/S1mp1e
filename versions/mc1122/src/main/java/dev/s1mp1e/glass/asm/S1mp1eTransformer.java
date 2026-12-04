@@ -184,6 +184,11 @@ public final class S1mp1eTransformer implements IClassTransformer {
     private static final String DIRT_SRG  = "func_146278_c";
     private static final String DIRT_DESC = "(I)V";
 
+    // drawCenteredString(FontRenderer, String, III)V — Gui's centred text: the loading screens' status lines
+    private static final String CENTERED_MCP  = "drawCenteredString";
+    private static final String CENTERED_SRG  = "func_73732_a";
+    private static final String CENTERED_DESC = "(Lnet/minecraft/client/gui/FontRenderer;Ljava/lang/String;III)V";
+
     // drawTexturedModalRect(int,int,int,int,int,int)V — the panel blit
     private static final String BLIT_MCP  = "drawTexturedModalRect";
     private static final String BLIT_SRG  = "func_73729_b";
@@ -236,6 +241,22 @@ public final class S1mp1eTransformer implements IClassTransformer {
             "(Lnet/minecraft/client/gui/recipebook/GuiButtonRecipe;IIIIII)V";
     private static final String RB_TOGGLE_DESC =
             "(Lnet/minecraft/client/gui/GuiButtonToggle;IIIIII)V";
+
+    // Recipe-book animation (wave 3, 26.3 RecipeBookSlide / RecipeCascade). GuiRecipeBook.render: HEAD slideBegin(this),
+    // before every RETURN slideEnd(), its isVisible()Z guard -> RecipeBookHook.visible(this). GuiButtonRecipe.drawButton:
+    // HEAD `if (!cellBegin(this)) return;`, before every RETURN cellEnd(). RecipeBookPage.updateButtonsForPage()V
+    // (private; SRG func_194198_d, joined.srg MD: bnp/d ()V): before every RETURN cascade(this).
+    // isVisible = SRG func_191878_b (joined.srg MD: bno/c ()Z).
+    private static final String RB_PAGE        = "net.minecraft.client.gui.recipebook.RecipeBookPage";
+    private static final String RB_BOOK_OWNER  = "net/minecraft/client/gui/recipebook/GuiRecipeBook";
+    private static final String RB_VISIBLE_MCP = "isVisible";
+    private static final String RB_VISIBLE_SRG = "func_191878_b";
+    private static final String RB_FILL_MCP    = "updateButtonsForPage";
+    private static final String RB_FILL_SRG    = "func_194198_d";
+    private static final String RB_BOOK_HOOK_DESC = "(Lnet/minecraft/client/gui/recipebook/GuiRecipeBook;)V";
+    private static final String RB_VISIBLE_HOOK_DESC = "(Lnet/minecraft/client/gui/recipebook/GuiRecipeBook;)Z";
+    private static final String RB_CELL_BEGIN_DESC = "(Lnet/minecraft/client/gui/recipebook/GuiButtonRecipe;)Z";
+    private static final String RB_PAGE_HOOK_DESC  = "(Lnet/minecraft/client/gui/recipebook/RecipeBookPage;)V";
 
     // ---- BATCH B (G) HUD-overlay targets ----------------------------------
 
@@ -450,6 +471,12 @@ public final class S1mp1eTransformer implements IClassTransformer {
     public static volatile boolean recipeCellPatched = false;
     /** GuiButtonToggle.drawButton toggle-blit swap matched. */
     public static volatile boolean recipeTogglePatched = false;
+    /** GuiRecipeBook.render slide bracket (HEAD + every RETURN) and isVisible redirect matched (wave 3). */
+    public static volatile boolean recipeSlidePatched = false;
+    /** GuiButtonRecipe.drawButton cascade scale (HEAD guard + every RETURN) matched (wave 3). */
+    public static volatile boolean recipeCellScalePatched = false;
+    /** RecipeBookPage.updateButtonsForPage cascade trigger matched (wave 3). */
+    public static volatile boolean recipeCascadePatched = false;
     /** InventoryEffectRenderer.drawActivePotionEffects early-return splice matched. */
     public static volatile boolean effectStripPatched = false;
     /** GuiContainerCreative scrollbar-thumb blit swap matched. */
@@ -563,16 +590,19 @@ public final class S1mp1eTransformer implements IClassTransformer {
                 return patchGuiSlot(basicClass);
             }
             if (GUI_RECIPE_BOOK.equals(transformedName)) {
-                return swapBlit(basicClass, RB_RENDER_MCP, RB_RENDER_SRG, RB_RENDER_DESC,
-                        "panel", RB_PANEL_DESC, "GuiRecipeBook.render");
+                return patchRecipeSlide(swapBlit(basicClass, RB_RENDER_MCP, RB_RENDER_SRG, RB_RENDER_DESC,
+                        "panel", RB_PANEL_DESC, "GuiRecipeBook.render"));
+            }
+            if (RB_PAGE.equals(transformedName)) {
+                return patchRecipeCascade(basicClass);
             }
             if (GUI_BTN_REC_TAB.equals(transformedName)) {
                 return swapBlit(basicClass, DRAW_BUTTON_MCP, DRAW_BUTTON_SRG, DRAW_BUTTON_DESC,
                         "tab", RB_TAB_DESC, "GuiButtonRecipeTab.drawButton");
             }
             if (GUI_BTN_RECIPE.equals(transformedName)) {
-                return swapBlit(basicClass, DRAW_BUTTON_MCP, DRAW_BUTTON_SRG, DRAW_BUTTON_DESC,
-                        "cell", RB_CELL_DESC, "GuiButtonRecipe.drawButton");
+                return patchRecipeCellScale(swapBlit(basicClass, DRAW_BUTTON_MCP, DRAW_BUTTON_SRG, DRAW_BUTTON_DESC,
+                        "cell", RB_CELL_DESC, "GuiButtonRecipe.drawButton"));
             }
             if (GUI_BTN_TOGGLE.equals(transformedName)) {
                 return swapBlit(basicClass, DRAW_BUTTON_MCP, DRAW_BUTTON_SRG, DRAW_BUTTON_DESC,
@@ -1398,6 +1428,141 @@ public final class S1mp1eTransformer implements IClassTransformer {
     }
 
     // -----------------------------------------------------------------------
+    // 7b) Recipe-book animation (wave 3) — the book slides out from behind the
+    //     inventory, the recipe buttons cascade in. Each patch takes the bytes the
+    //     glass swap produced, catches its own failure and then returns its input
+    //     untouched, so a miss here never costs the recipe glass.
+    //
+    //     GuiRecipeBook.render(IIF)V: HEAD `RecipeBookHook.slideBegin(this)`, before
+    //     every RETURN `slideEnd()` (javap: one `178: return`, the target of the
+    //     `4: ifeq 178` visibility guard), and that guard's
+    //     `1: invokevirtual isVisible()Z` -> `INVOKESTATIC visible(GuiRecipeBook)Z`.
+    //     All stack-neutral and branch-free: the receiver already on the stack is
+    //     the hook's argument; local 0 is loaded only at entry, where the locals are
+    //     the descriptor's. The RETURN-side hooks take no argument because these
+    //     classes' frames are liveness-trimmed (GuiButtonRecipe.drawButton's last
+    //     frame is a full_frame with locals = [] — `this` is TOP there; AsmFrames).
+    // -----------------------------------------------------------------------
+    private static byte[] patchRecipeSlide(byte[] in) {
+        try {
+            ClassNode cn = read(in);
+            MethodNode m = find(cn, RB_RENDER_MCP, RB_RENDER_SRG, RB_RENDER_DESC);
+            if (m == null) {
+                System.out.println("[S1mp1e/ASM] GuiRecipeBook.render not found, recipe-book slide skipped");
+                return in;
+            }
+            int vis = 0;
+            for (AbstractInsnNode insn = m.instructions.getFirst(); insn != null; insn = insn.getNext()) {
+                if (insn.getOpcode() != Opcodes.INVOKEVIRTUAL) continue;
+                MethodInsnNode c = (MethodInsnNode) insn;
+                if (RB_BOOK_OWNER.equals(c.owner) && "()Z".equals(c.desc)
+                        && (RB_VISIBLE_MCP.equals(c.name) || RB_VISIBLE_SRG.equals(c.name))) {
+                    m.instructions.set(c, new MethodInsnNode(Opcodes.INVOKESTATIC, HOOKS_RECIPE, "visible",
+                            RB_VISIBLE_HOOK_DESC, false));
+                    vis++;
+                    break;                               // the guard is the first call
+                }
+            }
+            int rets = 0;
+            for (AbstractInsnNode insn = m.instructions.getFirst(); insn != null; insn = insn.getNext()) {
+                if (insn.getOpcode() != Opcodes.RETURN) continue;
+                m.instructions.insertBefore(insn,
+                        new MethodInsnNode(Opcodes.INVOKESTATIC, HOOKS_RECIPE, "slideEnd", "()V", false));
+                rets++;
+            }
+            if (vis != 1 || rets == 0) {
+                System.out.println("[S1mp1e/ASM] GuiRecipeBook.render: isVisible guard " + vis + ", returns " + rets
+                        + "; recipe-book slide skipped");
+                return in;
+            }
+            InsnList head = new InsnList();
+            head.add(new VarInsnNode(Opcodes.ALOAD, 0));
+            head.add(new MethodInsnNode(Opcodes.INVOKESTATIC, HOOKS_RECIPE, "slideBegin", RB_BOOK_HOOK_DESC, false));
+            m.instructions.insert(head);
+            byte[] out = write(cn);
+            recipeSlidePatched = true;
+            System.out.println("[S1mp1e/ASM] patched GuiRecipeBook.render (recipe-book slide, returns: " + rets + ")");
+            return out;
+        } catch (Throwable t) {
+            System.out.println("[S1mp1e/ASM] recipe-book slide patch failed: " + t);
+            return in;
+        }
+    }
+
+    //     GuiButtonRecipe.drawButton(Minecraft,int,int,float)V: before every RETURN
+    //     (javap: `7: return` behind the `if (!visible)` guard, `413: return` at the
+    //     end, whose frame has no locals) `RecipeBookHook.cellEnd()`; then on the HEAD
+    //     `if (!RecipeBookHook.cellBegin(this)) return;` — inserted last so its own
+    //     RETURN is not wrapped — with an F_SAME frame at the original entry (the
+    //     same pattern as GuiButton.drawButton's head splice).
+    private static byte[] patchRecipeCellScale(byte[] in) {
+        try {
+            ClassNode cn = read(in);
+            MethodNode m = find(cn, DRAW_BUTTON_MCP, DRAW_BUTTON_SRG, DRAW_BUTTON_DESC);
+            if (m == null) {
+                System.out.println("[S1mp1e/ASM] GuiButtonRecipe.drawButton not found, recipe cascade scale skipped");
+                return in;
+            }
+            int rets = 0;
+            for (AbstractInsnNode insn = m.instructions.getFirst(); insn != null; insn = insn.getNext()) {
+                if (insn.getOpcode() != Opcodes.RETURN) continue;
+                m.instructions.insertBefore(insn,
+                        new MethodInsnNode(Opcodes.INVOKESTATIC, HOOKS_RECIPE, "cellEnd", "()V", false));
+                rets++;
+            }
+            if (rets == 0) return in;
+            LabelNode pass = new LabelNode();
+            InsnList head = new InsnList();
+            head.add(new VarInsnNode(Opcodes.ALOAD, 0));
+            head.add(new MethodInsnNode(Opcodes.INVOKESTATIC, HOOKS_RECIPE, "cellBegin", RB_CELL_BEGIN_DESC, false));
+            head.add(new JumpInsnNode(Opcodes.IFNE, pass));
+            head.add(new InsnNode(Opcodes.RETURN));
+            head.add(pass);
+            head.add(new FrameNode(Opcodes.F_SAME, 0, null, 0, null));
+            m.instructions.insert(head);
+            byte[] out = write(cn);
+            recipeCellScalePatched = true;
+            System.out.println("[S1mp1e/ASM] patched GuiButtonRecipe.drawButton (recipe cascade, returns: " + rets + ")");
+            return out;
+        } catch (Throwable t) {
+            System.out.println("[S1mp1e/ASM] recipe cascade scale patch failed: " + t);
+            return in;
+        }
+    }
+
+    //     RecipeBookPage.updateButtonsForPage()V (private): before every RETURN
+    //     (javap: the single `103: return`, not a branch target)
+    //     `RecipeBookHook.cascade(this)`. Stack-neutral, no branch.
+    private static byte[] patchRecipeCascade(byte[] in) {
+        try {
+            ClassNode cn = read(in);
+            MethodNode m = find(cn, RB_FILL_MCP, RB_FILL_SRG, "()V");
+            if (m == null) {
+                System.out.println("[S1mp1e/ASM] RecipeBookPage.updateButtonsForPage not found, recipe cascade skipped");
+                return in;
+            }
+            int rets = 0;
+            for (AbstractInsnNode insn = m.instructions.getFirst(); insn != null; insn = insn.getNext()) {
+                if (insn.getOpcode() != Opcodes.RETURN) continue;
+                InsnList a = new InsnList();
+                a.add(new VarInsnNode(Opcodes.ALOAD, 0));
+                a.add(new MethodInsnNode(Opcodes.INVOKESTATIC, HOOKS_RECIPE, "cascade", RB_PAGE_HOOK_DESC, false));
+                m.instructions.insertBefore(insn, a);
+                rets++;
+            }
+            if (rets == 0) return in;
+            byte[] out = write(cn);
+            recipeCascadePatched = true;
+            System.out.println("[S1mp1e/ASM] patched RecipeBookPage.updateButtonsForPage (recipe cascade, returns: "
+                    + rets + ")");
+            return out;
+        } catch (Throwable t) {
+            System.out.println("[S1mp1e/ASM] recipe cascade patch failed: " + t);
+            return in;
+        }
+    }
+
+    // -----------------------------------------------------------------------
     // BATCH B (G) HUD overlays
     // -----------------------------------------------------------------------
 
@@ -1806,30 +1971,43 @@ public final class S1mp1eTransformer implements IClassTransformer {
     }
 
     /**
-     * Group 10 loading card: right AFTER the first background call of drawScreen ({@code drawDefaultBackground()V} or
-     * {@code drawBackground(I)V}), call {@code LoadingHook.card(this)} — a void push/call, stack-neutral.
+     * Group 10 loading screens: right AFTER the first background call of drawScreen ({@code drawDefaultBackground()V} or
+     * {@code drawBackground(I)V}), call {@code LoadingHook.card(this)} — a void push/call, stack-neutral — and pass the
+     * colour of every later {@code drawCenteredString} (the int on top of the stack right before the call) through
+     * {@code LoadingHook.textColor(I)I}, so the status lines turn grey while the black backdrop is up.
      */
     private static byte[] patchLoadingCard(byte[] basic, String name) {
         ClassNode cn = read(basic);
         MethodNode m = find(cn, DRAW_SCREEN_MCP, DRAW_SCREEN_SRG, DRAW_SCREEN_DESC);
         if (m == null) return basic;
+        boolean card = false;
+        int texts = 0;
         for (AbstractInsnNode insn = m.instructions.getFirst(); insn != null; insn = insn.getNext()) {
             if (insn.getOpcode() != Opcodes.INVOKEVIRTUAL) continue;
             MethodInsnNode c = (MethodInsnNode) insn;
-            boolean bg = (("drawDefaultBackground".equals(c.name) || "func_146276_q_".equals(c.name)) && "()V".equals(c.desc))
-                    || ((DIRT_MCP.equals(c.name) || DIRT_SRG.equals(c.name)) && DIRT_DESC.equals(c.desc));
-            if (!bg) continue;
-            InsnList after = new InsnList();
-            after.add(new VarInsnNode(Opcodes.ALOAD, 0));
-            after.add(new MethodInsnNode(Opcodes.INVOKESTATIC, "dev/s1mp1e/glass/hook/LoadingHook", "card",
-                    "(Lnet/minecraft/client/gui/GuiScreen;)V", false));
-            m.instructions.insert(c, after);
-            loadingCardCount++;
-            System.out.println("[S1mp1e/ASM] patched " + name + ".drawScreen (loading card)");
-            return write(cn);
+            if (!card) {
+                boolean bg = (("drawDefaultBackground".equals(c.name) || "func_146276_q_".equals(c.name)) && "()V".equals(c.desc))
+                        || ((DIRT_MCP.equals(c.name) || DIRT_SRG.equals(c.name)) && DIRT_DESC.equals(c.desc));
+                if (!bg) continue;
+                InsnList after = new InsnList();
+                after.add(new VarInsnNode(Opcodes.ALOAD, 0));
+                after.add(new MethodInsnNode(Opcodes.INVOKESTATIC, "dev/s1mp1e/glass/hook/LoadingHook", "card",
+                        "(Lnet/minecraft/client/gui/GuiScreen;)V", false));
+                m.instructions.insert(c, after);
+                card = true;
+            } else if ((CENTERED_MCP.equals(c.name) || CENTERED_SRG.equals(c.name)) && CENTERED_DESC.equals(c.desc)) {
+                m.instructions.insertBefore(c, new MethodInsnNode(Opcodes.INVOKESTATIC, "dev/s1mp1e/glass/hook/LoadingHook",
+                        "textColor", "(I)I", false));
+                texts++;
+            }
         }
-        System.out.println("[S1mp1e/ASM] " + name + ": background call not found, loading card skipped");
-        return basic;
+        if (!card) {
+            System.out.println("[S1mp1e/ASM] " + name + ": background call not found, loading card skipped");
+            return basic;
+        }
+        loadingCardCount++;
+        System.out.println("[S1mp1e/ASM] patched " + name + ".drawScreen (loading card, " + texts + " grey text call(s))");
+        return write(cn);
     }
 
     /** GuiIngame.renderScoreboard: record bracket + drawRect / drawString through ScoreboardHook (group 7). */

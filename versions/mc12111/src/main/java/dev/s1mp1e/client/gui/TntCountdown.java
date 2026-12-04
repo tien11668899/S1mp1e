@@ -1,0 +1,216 @@
+package dev.s1mp1e.client.gui;
+
+import dev.s1mp1e.client.module.TntCountdownModule;
+import it.unimi.dsi.fastutil.ints.Int2ObjectOpenHashMap;
+import it.unimi.dsi.fastutil.objects.ObjectIterator;
+import java.util.ArrayList;
+import net.minecraft.client.Minecraft;
+import net.minecraft.client.gui.Font;
+import net.minecraft.client.gui.GuiGraphics;
+import net.minecraft.client.multiplayer.ClientLevel;
+import net.minecraft.network.chat.Component;
+import net.minecraft.world.entity.Entity;
+import net.minecraft.world.entity.item.PrimedTnt;
+import net.minecraft.world.level.ClipContext;
+import net.minecraft.world.phys.HitResult;
+import net.minecraft.world.phys.Vec3;
+import net.minecraft.world.phys.shapes.CollisionContext;
+import org.joml.Matrix4f;
+import org.joml.Matrix4fc;
+import org.joml.Vector4f;
+
+/**
+ * {@link TntCountdownModule}: a liquid-glass capsule above every lit TNT the player can see, with the seconds left on the
+ * fuse ("2.4"). The text turns red over the last two seconds and the capsule breathes, faster near the end.
+ *
+ * <p>Placed like the glass name tags ({@link NameTagGlass}): this frame's camera is kept at {@code LevelRenderer.renderLevel}
+ * HEAD ({@link #camera}), and at the HUD stage ({@link #render}) each TNT's top is projected to GUI space and the label
+ * drawn over it at the size a name tag has there (with a legible floor and a cap), in the name tags' own refracting glass
+ * plate ({@link NameTagGlass#glassPlate}: same padding, corner and scrim), so the two read as one family.
+ *
+ * <p><b>Fair play.</b> No label through walls: a TNT only gets one while a line from the camera reaches its centre or
+ * its top without hitting a block, so it never tells you about TNT you could not see. The fuse is the game's own synced
+ * value. Labels fade in and out (~120 ms) instead of popping when the TNT comes into or leaves sight.
+ */
+public final class TntCountdown {
+    private TntCountdown() {
+    }
+
+    /** Labels beyond this are left out (name tags stop at a similar range). */
+    private static final double RANGE_SQ = 48.0 * 48.0;
+    /** World units per font pixel (a name tag's scale); the label is anchored to the TNT's top face (its box is 0.98). */
+    private static final float FONT_UNIT = 0.025F;
+    private static final double TOP_Y = 0.98;
+    /** At name-tag size the label's centre sits half a block over the top, like a name tag over a head. */
+    private static final float LIFT_BLOCKS = 0.5F;
+    /**
+     * Text scale limits (GUI px per font px): a far label keeps a legible floor instead of shrinking to a few pixels
+     * like a name tag would, and a TNT right in front of you doesn't get a giant one. A floored label rises so it always
+     * clears the block by {@link #GAP_PX}.
+     */
+    private static final float MIN_TS = 0.7F, MAX_TS = 2.0F, GAP_PX = 2F;
+    /** A name tag's plate in font px (the text + 1 wide, 10 tall) and its glass height (grown 10 % top and bottom). */
+    private static final float PLATE_PAD = 1F, PLATE_H = 10F, GLASS_H = 12F;
+    private static final float FADE_S = 0.12F;
+    private static final int WHITE = 0xFFFFFF;
+
+    private static boolean haveCamera;
+    private static final Matrix4f VIEW_PROJ = new Matrix4f();
+    private static float focal;
+    private static double camX, camY, camZ;
+    private static final Vector4f TMP = new Vector4f();
+
+    /** One TNT's label: its fade and last projection, kept by entity id. */
+    private static final class Label {
+        float alpha;
+        boolean seen;
+        float sx, sy, ts, depth, secs;
+    }
+
+    private static final Int2ObjectOpenHashMap<Label> LABELS = new Int2ObjectOpenHashMap<>();
+    private static final ArrayList<Label> DRAW = new ArrayList<>();
+    private static long lastNanos;
+
+    /**
+     * {@code LevelRenderer.renderLevel} HEAD: keep this frame's camera. {@code viewRotation} is the {@code frustumMatrix}
+     * argument (the camera rotation entity poses are relative to), as for the glass name tags.
+     */
+    public static void camera(Matrix4fc projection, Matrix4fc viewRotation, Vec3 pos) {
+        if (!TntCountdownModule.active() || projection == null || viewRotation == null || pos == null) {
+            haveCamera = false;
+            return;
+        }
+        VIEW_PROJ.set(projection).mul(viewRotation);
+        focal = projection.m11();
+        camX = pos.x;
+        camY = pos.y;
+        camZ = pos.z;
+        haveCamera = true;
+    }
+
+    /** HUD stage, before the hotbar (with the name tags): project and draw the labels, far first. */
+    public static void render(GuiGraphics g) {
+        if (!TntCountdownModule.active()) {
+            if (!LABELS.isEmpty()) LABELS.clear();
+            return;
+        }
+        Minecraft mc = Minecraft.getInstance();
+        ClientLevel level = mc.level;
+        if (level == null || !haveCamera) return;
+        try {
+            long now = net.minecraft.util.Util.getNanos();
+            float dt = lastNanos == 0L ? 0F : Math.min(0.1F, (now - lastNanos) / 1.0e9F);
+            lastNanos = now;
+            float step = dt / FADE_S;
+            float pt = mc.getDeltaTracker().getGameTimeDeltaPartialTick(false);
+            int gw = g.guiWidth(), gh = g.guiHeight();
+            Vec3 eye = new Vec3(camX, camY, camZ);
+
+            for (Label l : LABELS.values()) l.seen = false;
+            for (Entity e : level.entitiesForRendering()) {
+                if (!(e instanceof PrimedTnt tnt) || tnt.isRemoved()) continue;
+                Vec3 p = tnt.getPosition(pt);
+                double dx = p.x - camX, dy = p.y - camY, dz = p.z - camZ;
+                if (dx * dx + dy * dy + dz * dz > RANGE_SQ) continue;
+                Label l = LABELS.get(tnt.getId());
+                if (l == null) {
+                    l = new Label();
+                    LABELS.put(tnt.getId(), l);
+                }
+                l.seen = true;
+                boolean show = project(l, dx, dy + TOP_Y, dz, gw, gh) && visible(level, eye, p);
+                l.secs = Math.max(0F, tnt.getFuse() - pt) / 20F;
+                l.alpha = show ? Math.min(1F, l.alpha + step) : Math.max(0F, l.alpha - step);
+            }
+
+            DRAW.clear();
+            ObjectIterator<Label> it = LABELS.values().iterator();
+            while (it.hasNext()) {
+                Label l = it.next();
+                if (!l.seen) {   // exploded or gone: the explosion takes over, no fade
+                    it.remove();
+                    continue;
+                }
+                if (l.alpha > 0.004F) DRAW.add(l);
+            }
+            if (DRAW.isEmpty()) return;
+            DRAW.sort((a, b) -> Float.compare(b.depth, a.depth));
+            Font font = mc.font;
+            float time = (now % 60_000_000_000L) / 1.0e9F;
+            for (int i = 0; i < DRAW.size(); i++) draw(g, font, DRAW.get(i), time);
+        } catch (Throwable t) {
+            dev.s1mp1e.client.ErrorOnce.report("TNT countdown", t);
+        }
+    }
+
+    /**
+     * Camera-relative anchor (the TNT's top centre) → GUI position, name-tag font scale and depth; false when behind the
+     * camera or off screen.
+     */
+    private static boolean project(Label l, double dx, double dy, double dz, int gw, int gh) {
+        Vector4f v = VIEW_PROJ.transform(TMP.set((float) dx, (float) dy, (float) dz, 1F));
+        if (v.w <= 0.05F) return false;
+        float sx = (v.x / v.w * 0.5F + 0.5F) * gw;
+        float sy = (1F - (v.y / v.w * 0.5F + 0.5F)) * gh;
+        if (sx < -64F || sy < -64F || sx > gw + 64F || sy > gh + 96F) return false;
+        l.sx = sx;
+        l.sy = sy;
+        l.depth = v.w;
+        l.ts = FONT_UNIT * focal * gh * 0.5F / v.w;   // GUI pixels per font pixel, as a name tag at that distance
+        return true;
+    }
+
+    /** A line from the camera reaches the TNT's centre or its top without a block in between. */
+    private static boolean visible(ClientLevel level, Vec3 eye, Vec3 feet) {
+        return clear(level, eye, feet.add(0.0, 0.49, 0.0)) || clear(level, eye, feet.add(0.0, 0.95, 0.0));
+    }
+
+    private static boolean clear(ClientLevel level, Vec3 eye, Vec3 target) {
+        HitResult hit = level.clip(new ClipContext(eye, target, ClipContext.Block.VISUAL, ClipContext.Fluid.NONE,
+                CollisionContext.empty()));
+        return hit.getType() == HitResult.Type.MISS || hit.getLocation().distanceToSqr(target) < 0.01;
+    }
+
+    private static void draw(GuiGraphics g, Font font, Label l, float time) {
+        float secs = l.secs;
+        int tenths = (int) Math.ceil(secs * 10F - 1e-3F);
+        String str = (tenths / 10) + "." + (tenths % 10);
+        // the last two seconds turn the text toward the warning colour
+        float warn = secs >= 2F ? 0F : 1F - secs / 2F;
+        int rgb = mix(WHITE, TntCountdownModule.warnColour() & 0xFFFFFF, warn * warn);
+        // a slow breath, quicker over the last two seconds
+        float pulse = TntCountdownModule.pulse() ? 1F + 0.05F * (0.5F - 0.5F * (float) Math.cos(time * Math.PI * 2.0 * (1.0 + 2.0 * warn))) : 1F;
+
+        // size: the name tag's, kept between the floor and the cap; the centre stays put while the label breathes
+        float base = Math.max(MIN_TS, Math.min(MAX_TS, l.ts));
+        float ppb = l.ts / FONT_UNIT;   // GUI px per block at the TNT
+        float cy = l.sy - Math.max(LIFT_BLOCKS * ppb, GLASS_H * base * 0.5F + GAP_PX);
+        float ts = base * pulse;
+
+        Component text = NameTagGlass.tagText(str, base);   // sharper PingFang tier when drawn above GUI size
+        float tw = font.width(text) * ts, th = font.lineHeight * ts;
+        // a name tag's own plate around the text, in the name tags' glass (same padding, corner and scrim)
+        float pw = tw + PLATE_PAD * ts, ph = PLATE_H * ts;
+        NameTagGlass.glassPlate(g, l.sx - pw * 0.5F, cy - ph * 0.5F, l.sx + pw * 0.5F, cy + ph * 0.5F, l.alpha);
+
+        int a = Math.round(255F * l.alpha);
+        if (a < 8) return;
+        g.pose().pushMatrix();
+        try {
+            g.pose().translate(l.sx - tw * 0.5F, cy - th * 0.5F);   // centred on the plate, as a name tag's text
+            g.pose().scale(ts, ts);
+            g.drawString(font, text, 0, 0, (a << 24) | rgb, false);
+        } finally {
+            g.pose().popMatrix();
+        }
+    }
+
+    private static int mix(int a, int b, float t) {
+        if (t <= 0F) return a;
+        if (t >= 1F) return b;
+        int r = Math.round(((a >> 16) & 0xFF) + (((b >> 16) & 0xFF) - ((a >> 16) & 0xFF)) * t);
+        int gr = Math.round(((a >> 8) & 0xFF) + (((b >> 8) & 0xFF) - ((a >> 8) & 0xFF)) * t);
+        int bl = Math.round((a & 0xFF) + ((b & 0xFF) - (a & 0xFF)) * t);
+        return (r << 16) | (gr << 8) | bl;
+    }
+}

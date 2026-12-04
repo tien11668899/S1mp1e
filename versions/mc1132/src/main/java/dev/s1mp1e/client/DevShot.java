@@ -144,6 +144,10 @@ public final class DevShot {
                              // INTRO mode (S1MP1E_SHOT_MODE=intro): boot brand-intro frames -> after-title -> world-entry
                              // loop preview -> real world entry loop -> after-world. Inert otherwise.
                              P_LOOPPREV = 130;
+    /** MBLUR mode (S1MP1E_SHOT_MODE=mblur): MotionBlur off / on while turning, settle, teleport, cost ({@link MblurShot}). */
+    private static final int P_MBLUR = 213;
+    /** CAPE / CARD modes (S1MP1E_SHOT_MODE=cape, card, capecard): the glass cape and the target card ({@link CapeCardShot}). */
+    private static final int P_CAPECARD = 214;
 
     /** S1MP1E_SHOT_MODE, lower-cased ("" = this line's own full pipeline). */
     private static String mode = "";
@@ -280,6 +284,8 @@ public final class DevShot {
                 case P_WAIT_WORLD:      stepWaitWorld(client);                   break;
                 case P_WORLD_SETTLE:    stepWorldSettle(client);                 break;
                 case P_COMBAT:          if (CombatShot.step(client)) goPhase(P_STOP);  break;
+                case P_MBLUR:           if (MblurShot.step(client)) goPhase(P_STOP);   break;
+                case P_CAPECARD:        if (CapeCardShot.step(client, mode, outDir)) goPhase(P_STOP);   break;
                 case P_WORLD:           stepWorld(client);                       break;
                 case P_WAIT_CONFIG2:    stepWaitConfig(client, P_CONFIG_WORLD);  break;
                 case P_CONFIG_WORLD:    stepConfigWorld(client);                 break;
@@ -552,6 +558,10 @@ public final class DevShot {
     // ---- world -------------------------------------------------------------
 
     private static void stepWaitWorld(MinecraftClient client) {
+        // an unfocused test window must not stop on the pause menu at world join
+        if (client.world != null && client.player != null && client.currentScreen instanceof GameMenuScreen) {
+            try { client.setScreen(null); } catch (Throwable ignored) {}
+        }
         // Intro mode: while the real world-entry LevelLoadingScreen is up (it carries the MODE_LOOP loop under the
         // glass mixin), grab a ~20 fps strip so the seamless loop can be judged frame by frame.
         if (introWorld && client.currentScreen != null && client.world == null) {   // 1.13.2: the world-entry screens
@@ -581,6 +591,8 @@ public final class DevShot {
             return;
         }
         if ("combat".equals(mode)) { goPhase(P_COMBAT); return; }   // 26.2 combat trio
+        if ("mblur".equals(mode)) { goPhase(P_MBLUR); return; }     // MotionBlur off / on, teleport, cost
+        if ("cape".equals(mode) || "card".equals(mode) || "capecard".equals(mode)) { goPhase(P_CAPECARD); return; }
         if (DevShotVerify.handles(mode)) {  // the 1.21.1 feature-set sweeps (2026-10 port round)
             DevShotVerify.init(outDir, mode);
             goPhase(P_VERIFY2);

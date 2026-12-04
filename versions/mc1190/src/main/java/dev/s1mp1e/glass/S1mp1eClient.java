@@ -127,6 +127,10 @@ public final class S1mp1eClient implements ClientModInitializer {
 
         // Build modules + load saved config (guarded internally; never throws).
         try { ModuleManager.init(); } catch (Throwable t) { System.out.println("[S1mp1e] module init failed: " + t); }
+        // 26.3 performance experiments (dev.s1mp1e.client.perf), each off unless its env switch is set
+        // (S1MP1E_CORE_ISOLATION=1 / S1MP1E_BG_PRIORITY=1); neither ever throws.
+        dev.s1mp1e.client.perf.CoreIsolation.start();
+        dev.s1mp1e.client.perf.ThreadPriorities.start();
 
         // Fabric-API registration lives in its own method so its class references (HudRenderCallback,
         // ClientTickEvents) are verified only when it runs. Wrapped in try/catch(Throwable): if fabric-api is
@@ -153,6 +157,8 @@ public final class S1mp1eClient implements ClientModInitializer {
             // this frame; draw the refractive glass + text here, over the world backdrop grabbed at InGameHud HEAD. A
             // no-op when nothing was captured (Vanilla / Off / module off), so it costs nothing in those modes.
             try { dev.s1mp1e.client.gui.NameTagGlass.render(matrices); } catch (Throwable ignored) {}
+            // TNT fuse labels: the same world-space glass, the same layer
+            try { dev.s1mp1e.client.gui.TntCountdown.render(matrices); } catch (Throwable ignored) {}
             for (Module m : ModuleManager.all()) {
                 if (!(m instanceof HudRenderer)) continue;
                 float vis = HudFade.visibility(m, m.enabled);

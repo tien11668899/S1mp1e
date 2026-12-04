@@ -31,7 +31,18 @@ public final class S1mp1eGlass {
     @Mod.EventHandler
     @SideOnly(Side.CLIENT)
     public void init(FMLInitializationEvent e) {
+        // 26.3 perf experiments, on the main (render) thread; both stay off unless their environment variable is set.
+        // Guarded here too: CoreIsolation links against JNA.
+        try { dev.s1mp1e.client.perf.CoreIsolation.start(); } catch (Throwable t) { System.out.println("[S1mp1e] core isolation unavailable: " + t); }
+        try { dev.s1mp1e.client.perf.ThreadPriorities.start(); } catch (Throwable ignored) { }
         MinecraftForge.EVENT_BUS.register(new GlassHudHandler());
+        // NameTags "Refract": tags captured in Render.renderLivingLabel (GlassExtrasTransformer) are drawn as refracting
+        // glass in the HUD pass, right after GlassHudHandler grabbed the world-only backdrop.
+        MinecraftForge.EVENT_BUS.register(new dev.s1mp1e.glass.hook.NameTagGlass());
+        // TNT fuse labels over lit TNT (projected at RenderWorldLastEvent, drawn in the HUD pass with the name tags)
+        MinecraftForge.EVENT_BUS.register(new dev.s1mp1e.glass.hook.TntCountdown());
+        // the glass cape: cloth stepped and drawn at RenderWorldLastEvent (after the world, before the hand)
+        MinecraftForge.EVENT_BUS.register(new dev.s1mp1e.client.cape.GlassCape.Hook());
         // In-world blur behind non-container screens (pause menu, Options). Registered
         // BEFORE the container handler so containers still keep their own gradient.
         MinecraftForge.EVENT_BUS.register(new dev.s1mp1e.glass.hook.GlassMenuBlurHandler());
@@ -64,6 +75,9 @@ public final class S1mp1eGlass {
         // render-tick fallback). Registered after ModuleManager.init() so every module
         // the handlers read already exists.
         MinecraftForge.EVENT_BUS.register(new dev.s1mp1e.client.CameraEvents());
+
+        // Chinese input fix: the IME off in the world, on in text boxes (Forge events; this build has no mixins).
+        MinecraftForge.EVENT_BUS.register(new dev.s1mp1e.client.ImeEvents());
 
         // One central per-frame HUD dispatch (the 1.8.9 counterpart of mc1211's
         // HudRenderCallback): iterates the modules and calls renderHud() on each enabled

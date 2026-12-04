@@ -1,14 +1,25 @@
 package dev.s1mp1e.client.asm;
 
+import dev.s1mp1e.client.module.DragonWingsModule;
 import dev.s1mp1e.client.module.ForeignZoomKeys;
+import dev.s1mp1e.client.module.FreelookModule;
 import dev.s1mp1e.client.module.FullbrightModule;
 import dev.s1mp1e.client.module.HandPositionModule;
+import dev.s1mp1e.client.module.MotionBlurModule;
+import dev.s1mp1e.client.module.ParticlesModule;
+import dev.s1mp1e.client.module.ToggleSprintModule;
 import dev.s1mp1e.client.module.ZoomModule;
+import dev.s1mp1e.client.post.MotionBlur;
+import net.minecraft.client.entity.AbstractClientPlayer;
+import net.minecraft.client.entity.EntityPlayerSP;
+import net.minecraft.client.particle.EntityFX;
 import net.minecraft.client.renderer.GlStateManager;
 import net.minecraft.client.settings.KeyBinding;
+import net.minecraft.entity.player.EnumPlayerModelParts;
 
 import java.lang.reflect.Field;
 import java.util.IdentityHashMap;
+import java.util.List;
 import java.util.Map;
 
 /**
@@ -106,6 +117,57 @@ public final class CameraHooks {
     }
 
     // -----------------------------------------------------------------------
+    // CS2Knife: the viewmodel in ItemRenderer.renderItemInFirstPerson
+    // -----------------------------------------------------------------------
+
+    /** Whether the knife viewmodel stood in for the held item in the current {@code renderItemInFirstPerson} call. */
+    private static boolean knifeDrawn;
+
+    /**
+     * Spliced right after the first {@code GlStateManager.pushMatrix()} of {@code renderItemInFirstPerson}, ahead of
+     * {@link #handOffset()}: the modelview is camera + hand sway and the held-item lighting / lightmap are set up —
+     * mc189o's inject point. While a sword is held (or the knife locker is open) the CS2 knife is drawn here, and
+     * {@link #firstPersonItem} / {@link #armHidden} then keep vanilla from drawing its own item or arm, so vanilla's
+     * own tail (popMatrix, disableRescaleNormal, lighting off) balances the state the way mc189o's cancelling inject
+     * did by hand. One static check while the module is off.
+     */
+    public static void knifeFirstPerson() {
+        boolean drawn = false;
+        try {
+            if (dev.s1mp1e.client.module.KnifeModule.active()) {
+                EntityPlayerSP p = net.minecraft.client.Minecraft.getMinecraft().thePlayer;
+                drawn = dev.s1mp1e.client.knife.KnifeRenderer.holdingKnife(p)
+                        && dev.s1mp1e.client.knife.KnifeRenderer.render(p);
+            }
+        } catch (Throwable t) {
+            drawn = false;
+        }
+        knifeDrawn = drawn;
+    }
+
+    /**
+     * Wraps the {@code itemToRender} read of vanilla's {@code if (this.itemToRender != null)}: null while the knife
+     * stands in, so vanilla takes its empty-hand branch (where {@link #armHidden} skips the bare arm too).
+     */
+    public static net.minecraft.item.ItemStack firstPersonItem(net.minecraft.item.ItemStack stack) {
+        return knifeDrawn ? null : stack;
+    }
+
+    /**
+     * Wraps {@code player.isInvisible()} in the empty-hand branch (true = vanilla draws no arm): true while the knife
+     * was drawn, or when "CS arms everywhere" drew the CS2 boxing arms instead ({@code equip} / {@code swing} are the
+     * arguments vanilla would pass to {@code renderPlayerArm}); otherwise vanilla's own answer.
+     */
+    public static boolean armHidden(boolean invisible, float equip, float swing) {
+        if (invisible || knifeDrawn) return true;
+        try {
+            return dev.s1mp1e.client.knife.CsArm.enabled() && dev.s1mp1e.client.knife.CsArm.render(equip, swing);
+        } catch (Throwable t) {
+            return false;
+        }
+    }
+
+    // -----------------------------------------------------------------------
     // Zoom: mouse-look sensitivity scaling
     // -----------------------------------------------------------------------
 
@@ -129,6 +191,116 @@ public final class CameraHooks {
     }
 
     // -----------------------------------------------------------------------
+    // MotionBlur: the world frame, between the world and the GUI
+    // -----------------------------------------------------------------------
+
+    /**
+     * Spliced right after {@code mcProfiler.endStartSection("gui")} in {@code EntityRenderer.updateCameraAndRender},
+     * inside its {@code theWorld != null} branch: renderWorld (with the hand), the entity outlines and the shader group
+     * are drawn and the main framebuffer is bound again; renderGameOverlay and the screen come after. One static check
+     * while MotionBlur is off; {@link MotionBlur#apply()} catches its own failures.
+     */
+    public static void motionBlur() {
+        try {
+            if (MotionBlurModule.active()) MotionBlur.apply();
+        } catch (Throwable ignored) {
+            // never out of the frame
+        }
+    }
+
+    // -----------------------------------------------------------------------
+    // Freelook: the mouse turn and the view's angle reads
+    // -----------------------------------------------------------------------
+
+    /**
+     * Replaces both {@code thePlayer.setAngles(dx, dy)} calls in {@code EntityRenderer.updateCameraAndRender}: while
+     * Freelook holds the camera the (sensitivity-, smooth-camera- and invert-applied) delta turns the camera and the
+     * player's rotation is left exactly as it was; otherwise this is vanilla's own call.
+     */
+    public static void freelookTurn(EntityPlayerSP player, float dx, float dy) {
+        boolean turned = false;
+        try {
+            if (FreelookModule.capturing()) {
+                FreelookModule.turn(dx, dy);
+                turned = true;
+            }
+        } catch (Throwable t) {
+            turned = false;
+        }
+        if (!turned) player.setAngles(dx, dy);
+    }
+
+    /**
+     * Spliced after each read of the camera entity's {@code rotationYaw} / {@code prevRotationYaw} in
+     * {@code EntityRenderer.orientCamera}, {@code RenderManager.cacheActiveRenderInfo} and
+     * {@code ActiveRenderInfo.updateRenderInfo}: the freelook yaw while it holds the camera, else the value read.
+     */
+    public static float viewYaw(float v) {
+        try {
+            return FreelookModule.viewYaw(v);
+        } catch (Throwable t) {
+            return v;
+        }
+    }
+
+    /** As {@link #viewYaw} for {@code rotationPitch} / {@code prevRotationPitch}. */
+    public static float viewPitch(float v) {
+        try {
+            return FreelookModule.viewPitch(v);
+        } catch (Throwable t) {
+            return v;
+        }
+    }
+
+    // -----------------------------------------------------------------------
+    // DragonWings: LayerCape's cape check
+    // -----------------------------------------------------------------------
+
+    /**
+     * Replaces {@code player.isWearing(part)} in {@code LayerCape.doRenderLayer}: false while DragonWings shows wings on
+     * this player (the local player only) or the glass cape owns its back, so the layer leaves through vanilla's own
+     * early return; otherwise vanilla's answer.
+     */
+    public static boolean capeWorn(AbstractClientPlayer player, EnumPlayerModelParts part) {
+        try {
+            if (DragonWingsModule.showsOn(player) || dev.s1mp1e.client.cape.GlassCape.replacesCapeOn(player)) return false;
+        } catch (Throwable t) {
+            // fall through to vanilla
+        }
+        return player.isWearing(part);
+    }
+
+    // -----------------------------------------------------------------------
+    // Particles: EffectRenderer.addEffect / emitParticleAtEntity
+    // -----------------------------------------------------------------------
+
+    /**
+     * Spliced at the head of {@code EffectRenderer.addEffect} as {@code effect = particle(effect)}: returns null for a
+     * particle the Particles module drops, which then leaves through Forge's own {@code if (effect == null) return;} that
+     * opens the method. A null stays null (and is not counted). Identity while the module is off.
+     */
+    public static EntityFX particle(EntityFX fx) {
+        try {
+            return fx != null && ParticlesModule.drop(false) ? null : fx;
+        } catch (Throwable t) {
+            return fx;
+        }
+    }
+
+    /**
+     * Replaces {@code particleEmitters.add(emitter)} in {@code EffectRenderer.emitParticleAtEntity}: with Particles set to
+     * None the emitter (a crit / enchant burst) is not started at all; otherwise it is added exactly as vanilla does.
+     */
+    public static boolean addEmitter(List<Object> emitters, Object emitter) {
+        try {
+            if (ParticlesModule.drop(true)) return false;
+        } catch (Throwable t) {
+            // fall through to vanilla
+        }
+        return emitters.add(emitter);
+    }
+
+    // -----------------------------------------------------------------------
     // Zoom "Block other zoom": foreign camera-zoom key filters
     //
     // Spliced before each IRETURN of KeyBinding.isKeyDown/isPressed and the static
@@ -143,6 +315,22 @@ public final class CameraHooks {
     /** {@code KeyBinding.pressTime}, resolved lazily (MCP name in dev, SRG in prod), used to drain a blocked click. */
     private static volatile Field pressTimeField;
     private static volatile boolean pressTimeResolved;
+
+    /**
+     * Spliced before each {@code IRETURN} of {@code KeyBinding.isKeyDown}: the "Block other zoom" filter
+     * ({@link #filterHeld}), then ToggleSprint — a latched sprint / sneak key reads as held, so vanilla's own sprint and
+     * sneak logic runs as if the key were down. (The static {@code GameSettings.isKeyDown} keeps {@link #filterHeld}
+     * alone, as on mc189o.)
+     */
+    public static boolean keyHeld(boolean pressed, KeyBinding kb) {
+        boolean v = filterHeld(pressed, kb);
+        if (v) return true;
+        try {
+            return ToggleSprintModule.held(kb);
+        } catch (Throwable t) {
+            return false;
+        }
+    }
 
     /**
      * Filter a "held" read ({@code KeyBinding.isKeyDown} / {@code GameSettings.isKeyDown}). When "Block other

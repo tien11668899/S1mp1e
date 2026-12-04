@@ -43,7 +43,12 @@ public class FontOversampleMixin {
                 if (gs >= 1) os = gs;
             }
         } catch (Throwable ignored) {}
-        int cap = 8;
-        return os < 1 ? 1f : (os > cap ? (float) cap : (float) os);
+        // the JSON oversample picks a multiple of the GUI scale: default.json 2 -> x1; the name-tag fonts
+        // (assets/s1mp1e/font/nametag_x2|x4|x8.json, 4/8/16) -> x2/x4/x8, clamped to 18 so a tall glyph still fits a
+        // 256x256 atlas page (see NameTagGlass); the default tier keeps its clamp of 8
+        float tier = original > 2.0f ? original / 2.0f : 1.0f;
+        float cap = tier > 1.0f ? 18f : 8f;
+        float v = os * tier;
+        return v < 1f ? 1f : (v > cap ? cap : v);
     }
 }

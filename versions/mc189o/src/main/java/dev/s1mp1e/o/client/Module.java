@@ -23,7 +23,7 @@ public abstract class Module {
 
     /** Display name; also the config key and the {@link ModuleManager} lookup key. */
     public final String name;
-    /** "Combat" | "HUD" | "Visual" — the ClickGUI panel this lands in. */
+    /** "Combat" | "HUD" | "Visual" — the config-screen tab this lands in. */
     public final String category;
 
     public boolean enabled;

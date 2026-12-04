@@ -50,6 +50,11 @@ public final class HudDispatch {
     public static void renderAll() {
         MinecraftClient mc = MinecraftClient.getInstance();
         if (mc.player == null) return;
+        // Glass name-tag plates (NameTags, Glass mode): captured + cancelled in world space, drawn first so the module
+        // HUD stays on top of them.
+        try { dev.s1mp1e.client.gui.NameTagGlass.render(); } catch (Throwable ignored) {}
+        // TNT fuse labels: the same world-space glass, the same layer
+        try { dev.s1mp1e.client.gui.TntCountdown.render(); } catch (Throwable ignored) {}
         List<Module> modules = ModuleManager.all();
         for (int i = 0; i < modules.size(); i++) {
             Module m = modules.get(i);

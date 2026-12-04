@@ -86,6 +86,7 @@ public final class GlassRenderer {
         if (kind == GlassProgram.LENS  && !GlassProgram.lensUsable()) return false;
         if (kind == GlassProgram.RING  && !GlassProgram.ringUsable()) return false;
         if (kind == GlassProgram.ARC   && !GlassProgram.arcUsable())  return false;
+        if (kind == GlassProgram.LIQUID && !GlassProgram.liquidUsable()) return false;
         batchTex = GlassProgram.needsBackdrop(kind);
         if (batchTex && !SceneCapture.hasBackdrop()) return false;
 
@@ -251,6 +252,22 @@ public final class GlassRenderer {
      * never flickers). {@code radiusPx} is the corner radius in GUI px (clamped to the
      * half-size); {@code argb} is the packed fill colour.
      */
+    /**
+     * The loading screens' liquid drop (liquid.fsh): two discs of radius {@code r} at ({@code cx} ± {@code bx},
+     * {@code cy} ± {@code by}) joined by a smooth-min neck of width {@code neck}, all in GUI px, filled flat with
+     * {@code argb} and SDF anti-aliased, no backdrop. Drawn on a square of half-size {@code half} around the centre, which
+     * must hold the whole drop ({@code |b| + r + neck / 4}).
+     */
+    public static void liquid(float cx, float cy, float half, float bx, float by, float r, float neck, int argb) {
+        if (half <= 0f || !beginState(GlassProgram.LIQUID)) return;
+        GlassProgram.setLiquid(bx / half, by / half, r / half, neck / half);   // BEFORE glBegin, like roundRect
+        openQuads();
+        float a = ((argb >>> 24) & 255) / 255f, rr = ((argb >> 16) & 255) / 255f,
+              g = ((argb >> 8) & 255) / 255f, b = (argb & 255) / 255f;
+        batchQuad(cx - half, cy - half, cx + half, cy + half, 0f, rr, g, b, a);
+        endBatch();
+    }
+
     public static void roundRect(float x0, float y0, float x1, float y1, float radiusPx, int argb) {
         if (!beginState(GlassProgram.ROUND)) return;
         float half = Math.min(x1 - x0, y1 - y0) / 2f;

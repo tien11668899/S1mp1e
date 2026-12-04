@@ -41,9 +41,11 @@ public final class GlassProgram {
     public static final int RING  = 7;
     /** Flat anti-aliased round-capped ARC (ring_arc.fsh, no backdrop) - the attack-cooldown progress. */
     public static final int ARC   = 8;
+    /** The loading screens' liquid drop (liquid.fsh, no backdrop): two discs joined by a smooth-min neck - LiquidLoader. */
+    public static final int LIQUID = 9;
 
-    private static final int COUNT = 9;
-    private static final String[] FSH_NAME = { "glass", "glass_line", "glass_btn", "menu_blur", "round", "edge", "glass_lens", "glass_ring", "ring_arc" };
+    private static final int COUNT = 10;
+    private static final String[] FSH_NAME = { "glass", "glass_line", "glass_btn", "menu_blur", "round", "edge", "glass_lens", "glass_ring", "ring_arc", "liquid" };
 
     private static final int[] program   = new int[COUNT];
     private static final int[] uSampler0 = new int[COUNT];
@@ -59,6 +61,7 @@ public final class GlassProgram {
     private static final int[] uArcS     = new int[COUNT];
     private static final int[] uArcR     = new int[COUNT];
     private static final int[] uArcG     = new int[COUNT];
+    private static final int[] uLiquid   = new int[COUNT];
 
     /** Drop-shadow multiplier for the GLASS program (1 = normal, 0 = suppressed).
      *  Persistent: applied on every GLASS bind; the hotbar drops it to 0 while a
@@ -74,6 +77,7 @@ public final class GlassProgram {
     public static boolean usable()     { return state == 1 && program[GLASS] != 0; }
     public static boolean ringUsable() { return state == 1 && program[RING] != 0; }
     public static boolean arcUsable()  { return state == 1 && program[ARC]  != 0; }
+    public static boolean liquidUsable()  { return state == 1 && program[LIQUID]  != 0; }
     public static boolean lineUsable() { return state == 1 && program[LINE]  != 0; }
     public static boolean btnUsable()  { return state == 1 && program[BTN]   != 0; }
     public static boolean blurUsable() { return state == 1 && program[BLUR]  != 0; }
@@ -145,6 +149,7 @@ public final class GlassProgram {
             uArcS[kind]      = GL20.glGetUniformLocation(p, "ArcShape");
             uArcR[kind]      = GL20.glGetUniformLocation(p, "ArcRatio");
             uArcG[kind]      = GL20.glGetUniformLocation(p, "ArcGap");
+            uLiquid[kind]    = GL20.glGetUniformLocation(p, "Liquid");
             return p;
         } catch (Throwable t) {
             System.out.println("[S1mp1e] " + fshName + " unavailable: " + t);
@@ -207,6 +212,12 @@ public final class GlassProgram {
         if (uArcS[ARC] >= 0) GL20.glUniform1f(uArcS[ARC], shape);
         if (uArcR[ARC] >= 0) GL20.glUniform1f(uArcR[ARC], ratio);
         if (uArcG[ARC] >= 0) GL20.glUniform1f(uArcG[ARC], gap);
+    }
+
+    /** LIQUID uniforms, in half-quad units: disc B's centre offset ({@code bx}, {@code by}; disc A is mirrored), the
+     *  disc radius and the smooth-min neck width; call right after {@link #bind}(LIQUID). */
+    public static void setLiquid(float bx, float by, float radius, float neck) {
+        if (uLiquid[LIQUID] >= 0) GL20.glUniform4f(uLiquid[LIQUID], bx, by, radius, neck);
     }
 
     /** GLASS drop-shadow multiplier. Persists until changed; the hotbar sets 0

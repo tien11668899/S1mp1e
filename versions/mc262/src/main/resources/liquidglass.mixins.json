@@ -72,7 +72,7 @@
     "DebugOverlayGlassMixin",
     "UsageGlassMixin",
     "ListBackgroundGlassMixin",
-    "SuggestionsGlassMixin",
+    "SuggestionsGlassMixin", "PreeditGlassMixin",
     "ReportDescriptionGlassMixin",
     "ContainerFieldsGlassMixin",
     "SocialEntryGlassMixin",

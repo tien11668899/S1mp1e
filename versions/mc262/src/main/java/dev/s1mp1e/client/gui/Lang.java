@@ -144,6 +144,12 @@ public final class Lang {
         MODULE.put("ToggleSprint", "自動疾跑／潛行");
         MODULE.put("Freelook", "自由視角");
         MODULE.put("Minimap", "玻璃小地圖");
+        MODULE.put("MotionBlur", "動態模糊");
+        MODULE.put("ImeFix", "輸入法修正");
+        MODULE.put("TntCountdown", "TNT 倒數");
+        MODULE.put("Cooldowns", "物品冷卻環");
+        MODULE.put("GlassCape", "液態玻璃披風");
+        MODULE.put("TargetCard", "準星目標資訊卡");
         MODULE.put("DragonWings", "末影龍翅膀");
 
         SETTING.put("X", "X 位置");
@@ -243,6 +249,22 @@ public final class Lang {
         MODE.put("Far", "遠");
         // DragonWings
         SETTING.put("Wing size", "翅膀大小");
+        // MotionBlur
+        SETTING.put("Blur strength", "模糊強度");
+        // ImeFix
+        SETTING.put("Command English", "指令自動切英文");
+        // TntCountdown
+        SETTING.put("Warn colour", "警示顏色");
+        SETTING.put("Pulse", "脈動");
+        // GlassCape
+        SETTING.put("Tint", "色調");
+        SETTING.put("Refraction", "折射強度");
+        SETTING.put("Length", "長度");
+        // TargetCard
+        SETTING.put("Show tool", "顯示工具");
+        SETTING.put("Show growth", "顯示成熟度");
+        SETTING.put("Show health", "顯示血量");
+        SETTING.put("Player health", "其他玩家血量");
         // LowFire
         SETTING.put("Fire lower", "下降高度");
         SETTING.put("Fire opacity", "火焰不透明度");

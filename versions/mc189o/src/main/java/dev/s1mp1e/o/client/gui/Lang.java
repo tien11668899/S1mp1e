@@ -153,6 +153,11 @@ public final class Lang {
         MODULE.put("Hitboxes", "碰撞箱（F3+B）");
         MODULE.put("EntityCulling", "實體遮擋剔除");
         MODULE.put("EntityDistance", "實體顯示距離");
+        MODULE.put("MotionBlur", "動態模糊");
+        MODULE.put("ImeFix", "輸入法修正");
+        MODULE.put("TntCountdown", "TNT 倒數");
+        MODULE.put("GlassCape", "液態玻璃披風");
+        MODULE.put("TargetCard", "準星目標資訊卡");
 
         SETTING.put("X", "X 位置");
         SETTING.put("Y", "Y 位置");
@@ -192,7 +197,7 @@ public final class Lang {
         SETTING.put("Off X", "副手 X");
         SETTING.put("Off Y", "副手 Y");
         SETTING.put("Off Z", "副手 Z");
-        SETTING.put("Key (GLFW)", "按鍵 (GLFW)");
+        SETTING.put("Key (GLFW)", "按鍵");   // a press-a-key chip now (KeyWidget), no raw code shown
         SETTING.put("Zoom", "縮放倍率");
         SETTING.put("Smoothness", "平滑度");
         SETTING.put("Block other zoom", "阻擋其他模組縮放");
@@ -254,7 +259,7 @@ public final class Lang {
         SETTING.put("Show players", "顯示其他玩家（僅自己的世界）");
         SETTING.put("Player names", "顯示玩家名稱");
         SETTING.put("Tab radar", "按住 Tab 顯示生物與掉落物（僅自己的世界）");
-        SETTING.put("Fullscreen key (GLFW)", "全螢幕地圖按鍵 (GLFW)");
+        SETTING.put("Fullscreen key (GLFW)", "全螢幕地圖按鍵");
         // 1.8.9 戰鬥與流暢度
         SETTING.put("Arrows", "箭");
         SETTING.put("Golden apples", "金蘋果");
@@ -277,6 +282,22 @@ public final class Lang {
         SETTING.put("Players", "玩家");
         SETTING.put("1% low", "1% low");
         SETTING.put("Stutters", "卡頓次數");
+        // MotionBlur
+        SETTING.put("Blur strength", "模糊強度");
+        // ImeFix
+        SETTING.put("Command English", "指令自動切英文");
+        // TntCountdown
+        SETTING.put("Warn colour", "警示顏色");
+        SETTING.put("Pulse", "脈動");
+        // GlassCape
+        SETTING.put("Tint", "色調");
+        SETTING.put("Refraction", "折射強度");
+        SETTING.put("Length", "長度");
+        // TargetCard
+        SETTING.put("Show tool", "顯示工具");
+        SETTING.put("Show growth", "顯示成熟度");
+        SETTING.put("Show health", "顯示血量");
+        SETTING.put("Player health", "其他玩家血量");
 
         MODE.put("Apple", "Apple 地圖");
         MODE.put("Classic", "原版地圖");
@@ -300,6 +321,8 @@ public final class Lang {
         MODE.put("Square", "方框");
         MODE.put("Wrap", "包覆準星");
         MODE.put("Same", "同上");
+        MODE.put("Press a key...", "按下按鍵…");   // KeyWidget while listening
+        MODE.put("Refract", "折射玻璃");   // NameTags: real refracting glass at the GUI stage (opt-in)
     }
 
     public static String module(String id)  { String v = MODULE.get(id);  return v != null ? v : id; }

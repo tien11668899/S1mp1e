@@ -77,7 +77,7 @@ final class DevShotVerify {
             if (t.equals("all") || t.equals("screens") || t.equals("tabs") || t.equals("lists") || t.equals("tooltips")
                     || t.equals("effects") || t.equals("hud") || t.equals("modules") || t.equals("flicker")
                     || t.equals("combat") || t.equals("newmenu") || t.equals("newanim") || t.equals("sodium") || t.equals("settings")
-                    || t.equals("trans") || t.equals("gap") || t.equals("appear")) return true;
+                    || t.equals("trans") || t.equals("gap") || t.equals("appear") || t.equals("loader")) return true;
         }
         return false;
     }
@@ -168,6 +168,7 @@ final class DevShotVerify {
             case "trans":    buildTrans();    break;
             case "gap":      buildGap();      break;
             case "appear":   buildAppear();   break;
+            case "loader":   buildLoader();   break;
             default: say("unknown mode " + mode);
         }
         add(action(c -> { close(c); hx = hy = -1; }));
@@ -344,6 +345,46 @@ final class DevShotVerify {
     }
 
     // ---- (G) HUD overlays, staged with integrated-server commands -------------------------------------------------
+
+    /**
+     * Loading screens (2026-10-29 redesign): pure black, the LiquidLoader drop above grey status text. The connect screen
+     * is shot several times while it stays open (pop-in, split, spin); the others once each.
+     */
+    private static void buildLoader() {
+        add(action(c -> {
+            try {
+                java.lang.reflect.Constructor<net.minecraft.client.gui.screen.multiplayer.ConnectScreen> k =
+                        net.minecraft.client.gui.screen.multiplayer.ConnectScreen.class.getDeclaredConstructor(Screen.class, Text.class);
+                k.setAccessible(true);
+                open(c, k.newInstance(new net.minecraft.client.gui.screen.TitleScreen(), Text.literal("連線失敗")));
+            } catch (Throwable t) { skip("connect screen", t); }
+        }));
+        add(shot("ld-connect-a", null, 60));
+        add(shot("ld-connect-b", null, 120));
+        add(shot("ld-connect-c", null, 250));
+        add(shot("ld-connect-d", null, 400));
+        add(shot("ld-connect-e", null, 600));
+        add(action(c -> close(c)));
+        add(waitMs(300));
+        add(shot("ld-terrain", c -> open(c, new net.minecraft.client.gui.screen.DownloadingTerrainScreen(() -> false,
+                net.minecraft.client.gui.screen.DownloadingTerrainScreen.WorldEntryReason.OTHER)), 900));
+        add(shot("ld-progress", c -> {
+            net.minecraft.client.gui.screen.ProgressScreen ps = new net.minecraft.client.gui.screen.ProgressScreen(false);
+            open(c, ps);
+            ps.setTitle(Text.literal("正在儲存世界"));
+        }, 900));
+        add(shot("ld-progress-percent", c -> {
+            net.minecraft.client.gui.screen.ProgressScreen ps = new net.minecraft.client.gui.screen.ProgressScreen(false);
+            open(c, ps);
+            ps.setTitle(Text.literal("正在儲存世界"));
+            ps.setTask(Text.literal("寫入區塊"));
+            ps.progressStagePercentage(45);
+        }, 900));
+        add(shot("ld-task", c -> open(c, net.minecraft.client.gui.screen.TaskScreen.createRunningScreen(
+                Text.literal("正在準備世界"), Text.literal("取消"), () -> { })), 900));
+        add(action(c -> close(c)));
+        add(waitMs(300));
+    }
 
     /** Appear fades (2026-10-07 port): the chat input bar joins the screen-open fade, the action bar fades in. */
     private static void buildAppear() {

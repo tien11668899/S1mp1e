@@ -85,12 +85,20 @@ public abstract class MinecraftMixin {
         dev.s1mp1e.o.client.module.MinimapModule.tick();
         // smooth sneak: ease the camera's eye height once per tick (modern Camera.tick)
         dev.s1mp1e.o.client.module.SmoothSneakModule.tick();
+        Bench.onTickEnd((Minecraft) (Object) this);   // 效能量測：沒設 S1MP1E_BENCH 時什麼都不做
     }
 
     // ---- a resource pack's sky and fog colours (assets/s1mp1e/clean_sky.json), re-read with every resource reload ----
     @Inject(method = "reloadResources", at = @At("TAIL"))
     private void s1mp1e$packSky(CallbackInfo ci) {
         dev.s1mp1e.o.client.PackSky.reload();
+    }
+
+    // ---- the frame's last copy, main target -> window, as a framebuffer blit (FastBlit; A/B switch for now) ----
+    @WrapOperation(method = "runGame", at = @At(value = "INVOKE",
+            target = "Lnet/minecraft/client/render/pipeline/RenderTarget;draw(II)V"))
+    private void s1mp1e$fastBlit(net.minecraft.client.render.pipeline.RenderTarget rt, int w, int h, Operation<Void> op) {
+        if (!dev.s1mp1e.o.client.perf.FastBlit.blit(rt, w, h)) op.call(rt, w, h);
     }
 
     // ---- mouse delay fix: when the frame's own input poll (Display.update) happened ----
@@ -112,6 +120,9 @@ public abstract class MinecraftMixin {
     @WrapOperation(method = "runGame", at = @At(value = "INVOKE",
             target = "Lnet/minecraft/client/render/GameRenderer;render(FJ)V"))
     private void s1mp1e$renderTick(GameRenderer r, float pt, long t, Operation<Void> op) {
+        // this frame draws straight into the window, or through the main target (DirectRender). The main target is
+        // already bound here (runGame binds it before this call), so a switch rebinds right away.
+        dev.s1mp1e.o.client.perf.DirectRender.beginFrame((Minecraft) (Object) this);
         MinecraftForge.EVENT_BUS.post(new TickEvent.RenderTickEvent(TickEvent.Phase.START, pt));
         op.call(r, pt, t);
         MinecraftForge.EVENT_BUS.post(new TickEvent.RenderTickEvent(TickEvent.Phase.END, pt));

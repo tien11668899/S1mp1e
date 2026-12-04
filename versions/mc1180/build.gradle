@@ -36,6 +36,10 @@ dependencies {
     // Minecraft type, so the intermediary-named UniversalCraft jar compiles as plain files (the 1.21 build, as in
     // mc1201). Never bundled.
     compileOnly files('libs/compat/essential/elementa-745.jar', 'libs/compat/essential/universalcraft-1.21-fabric-505.jar', 'libs/compat/essential/kotlin-stdlib-2.3.0.jar')
+    // JOML for the CS2 knife (the rig and arm IK do their maths with it, as on 26.x). This Minecraft has none (JOML
+    // arrives with 1.19.3), so it ships inside this jar (jar-in-jar; Fabric picks the newest copy if Sodium brings one too).
+    implementation "org.joml:joml:1.10.5"
+    include "org.joml:joml:1.10.5"
 }
 
 processResources {

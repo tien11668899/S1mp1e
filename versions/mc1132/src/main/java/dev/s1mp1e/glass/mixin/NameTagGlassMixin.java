@@ -1,38 +1,54 @@
 package dev.s1mp1e.glass.mixin;
 
+import dev.s1mp1e.client.gui.NameTagGlass;
+import dev.s1mp1e.client.module.NameTagModule;
 import net.minecraft.class_4218;
+import net.minecraft.client.font.TextRenderer;
 import org.spongepowered.asm.mixin.Mixin;
 import org.spongepowered.asm.mixin.injection.At;
+import org.spongepowered.asm.mixin.injection.Inject;
 import org.spongepowered.asm.mixin.injection.ModifyArgs;
+import org.spongepowered.asm.mixin.injection.callback.CallbackInfo;
 import org.spongepowered.asm.mixin.injection.invoke.arg.Args;
 
 /**
- * Entity name-tag background plates get the frosted-glass tint (G6).
+ * The NameTags module's hooks on the vanilla label ({@link NameTagModule}, 1.13.2).
  *
- * <p>Name tags are drawn in <b>world space</b>, so the GUI-space SDF refraction pipeline (which samples a per-frame GUI
- * backdrop) does not apply. Instead the existing translucent plate is restyled cosmetically.
+ * <p>The plate is not a text background colour yet (1.15+): {@code EntityRenderer.renderLabelIfPresent} calls the
+ * static {@code class_4218.method_19068(TextRenderer, String, x, y, z, offset, yaw, pitch, frontal, sneaking)}
+ * (GameRenderer's floating-text helper), which (javap-read) builds one POSITION_COLOR quad coloured
+ * {@code color(0, 0, 0, 0.25)} (1.13.2 has no background-opacity option) and draws the name twice (see-through unless
+ * sneaking, then depth-tested).
  *
- * <p><b>1.13.2.</b> The plate is not a text background colour yet (1.15+): {@code EntityRenderer.renderLabel} calls
- * the static {@code class_4218.renderFloatingText}, which (javap-read) builds one POSITION_COLOR quad whose four
- * vertices are coloured {@code color(0, 0, 0, textBackgroundOpacity)} and then draws the name twice. Only the RGB of
- * those four {@code BufferBuilder.color} calls is shifted from pure black to a cool frosted charcoal; the alpha — and
- * with it the plate's presence, opacity and depth behaviour — stays vanilla's.
+ * <p><b>Glass</b>: at its HEAD the label is projected and recorded by {@link NameTagGlass#capture} and the call is
+ * cancelled; the glass plate and the name are drawn at the HUD stage. A sneaking entity's label (vanilla draws it
+ * depth-tested only) is left to vanilla. <b>Off</b>: the four plate {@code color} calls get alpha 0. <b>Vanilla</b>:
+ * untouched black.
  *
- * <p><b>Fair play.</b> Pure re-skin of the plate colour. It does not change when or where a name shows, does not touch
- * depth / see-through-walls behaviour, and reads nothing about the entity.
+ * <p><b>Fair play.</b> Only the plate of a label vanilla is about to draw is restyled, moved or removed; nothing is read
+ * about the entity and no visibility rule changes.
  */
 @Mixin(class_4218.class)
 public abstract class NameTagGlassMixin {
 
-    /** Cool frosted charcoal RGB substituted for the plate's black; the vanilla alpha is preserved. */
-    private static final int FROST_RGB = 0x0B0E16;
+    @Inject(method = "method_19068", at = @At("HEAD"), cancellable = true)
+    private static void s1mp1e$nameGlassCapture(TextRenderer textRenderer, String text, float x, float y, float z,
+                                                int offset, float yaw, float pitch, boolean frontal, boolean sneaking,
+                                                CallbackInfo ci) {
+        if (!NameTagModule.glassMode() || sneaking) return;
+        try {
+            if (NameTagGlass.capture(text, x, y, z, offset, yaw, pitch, frontal)) ci.cancel();
+        } catch (Throwable ignored) {
+            // any failure: the vanilla label renders normally
+        }
+    }
 
     @ModifyArgs(method = "method_19068",
                 at = @At(value = "INVOKE",
                          target = "Lnet/minecraft/client/render/BufferBuilder;color(FFFF)Lnet/minecraft/client/render/BufferBuilder;"))
-    private static void s1mp1e$frostNameBackground(Args args) {
-        args.set(0, ((FROST_RGB >> 16) & 0xFF) / 255.0F);
-        args.set(1, ((FROST_RGB >> 8) & 0xFF) / 255.0F);
-        args.set(2, (FROST_RGB & 0xFF) / 255.0F);
+    private static void s1mp1e$nameBackground(Args args) {
+        float a = args.get(3);
+        int argb = NameTagModule.plate(((int) (a * 255.0f) & 0xFF) << 24);
+        if ((argb >>> 24) == 0) args.set(3, 0.0F);   // Off: the plate is not drawn
     }
 }

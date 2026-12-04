@@ -30,6 +30,10 @@ dependencies {
     // old Loom, so nothing had to be rewritten). For a dev run drop the ORIGINAL jar into run/mods (it needs
     // fabricloader >= 0.8, satisfied by 0.15.11).
     modCompileOnly files('libs/compat/sodium-0.2.0-compile.jar')
+    // JOML for the CS2 knife (the rig and arm IK do their maths with it, as on 26.x). This Minecraft has none (JOML
+    // arrives with 1.19.3), so it ships inside this jar (jar-in-jar; Fabric picks the newest copy if another mod brings one).
+    implementation "org.joml:joml:1.10.5"
+    include "org.joml:joml:1.10.5"
 }
 
 processResources {

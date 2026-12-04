@@ -9,6 +9,7 @@ import org.objectweb.asm.tree.ClassNode;
 import org.objectweb.asm.tree.FieldInsnNode;
 import org.objectweb.asm.tree.FieldNode;
 import org.objectweb.asm.tree.InsnList;
+import org.objectweb.asm.tree.LdcInsnNode;
 import org.objectweb.asm.tree.MethodInsnNode;
 import org.objectweb.asm.tree.MethodNode;
 import org.objectweb.asm.tree.VarInsnNode;
@@ -39,13 +40,21 @@ import java.util.List;
  *       live and an offset can never leak across hands.</li>
  *   <li><b>{@code KeyBinding.isKeyDown/isPressed}</b> — "Block other zoom" return-value wraps:
  *       before every {@code IRETURN}, {@code ALOAD 0; INVOKESTATIC
- *       CameraHooks.filterHeld/filterClick(ZKeyBinding)Z}.</li>
+ *       CameraHooks.keyDown/filterClick(ZKeyBinding)Z} ({@code keyDown} is {@code filterHeld} plus
+ *       ToggleSprint's latch: a latched sprint / sneak key reads as held).</li>
  *   <li>the static <b>{@code GameSettings.isKeyDown(KeyBinding)}</b> (OptiFine's zoom funnel) —
  *       the same idea, but its key CANNOT be read at the return: in the SRG form of that class
  *       the frame covering the returns types local 0 as {@code TOP}, and the {@code ALOAD 0}
  *       would be a hard {@code VerifyError: Bad local variable type}. So the key is captured at
  *       METHOD ENTRY ({@code ALOAD 0; INVOKESTATIC CameraHooks.beginKeyQuery}) and each return is
  *       wrapped with the no-local {@code CameraHooks.filterHeldCurrent(Z)Z}.</li>
+ *   <li><b>Freelook</b> (ported from 26.3 by way of mc189o): in {@code EntityRenderer.updateCameraAndRender}
+ *       both {@code INVOKEVIRTUAL EntityPlayerSP.turn(FF)V} become {@code INVOKESTATIC
+ *       CameraHooks.turnPlayer(EntityPlayerSP,FF)V} (receiver first: stack-neutral); in
+ *       {@code EntityRenderer.orientCamera}, {@code RenderManager.cacheActiveRenderInfo} and Forge's
+ *       {@code ActiveRenderInfo.updateRenderInfo(Entity,Z)} every {@code GETFIELD} of an entity's
+ *       {@code rotationYaw/prevRotationYaw/rotationPitch/prevRotationPitch} is followed by
+ *       {@code CameraHooks.viewYaw/viewPitch(F)F} (the gamma-splice shape).</li>
  * </ol>
  *
  * <p>Splices that LOAD a local at a point other than method entry (the {@code EnumHand} for the
@@ -85,6 +94,11 @@ public final class CameraTransformer implements IClassTransformer {
     private static final String UCAR_SRG  = "func_181560_a";
     private static final String UCAR_DESC = "(FJ)V";
 
+    // Profiler.endStartSection(String)V — the "gui" section switch in updateCameraAndRender (MotionBlur). Matched by owner,
+    // descriptor and the "gui" constant, not by name, so the MCP and SRG builds both match.
+    private static final String PROFILER_OWNER = "net/minecraft/profiler/Profiler";
+    private static final String SECTION_DESC   = "(Ljava/lang/String;)V";
+
     // MouseHelper.deltaX / deltaY : I
     private static final String MOUSE_OWNER = "net/minecraft/util/MouseHelper";
     private static final String DELTAX_MCP  = "deltaX";
@@ -120,6 +134,45 @@ public final class CameraTransformer implements IClassTransformer {
     private static final String PUSH_SRG   = "func_179094_E";
     private static final String PUSH_DESC  = "()V";
 
+    // ---- Freelook (ported from 26.3 by way of mc189o's FreelookCameraMixin / FreelookViewMixin / FreelookParticleMixin)
+    private static final String RENDER_MANAGER     = "net.minecraft.client.renderer.entity.RenderManager";
+    private static final String ACTIVE_RENDER_INFO = "net.minecraft.client.renderer.ActiveRenderInfo";
+
+    // EntityPlayerSP.turn(FF)V (declared on Entity), the mouse-look call in updateCameraAndRender
+    private static final String PLAYER_SP = "net/minecraft/client/entity/EntityPlayerSP";
+    private static final String TURN_MCP  = "turn";
+    private static final String TURN_SRG  = "func_70082_c";
+    private static final String TURN_DESC = "(FF)V";
+
+    // EntityRenderer.orientCamera(F)V: the third-person orbit (with its wall raytrace) and the final view rotation
+    private static final String ORIENT_MCP  = "orientCamera";
+    private static final String ORIENT_SRG  = "func_78467_g";
+    private static final String ORIENT_DESC = "(F)V";
+
+    // RenderManager.cacheActiveRenderInfo(World, FontRenderer, Entity, Entity, GameSettings, F)V: playerViewX/Y, the
+    // facing name tags and other billboards turn to
+    private static final String CACHE_INFO_MCP  = "cacheActiveRenderInfo";
+    private static final String CACHE_INFO_SRG  = "func_180597_a";
+    private static final String CACHE_INFO_DESC = "(Lnet/minecraft/world/World;Lnet/minecraft/client/gui/FontRenderer;"
+            + "Lnet/minecraft/entity/Entity;Lnet/minecraft/entity/Entity;Lnet/minecraft/client/settings/GameSettings;F)V";
+
+    // ActiveRenderInfo.updateRenderInfo(Entity, Z)V: the particle billboard axes. This overload is FORGE's (vanilla's
+    // EntityPlayer one delegates to it), so it is not SRG-renamed: the production name is the MCP name (javap of the
+    // binpatched jar: "public static void updateRenderInfo(vg, boolean)").
+    private static final String RENDER_INFO_NAME = "updateRenderInfo";
+    private static final String RENDER_INFO_DESC = "(Lnet/minecraft/entity/Entity;Z)V";
+
+    // Entity.rotationYaw / prevRotationYaw / rotationPitch / prevRotationPitch : F
+    private static final String YAW_MCP        = "rotationYaw";
+    private static final String YAW_SRG        = "field_70177_z";
+    private static final String PREV_YAW_MCP   = "prevRotationYaw";
+    private static final String PREV_YAW_SRG   = "field_70126_B";
+    private static final String PITCH_MCP      = "rotationPitch";
+    private static final String PITCH_SRG      = "field_70125_A";
+    private static final String PREV_PITCH_MCP = "prevRotationPitch";
+    private static final String PREV_PITCH_SRG = "field_70127_C";
+    private static final String ANGLE_DESC     = "F";
+
     private static final String HOOKS = "dev/s1mp1e/client/asm/CameraHooks";
 
     /** Descriptors of the hook methods, kept next to the names they are emitted with. */
@@ -131,6 +184,10 @@ public final class CameraTransformer implements IClassTransformer {
     static final String BEGIN_KEY_DESC   = "(" + KB_TYPE + ")V";
     /** Its return wrap: boolean in, boolean out — reads no local. */
     static final String FILTER_CUR_DESC  = "(Z)Z";
+    /** Freelook: the redirected {@code EntityPlayerSP.turn} — receiver first, then the two look deltas. */
+    static final String TURN_HOOK_DESC   = "(L" + PLAYER_SP + ";FF)V";
+    /** Freelook: a camera-entity yaw / pitch read, float in, float out. */
+    static final String VIEW_HOOK_DESC   = "(F)F";
 
     // ---- per-patch success flags -------------------------------------------
     //
@@ -152,6 +209,16 @@ public final class CameraTransformer implements IClassTransformer {
     public static volatile boolean lookScalePatched = false;
     /** True once at least one foreign-zoom key filter matched. */
     public static volatile boolean keyFilterPatched = false;
+    /** True once the MotionBlur splice after {@code endStartSection("gui")} matched. */
+    public static volatile boolean motionBlurPatched = false;
+    /** Freelook: true once both {@code EntityPlayerSP.turn} calls in {@code updateCameraAndRender} were redirected. */
+    public static volatile boolean freelookTurnPatched = false;
+    /** Freelook: true once the camera-angle reads in {@code orientCamera} were wrapped. */
+    public static volatile boolean freelookCameraPatched = false;
+    /** Freelook: true once {@code RenderManager.cacheActiveRenderInfo} (billboard facing) was wrapped. */
+    public static volatile boolean freelookFacingPatched = false;
+    /** Freelook: true once {@code ActiveRenderInfo.updateRenderInfo} (particle axes) was wrapped. */
+    public static volatile boolean freelookParticlePatched = false;
 
     @Override
     public byte[] transform(String name, String transformedName, byte[] basicClass) {
@@ -159,6 +226,12 @@ public final class CameraTransformer implements IClassTransformer {
         try {
             if (ENTITY_RENDERER.equals(transformedName)) {
                 return patchEntityRenderer(basicClass);
+            }
+            if (RENDER_MANAGER.equals(transformedName)) {
+                return patchRenderManager(basicClass);
+            }
+            if (ACTIVE_RENDER_INFO.equals(transformedName)) {
+                return patchActiveRenderInfo(basicClass);
             }
             if (ITEM_RENDERER.equals(transformedName)) {
                 return patchFirstPerson(basicClass);
@@ -195,15 +268,169 @@ public final class CameraTransformer implements IClassTransformer {
             lookScalePatched = false;
             System.out.println("[S1mp1e/ASM] Zoom look-scale splice failed, using the MouseHelper fallback: " + t);
         }
+        try {
+            changed |= spliceMotionBlur(cn);
+        } catch (Throwable t) {
+            motionBlurPatched = false;
+            System.out.println("[S1mp1e/ASM] MotionBlur splice failed, motion blur disabled: " + t);
+        }
+        try {
+            changed |= spliceFreelookTurn(cn);
+        } catch (Throwable t) {
+            freelookTurnPatched = false;
+            System.out.println("[S1mp1e/ASM] Freelook turn splice failed, Freelook disabled: " + t);
+        }
+        try {
+            changed |= spliceFreelookCamera(cn);
+        } catch (Throwable t) {
+            freelookCameraPatched = false;
+            System.out.println("[S1mp1e/ASM] Freelook camera splice failed, Freelook disabled: " + t);
+        }
         if (!changed) return basic;
         try {
             return write(cn);
         } catch (Throwable t) {
             gammaPatched = false;
             lookScalePatched = false;
+            motionBlurPatched = false;
+            freelookTurnPatched = false;
+            freelookCameraPatched = false;
             System.out.println("[S1mp1e/ASM] EntityRenderer rewrite failed, left vanilla: " + t);
             return basic;
         }
+    }
+
+    // -----------------------------------------------------------------------
+    // Freelook (ported from 26.3 by way of mc189o)
+    // -----------------------------------------------------------------------
+
+    /** In {@code updateCameraAndRender}, swap each {@code INVOKEVIRTUAL EntityPlayerSP.turn(FF)V} (the smooth-camera
+     *  and the normal mouse-look call) for {@code INVOKESTATIC CameraHooks.turnPlayer(EntityPlayerSP,FF)V}, which
+     *  turns the freelook camera instead of the player while freelook captures the mouse. The receiver and both
+     *  deltas are already on the stack and nothing comes back, so the swap is stack-neutral, reads no local and adds
+     *  no branch. Only calls whose owner IS {@code EntityPlayerSP} are swapped (the hook's parameter type), so the
+     *  receiver on the stack is always assignable to it. Expect 2 sites. @return true if every site was swapped. */
+    private static boolean spliceFreelookTurn(ClassNode cn) {
+        MethodNode m = find(cn, UCAR_MCP, UCAR_SRG, UCAR_DESC);
+        if (m == null) {
+            System.out.println("[S1mp1e/ASM] EntityRenderer.updateCameraAndRender not found (turn sites: 0) — Freelook disabled");
+            return false;
+        }
+        List<MethodInsnNode> sites = new ArrayList<MethodInsnNode>();
+        int foreign = 0;
+        for (AbstractInsnNode insn = m.instructions.getFirst(); insn != null; insn = insn.getNext()) {
+            if (insn.getOpcode() != Opcodes.INVOKEVIRTUAL) continue;
+            MethodInsnNode call = (MethodInsnNode) insn;
+            if (!(TURN_MCP.equals(call.name) || TURN_SRG.equals(call.name)) || !TURN_DESC.equals(call.desc)) continue;
+            if (PLAYER_SP.equals(call.owner)) sites.add(call);
+            else foreign++;
+        }
+        if (sites.isEmpty() || foreign > 0) {
+            // a turn we cannot route would keep turning the player while the camera is ours: all or nothing
+            System.out.println("[S1mp1e/ASM] updateCameraAndRender turn calls not all routable (turn sites: " + sites.size()
+                    + ", other owners: " + foreign + ") — Freelook disabled");
+            return false;
+        }
+        for (int i = 0; i < sites.size(); i++) {
+            m.instructions.set(sites.get(i), new MethodInsnNode(Opcodes.INVOKESTATIC, HOOKS, "turnPlayer", TURN_HOOK_DESC, false));
+        }
+        freelookTurnPatched = true;
+        System.out.println("[S1mp1e/ASM] patched EntityRenderer.updateCameraAndRender (Freelook turn sites: " + sites.size() + ")");
+        return true;
+    }
+
+    /** In {@code orientCamera}, pass every camera-entity yaw / pitch read through {@code CameraHooks.viewYaw/viewPitch}
+     *  (the third-person orbit and its wall raytrace, the final view rotation fed to Forge's {@code CameraSetup}
+     *  event, and the sleeping view). @return true if patched. */
+    private static boolean spliceFreelookCamera(ClassNode cn) {
+        MethodNode m = find(cn, ORIENT_MCP, ORIENT_SRG, ORIENT_DESC);
+        if (m == null) {
+            System.out.println("[S1mp1e/ASM] EntityRenderer.orientCamera not found (view sites: 0) — Freelook disabled");
+            return false;
+        }
+        int n = wrapViewAngles(m);
+        freelookCameraPatched = n > 0;
+        if (n == 0) {
+            System.out.println("[S1mp1e/ASM] orientCamera camera-angle reads not found (view sites: 0) — Freelook disabled");
+            return false;
+        }
+        System.out.println("[S1mp1e/ASM] patched EntityRenderer.orientCamera (Freelook view sites: " + n + ")");
+        return true;
+    }
+
+    /** {@code RenderManager.cacheActiveRenderInfo}: the playerViewX/Y every billboard (name tags first) turns to. */
+    private static byte[] patchRenderManager(byte[] basic) {
+        ClassNode cn = read(basic);
+        MethodNode m = find(cn, CACHE_INFO_MCP, CACHE_INFO_SRG, CACHE_INFO_DESC);
+        int n = m == null ? 0 : wrapViewAngles(m);
+        if (n == 0) {
+            System.out.println("[S1mp1e/ASM] RenderManager.cacheActiveRenderInfo angle reads not found (facing sites: 0)"
+                    + " — name tags keep facing the player's view during Freelook");
+            return basic;
+        }
+        byte[] out;
+        try {
+            out = write(cn);
+        } catch (Throwable t) {
+            System.out.println("[S1mp1e/ASM] RenderManager rewrite failed, left vanilla: " + t);
+            return basic;
+        }
+        freelookFacingPatched = true;
+        System.out.println("[S1mp1e/ASM] patched RenderManager." + m.name + " (Freelook facing sites: " + n + ")");
+        return out;
+    }
+
+    /** {@code ActiveRenderInfo.updateRenderInfo(Entity, Z)}: the axes particles are billboarded along. */
+    private static byte[] patchActiveRenderInfo(byte[] basic) {
+        ClassNode cn = read(basic);
+        MethodNode m = find(cn, RENDER_INFO_NAME, RENDER_INFO_NAME, RENDER_INFO_DESC);
+        int n = m == null ? 0 : wrapViewAngles(m);
+        if (n == 0) {
+            System.out.println("[S1mp1e/ASM] ActiveRenderInfo.updateRenderInfo angle reads not found (particle sites: 0)"
+                    + " — particles keep facing the player's view during Freelook");
+            return basic;
+        }
+        byte[] out;
+        try {
+            out = write(cn);
+        } catch (Throwable t) {
+            System.out.println("[S1mp1e/ASM] ActiveRenderInfo rewrite failed, left vanilla: " + t);
+            return basic;
+        }
+        freelookParticlePatched = true;
+        System.out.println("[S1mp1e/ASM] patched ActiveRenderInfo." + m.name + " (Freelook particle sites: " + n + ")");
+        return out;
+    }
+
+    /**
+     * After every {@code GETFIELD} of an entity's {@code rotationYaw}/{@code prevRotationYaw} in {@code m}, insert
+     * {@code INVOKESTATIC CameraHooks.viewYaw(F)F}; after every {@code rotationPitch}/{@code prevRotationPitch} read,
+     * {@code viewPitch(F)F}. The float just read is on the stack and a float comes back: stack-neutral, no local, no
+     * branch (the gamma-splice shape). The four names are Entity's own, so any entity-class owner matches.
+     * @return the number of reads wrapped
+     */
+    private static int wrapViewAngles(MethodNode m) {
+        List<FieldInsnNode> yaws = new ArrayList<FieldInsnNode>();
+        List<FieldInsnNode> pitches = new ArrayList<FieldInsnNode>();
+        for (AbstractInsnNode insn = m.instructions.getFirst(); insn != null; insn = insn.getNext()) {
+            if (insn.getOpcode() != Opcodes.GETFIELD) continue;
+            FieldInsnNode f = (FieldInsnNode) insn;
+            if (!ANGLE_DESC.equals(f.desc)) continue;
+            if (!(f.owner.startsWith("net/minecraft/entity/") || f.owner.startsWith("net/minecraft/client/entity/"))) continue;
+            if (YAW_MCP.equals(f.name) || YAW_SRG.equals(f.name) || PREV_YAW_MCP.equals(f.name) || PREV_YAW_SRG.equals(f.name)) {
+                yaws.add(f);
+            } else if (PITCH_MCP.equals(f.name) || PITCH_SRG.equals(f.name)
+                    || PREV_PITCH_MCP.equals(f.name) || PREV_PITCH_SRG.equals(f.name)) {
+                pitches.add(f);
+            }
+        }
+        for (int i = 0; i < yaws.size(); i++) {
+            m.instructions.insert(yaws.get(i), new MethodInsnNode(Opcodes.INVOKESTATIC, HOOKS, "viewYaw", VIEW_HOOK_DESC, false));
+        }
+        for (int i = 0; i < pitches.size(); i++) {
+            m.instructions.insert(pitches.get(i), new MethodInsnNode(Opcodes.INVOKESTATIC, HOOKS, "viewPitch", VIEW_HOOK_DESC, false));
+        }
+        return yaws.size() + pitches.size();
     }
 
     /** After every read of {@code GameSettings.gammaSetting} in {@code updateLightmap}, pass the value
@@ -277,6 +504,38 @@ public final class CameraTransformer implements IClassTransformer {
         return true;
     }
 
+    /** In {@code updateCameraAndRender}, right after {@code mcProfiler.endStartSection("gui")}, insert
+     *  {@link CameraHooks#motionBlur()}. That call sits inside {@code if (world != null)}, after renderWorld (with the
+     *  hand), createWorldIcon, renderEntityOutlineFramebuffer, the shader group and
+     *  {@code getFramebuffer().bindFramebuffer(true)}, and before setupOverlayRendering / renderItemActivation /
+     *  renderGameOverlay (skipped with F1) and the screen, so every frame that draws the world passes it once. The
+     *  splice follows a void call (empty stack) and adds no branch, so the existing stack-map frames stay valid.
+     *  Expect 1 site. @return true if patched. */
+    private static boolean spliceMotionBlur(ClassNode cn) {
+        MethodNode m = find(cn, UCAR_MCP, UCAR_SRG, UCAR_DESC);
+        if (m == null) {
+            System.out.println("[S1mp1e/ASM] EntityRenderer.updateCameraAndRender not found, skipping MotionBlur");
+            return false;
+        }
+        List<AbstractInsnNode> sites = new ArrayList<AbstractInsnNode>();
+        for (AbstractInsnNode insn = m.instructions.getFirst(); insn != null; insn = insn.getNext()) {
+            if (!(insn instanceof LdcInsnNode) || !"gui".equals(((LdcInsnNode) insn).cst)) continue;
+            AbstractInsnNode call = nextReal(insn);
+            if (call == null || call.getOpcode() != Opcodes.INVOKEVIRTUAL) continue;
+            MethodInsnNode mi = (MethodInsnNode) call;
+            if (PROFILER_OWNER.equals(mi.owner) && SECTION_DESC.equals(mi.desc)) sites.add(mi);
+        }
+        if (sites.size() != 1) {
+            System.out.println("[S1mp1e/ASM] updateCameraAndRender \"gui\" profiler section not found (sites: " + sites.size()
+                    + ") — MotionBlur disabled");
+            return false;
+        }
+        m.instructions.insert(sites.get(0), new MethodInsnNode(Opcodes.INVOKESTATIC, HOOKS, "motionBlur", "()V", false));
+        motionBlurPatched = true;
+        System.out.println("[S1mp1e/ASM] patched EntityRenderer.updateCameraAndRender (MotionBlur after the \"gui\" section, sites: 1)");
+        return true;
+    }
+
     // -----------------------------------------------------------------------
     // 2) ItemRenderer.renderItemInFirstPerson (per-hand, func_187457_a):
     //    hand offset right after its first pushMatrix
@@ -335,7 +594,8 @@ public final class CameraTransformer implements IClassTransformer {
     // -----------------------------------------------------------------------
     private static byte[] patchKeyBinding(byte[] basic) {
         ClassNode cn = read(basic);
-        int held  = wrapReturns(basic, find(cn, KB_HELD_MCP,  KB_HELD_SRG,  KB_BOOL_DESC), "filterHeld");
+        // the held read goes through keyDown = filterHeld + ToggleSprint's latch (mc189o KeyBindingMixin)
+        int held  = wrapReturns(basic, find(cn, KB_HELD_MCP,  KB_HELD_SRG,  KB_BOOL_DESC), "keyDown");
         int click = wrapReturns(basic, find(cn, KB_PRESS_MCP, KB_PRESS_SRG, KB_BOOL_DESC), "filterClick");
         if (held == 0 && click == 0) {
             System.out.println("[S1mp1e/ASM] KeyBinding.isKeyDown/isPressed: no wrappable return site, skipping Block-other-zoom");

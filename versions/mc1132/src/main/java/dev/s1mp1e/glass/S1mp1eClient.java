@@ -125,5 +125,7 @@ public final class S1mp1eClient implements ClientModInitializer {
         } catch (Throwable t) {
             System.out.println("[S1mp1e] module init failed: " + t);
         }
+        // 26.3 performance experiment (dev.s1mp1e.client.perf), off unless S1MP1E_BG_PRIORITY=1; never throws.
+        dev.s1mp1e.client.perf.ThreadPriorities.start();
     }
 }

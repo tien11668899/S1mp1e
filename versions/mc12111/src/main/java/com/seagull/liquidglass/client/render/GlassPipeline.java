@@ -51,6 +51,8 @@ public final class GlassPipeline {
    private static RenderPipeline btn;
    /** Flat AA rounded rect (glass_round.fsh) — the 26.2 port of 1.21.1's ROUND program. */
    private static RenderPipeline round;
+   /** The loading screens' liquid drop (liquid.fsh): two discs joined by a smooth-min neck, see {@link LiquidRenderState}. */
+   private static RenderPipeline liquid;
    private static int state = 0;
    private static RenderPipeline fade;
    /** The S1mp1e brand intro (s1mp1e_intro.fsh): a full-screen procedural animation; time on UV0.x, mode on UV0.y,
@@ -198,6 +200,14 @@ public final class GlassPipeline {
       return state == 1 && round != null;
    }
 
+   public static RenderPipeline liquid() {
+      return liquid;
+   }
+
+   public static boolean liquidUsable() {
+      return state == 1 && liquid != null;
+   }
+
    public static boolean btnUsable() {
       return state == 1 && btn != null;
    }
@@ -330,6 +340,19 @@ public final class GlassPipeline {
                }
             } catch (Throwable var9) {
                LiquidGlassClient.LOG.warn("[LiquidGlass] round pipeline unavailable: {}", var9.toString());
+            }
+
+            try {
+               RenderPipeline lp = program("liquid", false, false);
+               CompiledRenderPipeline lc = dev.precompilePipeline(lp, src);
+               if (lc != null && lc.isValid()) {
+                  liquid = lp;
+                  LiquidGlassClient.LOG.info("[LiquidGlass] liquid pipeline compiled (loading drop)");
+               } else {
+                  LiquidGlassClient.LOG.warn("[LiquidGlass] liquid pipeline invalid, loading screens keep vanilla dots");
+               }
+            } catch (Throwable var10) {
+               LiquidGlassClient.LOG.warn("[LiquidGlass] liquid pipeline unavailable: {}", var10.toString());
             }
 
             try {

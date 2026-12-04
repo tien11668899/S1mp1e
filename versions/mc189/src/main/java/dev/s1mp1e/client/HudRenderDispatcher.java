@@ -25,9 +25,14 @@ import net.minecraftforge.fml.common.eventhandler.SubscribeEvent;
  */
 public final class HudRenderDispatcher {
 
+    /** The frame's partial tick, published for HUD modules that interpolate entities ({@link HudRenderer#renderHud()}
+     *  takes no arguments). */
+    public static float partialTicks;
+
     @SubscribeEvent
     public void onRenderOverlay(RenderGameOverlayEvent.Post event) {
         if (event.type != RenderGameOverlayEvent.ElementType.TEXT) return;
+        partialTicks = event.partialTicks;
 
         Minecraft mc = Minecraft.getMinecraft();
         // Title screen / no render view: nothing to draw. hideGUI (F1) hides everything

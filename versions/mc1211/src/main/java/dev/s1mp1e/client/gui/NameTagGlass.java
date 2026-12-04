@@ -2,8 +2,11 @@ package dev.s1mp1e.client.gui;
 
 import dev.s1mp1e.glass.render.GlassCorners;
 import net.minecraft.client.MinecraftClient;
+import net.minecraft.client.font.TextRenderer;
 import net.minecraft.client.gui.DrawContext;
+import net.minecraft.text.Style;
 import net.minecraft.text.Text;
+import net.minecraft.util.Identifier;
 import org.joml.Matrix4f;
 import org.joml.Matrix4fc;
 import org.joml.Vector4f;
@@ -56,6 +59,21 @@ public final class NameTagGlass {
 
     /** Local plate height in font units (top pad 1 + line 9) — used to scale the on-screen text to the projected plate. */
     private static final float LOCAL_H = PAD_T + PAD_B;   // 10
+
+    /** Higher-resolution PingFang for tags drawn bigger than GUI text: 2, 4 and 8 times the GUI raster
+     *  ({@code assets/s1mp1e/font/nametag_x*.json}, see {@code FontOversampleMixin}). A tag scaled by {@code ts} takes
+     *  the smallest tier at least that big, so its glyphs are only ever minified (at most 2:1), never blown up and blurred. */
+    private static final Style[] TIER_STYLE = {
+            Style.EMPTY, tierStyle("nametag_x2"), tierStyle("nametag_x4"), tierStyle("nametag_x8") };
+
+    private static Style tierStyle(String font) {
+        return Style.EMPTY.withFont(Identifier.of("s1mp1e", font));
+    }
+
+    static Text tagText(String s, float ts) {   // also used by TntCountdown
+        int tier = ts <= 1.0f ? 0 : (ts <= 2.0f ? 1 : (ts <= 4.0f ? 2 : 3));
+        return tier == 0 ? Text.literal(s) : Text.literal(s).setStyle(TIER_STYLE[tier]);
+    }
 
     /** This frame's world matrices, captured at WorldRenderer.render HEAD. */
     private static final Matrix4f PROJ = new Matrix4f();
@@ -152,6 +170,19 @@ public final class NameTagGlass {
         return "[" + (int) r[0] + "," + (int) r[1] + " -> " + (int) r[2] + "," + (int) r[3] + " w=" + r[4] + "]";
     }
 
+    /**
+     * The name tags' glass around a vanilla-sized plate rect (GUI px): grown by 32 % of its height left and right and
+     * 10 % top and bottom so the glyphs clear the rounded rim, hotbar corner, a whisper of readability scrim.
+     * {@link TntCountdown} draws its fuse labels with it too, so the two read as one family.
+     */
+    static void glassPlate(DrawContext ctx, float x0, float y0, float x1, float y1, float alpha) {
+        float h = y1 - y0;
+        float px = h * 0.32f, py = h * 0.10f;
+        float gx0 = x0 - px, gy0 = y0 - py, gx1 = x1 + px, gy1 = y1 + py;
+        float radius = GlassCorners.hotbarRadiusPx(gx1 - gx0, gy1 - gy0);
+        GlassWidgets.panel(ctx, gx0, gy0, gx1, gy1, alpha, radius, 0.14f);
+    }
+
     /** Called from the Fabric HudRenderCallback: draw the recorded tags as refractive glass + text, far first, then clear. */
     public static void render(DrawContext ctx) {
         if (DEBUG && !TAGS.isEmpty()) System.out.println("[S1mp1e][NTG] render " + TAGS.size() + " tag(s)");
@@ -167,21 +198,21 @@ public final class NameTagGlass {
                 // scrim. This samples the clean-terrain backdrop grab, so it refracts the world behind the name.
                 // Breathing room: vanilla pads the plate by 1 font px, which leaves the glyphs touching the rounded glass
                 // rim. Grow the glass (not the text) around its centre, proportional to the projected height.
-                float px = h * 0.32f, py = h * 0.10f;
-                float gx0 = t.x0 - px, gy0 = t.y0 - py, gx1 = t.x1 + px, gy1 = t.y1 + py;
-                float radius = GlassCorners.hotbarRadiusPx(gx1 - gx0, gy1 - gy0);
-                GlassWidgets.panel(ctx, gx0, gy0, gx1, gy1, 1f, radius, 0.14f);
+                glassPlate(ctx, t.x0, t.y0, t.x1, t.y1, 1f);
 
-                // name text, scaled to the projected plate and centred; no shadow (global rule)
+                // name text, scaled to the projected plate and centred; no shadow (global rule). Drawn in the font tier
+                // that suits ts (tagText) and measured with that same styled text.
                 float ts = h / LOCAL_H;
-                float tw = GlassFont.width(t.text) * ts;
-                float th = GlassFont.height() * ts;
+                Text name = tagText(t.text, ts);
+                TextRenderer font = MinecraftClient.getInstance().textRenderer;
+                float tw = font.getWidth(name) * ts;
+                float th = font.fontHeight * ts;
                 float cx = (t.x0 + t.x1) * 0.5f, cy = (t.y0 + t.y1) * 0.5f;
                 ctx.getMatrices().push();
                 try {
                     ctx.getMatrices().translate(cx - tw * 0.5f, cy - th * 0.5f, 0f);
                     ctx.getMatrices().scale(ts, ts, 1f);
-                    GlassFont.draw(ctx, t.text, 0f, 0f, t.rgb, 1f, false);
+                    ctx.drawText(font, name, 0, 0, 0xFF000000 | (t.rgb & 0xFFFFFF), false);
                 } finally {
                     ctx.getMatrices().pop();
                 }

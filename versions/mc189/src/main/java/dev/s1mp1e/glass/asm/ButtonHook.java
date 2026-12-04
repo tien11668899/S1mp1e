@@ -69,6 +69,32 @@ public final class ButtonHook {
     private static final WeakHashMap<GuiButton, VanillaSliderSkin> SKINS =
             new WeakHashMap<GuiButton, VanillaSliderSkin>();
 
+    // ---- cycle-button value roll (26.3 CycleButtonRollMixin; as mc1122's ButtonHook) ----
+
+    private static final WeakHashMap<GuiButton, dev.s1mp1e.glass.render.TypingAnim> ROLLS =
+            new WeakHashMap<GuiButton, dev.s1mp1e.glass.render.TypingAnim>();
+
+    /**
+     * A "Name: Value" (cycle) button's label ("Graphics: Fancy", "Difficulty: Normal", on/off options): when the value
+     * changes the old value leaves upward and the new one rises in, like an odometer (TypingAnim's centred-label mode
+     * keeps the common prefix — the name — still and re-centres by gliding). Plain labels stay plain. Returns false to
+     * let the caller draw vanilla-style (no colon, or the roll is broken for this button).
+     */
+    private static boolean rollLabel(GuiButton button, net.minecraft.client.gui.FontRenderer fr, String s, int col) {
+        if (s.indexOf(':') < 0 && s.indexOf('：') < 0) return false;
+        dev.s1mp1e.glass.render.TypingAnim roll = ROLLS.get(button);
+        if (roll == null) { roll = new dev.s1mp1e.glass.render.TypingAnim(); ROLLS.put(button, roll); }
+        if (roll.broken) return false;
+        try {
+            roll.extractLabel(fr, s, s, button.xPosition + button.width / 2, button.yPosition + (button.height - 8) / 2,
+                    button.xPosition + 2, button.xPosition + button.width - 2, col, false);
+            return true;
+        } catch (Throwable t) {
+            roll.broken = true;
+            return false;
+        }
+    }
+
     public static boolean draw(GuiButton button, Minecraft mc, int mouseX, int mouseY) {
         if (button == null || mc == null) return false;
         if (!button.visible) return false;               // vanilla also skips
@@ -156,11 +182,13 @@ public final class ButtonHook {
                     }
                     int col = (a << 24) | rgb;
                     GlStateManager.enableBlend();
-                    fr.drawStringWithShadow(s,
-                            button.xPosition + button.width  / 2f
-                                - fr.getStringWidth(s) / 2f,
-                            button.yPosition + (button.height - 8) / 2f,
-                            col);
+                    if (!rollLabel(button, fr, s, col)) {
+                        fr.drawStringWithShadow(s,
+                                button.xPosition + button.width  / 2f
+                                    - fr.getStringWidth(s) / 2f,
+                                button.yPosition + (button.height - 8) / 2f,
+                                col);
+                    }
                 }
             }
             } finally {

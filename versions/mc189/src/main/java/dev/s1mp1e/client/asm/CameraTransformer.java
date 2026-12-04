@@ -9,6 +9,7 @@ import org.objectweb.asm.tree.ClassNode;
 import org.objectweb.asm.tree.FieldInsnNode;
 import org.objectweb.asm.tree.FieldNode;
 import org.objectweb.asm.tree.InsnList;
+import org.objectweb.asm.tree.LdcInsnNode;
 import org.objectweb.asm.tree.MethodInsnNode;
 import org.objectweb.asm.tree.MethodNode;
 import org.objectweb.asm.tree.VarInsnNode;
@@ -30,7 +31,21 @@ import java.util.List;
  *       the partial ticks ({@link CameraHooks#beginFirstPerson(float)}), and after the
  *       first {@code GlStateManager.pushMatrix} a {@link CameraHooks#handOffset()} call
  *       nudges the drawn hand for HandPosition. Both are no-ops when their modules are
- *       off.</li>
+ *       off. CS2Knife adds {@link CameraHooks#knifeFirstPerson()} ahead of handOffset and
+ *       two value wraps that keep vanilla's item / bare arm away while the knife (or the
+ *       CS arms) drew instead ({@code spliceKnife}).</li>
+ *   <li><b>{@code KeyBinding.isKeyDown}</b> returns go through {@link CameraHooks#keyHeld}
+ *       (the zoom-key filter plus ToggleSprint's latch); {@code isPressed} and the static
+ *       {@code GameSettings.isKeyDown} through the zoom-key filters.</li>
+ *   <li><b>Freelook</b> — the two {@code setAngles} calls in
+ *       {@code EntityRenderer.updateCameraAndRender} become {@link CameraHooks#freelookTurn},
+ *       and the camera entity's yaw / pitch reads in {@code EntityRenderer.orientCamera},
+ *       {@code RenderManager.cacheActiveRenderInfo} and {@code ActiveRenderInfo.updateRenderInfo}
+ *       pass through {@link CameraHooks#viewYaw} / {@link CameraHooks#viewPitch}.</li>
+ *   <li><b>Particles</b> — {@code EffectRenderer.addEffect} head ({@link CameraHooks#particle}) and
+ *       the emitter add in {@code emitParticleAtEntity} ({@link CameraHooks#addEmitter}).</li>
+ *   <li><b>DragonWings</b> — {@code LayerCape.doRenderLayer}'s {@code isWearing(CAPE)} becomes
+ *       {@link CameraHooks#capeWorn}.</li>
  * </ol>
  *
  * <p>Name-tolerant (MCP names in a dev workspace, SRG in production) and defensive:
@@ -46,6 +61,10 @@ public final class CameraTransformer implements IClassTransformer {
     private static final String ITEM_RENDERER   = "net.minecraft.client.renderer.ItemRenderer";
     private static final String KEY_BINDING     = "net.minecraft.client.settings.KeyBinding";
     private static final String GAME_SETTINGS   = "net.minecraft.client.settings.GameSettings";
+    private static final String EFFECT_RENDERER = "net.minecraft.client.particle.EffectRenderer";
+    private static final String RENDER_MANAGER  = "net.minecraft.client.renderer.entity.RenderManager";
+    private static final String RENDER_INFO     = "net.minecraft.client.renderer.ActiveRenderInfo";
+    private static final String LAYER_CAPE      = "net.minecraft.client.renderer.entity.layers.LayerCape";
 
     // EntityRenderer.updateLightmap(float)V
     private static final String LIGHTMAP_MCP  = "updateLightmap";
@@ -63,6 +82,11 @@ public final class CameraTransformer implements IClassTransformer {
     private static final String UCAR_SRG  = "func_181560_a";
     private static final String UCAR_DESC = "(FJ)V";
 
+    // Profiler.endStartSection(String)V — the "gui" section switch in updateCameraAndRender (MotionBlur). Matched by owner,
+    // descriptor and the "gui" constant, not by name, so the MCP and SRG builds both match.
+    private static final String PROFILER_OWNER = "net/minecraft/profiler/Profiler";
+    private static final String SECTION_DESC   = "(Ljava/lang/String;)V";
+
     // MouseHelper.deltaX / deltaY : I
     private static final String MOUSE_OWNER = "net/minecraft/util/MouseHelper";
     private static final String DELTAX_MCP  = "deltaX";
@@ -75,6 +99,19 @@ public final class CameraTransformer implements IClassTransformer {
     private static final String FIRSTPERSON_MCP  = "renderItemInFirstPerson";
     private static final String FIRSTPERSON_SRG  = "func_78440_a";
     private static final String FIRSTPERSON_DESC = "(F)V";
+
+    // CS2Knife, inside renderItemInFirstPerson: the `this.itemToRender != null` read (ItemRenderer.itemToRender : ItemStack,
+    // followed by IFNULL), and the empty-hand branch `if (!player.isInvisible()) this.renderPlayerArm(player, f, f1)`
+    // (Entity.isInvisible()Z called on the AbstractClientPlayer; ItemRenderer.renderPlayerArm(AbstractClientPlayer, FF)V)
+    private static final String ITEM_RENDERER_OWNER = "net/minecraft/client/renderer/ItemRenderer";
+    private static final String ITEM_TO_RENDER_MCP  = "itemToRender";
+    private static final String ITEM_TO_RENDER_SRG  = "field_78453_b";
+    private static final String ITEM_STACK_DESC     = "Lnet/minecraft/item/ItemStack;";
+    private static final String INVISIBLE_MCP       = "isInvisible";
+    private static final String INVISIBLE_SRG       = "func_82150_aj";
+    private static final String PLAYER_ARM_MCP      = "renderPlayerArm";
+    private static final String PLAYER_ARM_SRG      = "func_178095_a";
+    private static final String PLAYER_ARM_DESC     = "(Lnet/minecraft/client/entity/AbstractClientPlayer;FF)V";
 
     // KeyBinding.isKeyDown()Z  (held) / isPressed()Z (drains one queued press)
     private static final String KB_HELD_MCP  = "isKeyDown";
@@ -94,6 +131,52 @@ public final class CameraTransformer implements IClassTransformer {
     private static final String PUSH_MCP   = "pushMatrix";
     private static final String PUSH_SRG   = "func_179094_E";
     private static final String PUSH_DESC  = "()V";
+
+    // Particles: EffectRenderer.addEffect(EntityFX)V (every particle) / emitParticleAtEntity(Entity, EnumParticleTypes)V
+    // (crit / enchant emitters, which add an EntityParticleEmitter to particleEmitters through List.add)
+    private static final String ADD_EFFECT_MCP  = "addEffect";
+    private static final String ADD_EFFECT_SRG  = "func_78873_a";
+    private static final String ADD_EFFECT_DESC = "(Lnet/minecraft/client/particle/EntityFX;)V";
+    private static final String EMITTER_MCP     = "emitParticleAtEntity";
+    private static final String EMITTER_SRG     = "func_178926_a";
+    private static final String EMITTER_DESC    = "(Lnet/minecraft/entity/Entity;Lnet/minecraft/util/EnumParticleTypes;)V";
+    private static final String FX_TYPE         = "Lnet/minecraft/client/particle/EntityFX;";
+
+    // Freelook: the mouse turn in updateCameraAndRender — thePlayer.setAngles(FF)V (declared on Entity, called with
+    // the EntityPlayerSP owner) — and the view's angle reads
+    private static final String PLAYER_SP       = "net/minecraft/client/entity/EntityPlayerSP";
+    private static final String SET_ANGLES_MCP  = "setAngles";
+    private static final String SET_ANGLES_SRG  = "func_70082_c";
+    private static final String SET_ANGLES_DESC = "(FF)V";
+    // EntityRenderer.orientCamera(F)V — third-person orbit (with its wall raytrace) and the final view rotation
+    private static final String ORIENT_MCP  = "orientCamera";
+    private static final String ORIENT_SRG  = "func_78467_g";
+    private static final String ORIENT_DESC = "(F)V";
+    // RenderManager.cacheActiveRenderInfo(...)V — playerViewY / playerViewX, which name tags and billboards face
+    private static final String CACHE_INFO_MCP  = "cacheActiveRenderInfo";
+    private static final String CACHE_INFO_SRG  = "func_180597_a";
+    private static final String CACHE_INFO_DESC = "(Lnet/minecraft/world/World;Lnet/minecraft/client/gui/FontRenderer;"
+            + "Lnet/minecraft/entity/Entity;Lnet/minecraft/entity/Entity;Lnet/minecraft/client/settings/GameSettings;F)V";
+    // ActiveRenderInfo.updateRenderInfo(EntityPlayer, boolean)V (static) — the particle billboard axes
+    private static final String RENDER_INFO_MCP  = "updateRenderInfo";
+    private static final String RENDER_INFO_SRG  = "func_74583_a";
+    private static final String RENDER_INFO_DESC = "(Lnet/minecraft/entity/player/EntityPlayer;Z)V";
+    // the angle fields read there (float), on Entity (orientCamera, cacheActiveRenderInfo) or EntityPlayer (updateRenderInfo)
+    private static final String ENTITY_OWNER   = "net/minecraft/entity/Entity";
+    private static final String PLAYER_OWNER   = "net/minecraft/entity/player/EntityPlayer";
+    private static final String YAW_MCP        = "rotationYaw",       YAW_SRG        = "field_70177_z";
+    private static final String PREV_YAW_MCP   = "prevRotationYaw",   PREV_YAW_SRG   = "field_70126_B";
+    private static final String PITCH_MCP      = "rotationPitch",     PITCH_SRG      = "field_70125_A";
+    private static final String PREV_PITCH_MCP = "prevRotationPitch", PREV_PITCH_SRG = "field_70127_C";
+
+    // DragonWings: LayerCape.doRenderLayer(AbstractClientPlayer, 7 floats)V asks player.isWearing(CAPE) before drawing
+    private static final String CAPE_LAYER_MCP  = "doRenderLayer";
+    private static final String CAPE_LAYER_SRG  = "func_177141_a";
+    private static final String CAPE_LAYER_DESC = "(Lnet/minecraft/client/entity/AbstractClientPlayer;FFFFFFF)V";
+    private static final String CLIENT_PLAYER   = "net/minecraft/client/entity/AbstractClientPlayer";
+    private static final String WEARING_MCP     = "isWearing";
+    private static final String WEARING_SRG     = "func_175148_a";
+    private static final String WEARING_DESC    = "(Lnet/minecraft/entity/player/EnumPlayerModelParts;)Z";
 
     private static final String HOOKS = "dev/s1mp1e/client/asm/CameraHooks";
 
@@ -117,6 +200,18 @@ public final class CameraTransformer implements IClassTransformer {
     public static volatile boolean lookScalePatched = false;
     /** True once the foreign-zoom key filters matched (Zoom package). */
     public static volatile boolean keyFilterPatched = false;
+    /** True once the MotionBlur splice after {@code endStartSection("gui")} matched. */
+    public static volatile boolean motionBlurPatched = false;
+    /** True once the Particles splice at the head of {@code EffectRenderer.addEffect} matched. */
+    public static volatile boolean particlesPatched = false;
+    /** True once the Freelook mouse-turn redirect ({@code setAngles} in updateCameraAndRender) matched. */
+    public static volatile boolean freelookTurnPatched = false;
+    /** True once the Freelook camera-angle reads in {@code EntityRenderer.orientCamera} matched. */
+    public static volatile boolean freelookViewPatched = false;
+    /** True once the DragonWings cape check in {@code LayerCape.doRenderLayer} matched. */
+    public static volatile boolean wingsCapePatched = false;
+    /** True once all three CS2Knife splices in {@code ItemRenderer.renderItemInFirstPerson} matched. */
+    public static volatile boolean knifePatched = false;
 
     @Override
     public byte[] transform(String name, String transformedName, byte[] basicClass) {
@@ -134,6 +229,20 @@ public final class CameraTransformer implements IClassTransformer {
             if (GAME_SETTINGS.equals(transformedName)) {
                 return patchGameSettings(basicClass);
             }
+            if (EFFECT_RENDERER.equals(transformedName)) {
+                return patchParticles(basicClass);
+            }
+            if (RENDER_MANAGER.equals(transformedName)) {
+                return patchViewAngles(basicClass, "RenderManager.cacheActiveRenderInfo",
+                        CACHE_INFO_MCP, CACHE_INFO_SRG, CACHE_INFO_DESC, ENTITY_OWNER);
+            }
+            if (RENDER_INFO.equals(transformedName)) {
+                return patchViewAngles(basicClass, "ActiveRenderInfo.updateRenderInfo",
+                        RENDER_INFO_MCP, RENDER_INFO_SRG, RENDER_INFO_DESC, PLAYER_OWNER);
+            }
+            if (LAYER_CAPE.equals(transformedName)) {
+                return patchWingsCape(basicClass);
+            }
         } catch (Throwable t) {
             // Never take the game down over a failed patch — fall back to vanilla.
             System.out.println("[S1mp1e/ASM] camera patch of " + transformedName + " failed: " + t);
@@ -150,7 +259,134 @@ public final class CameraTransformer implements IClassTransformer {
         boolean changed = false;
         changed |= spliceFullbrightGamma(cn);
         changed |= spliceZoomLookScale(cn);
+        changed |= spliceMotionBlur(cn);
+        changed |= spliceFreelookTurn(cn);
+        changed |= spliceFreelookCamera(cn);
         return changed ? write(cn) : basic;
+    }
+
+    /** In {@code updateCameraAndRender}, both {@code thePlayer.setAngles(dx, dy)} calls (smooth camera and normal) become
+     *  {@link CameraHooks#freelookTurn}{@code (player, dx, dy)}: while Freelook holds the camera the delta turns the
+     *  camera instead, otherwise the hook calls setAngles itself. The receiver and both floats are already on the stack
+     *  in that order, so this is an opcode/owner swap with no branch. Expect 2 sites. @return true if patched. */
+    private static boolean spliceFreelookTurn(ClassNode cn) {
+        MethodNode m = find(cn, UCAR_MCP, UCAR_SRG, UCAR_DESC);
+        if (m == null) {
+            System.out.println("[S1mp1e/ASM] EntityRenderer.updateCameraAndRender not found, skipping Freelook turn");
+            return false;
+        }
+        List<MethodInsnNode> sites = new ArrayList<MethodInsnNode>();
+        for (AbstractInsnNode insn = m.instructions.getFirst(); insn != null; insn = insn.getNext()) {
+            if (insn.getOpcode() != Opcodes.INVOKEVIRTUAL) continue;
+            MethodInsnNode call = (MethodInsnNode) insn;
+            if (PLAYER_SP.equals(call.owner) && SET_ANGLES_DESC.equals(call.desc)
+                    && (SET_ANGLES_MCP.equals(call.name) || SET_ANGLES_SRG.equals(call.name))) {
+                sites.add(call);
+            }
+        }
+        for (int i = 0; i < sites.size(); i++) {
+            m.instructions.set(sites.get(i), new MethodInsnNode(Opcodes.INVOKESTATIC, HOOKS, "freelookTurn",
+                    "(L" + PLAYER_SP + ";FF)V", false));
+        }
+        freelookTurnPatched = !sites.isEmpty();
+        if (sites.isEmpty()) {
+            System.out.println("[S1mp1e/ASM] updateCameraAndRender setAngles not found (sites: 0) — Freelook turn disabled");
+            return false;
+        }
+        System.out.println("[S1mp1e/ASM] patched EntityRenderer.updateCameraAndRender (Freelook turn sites: " + sites.size() + ")");
+        return true;
+    }
+
+    /** In {@code orientCamera}, every read of the camera entity's yaw / pitch (current and previous tick) goes through
+     *  the Freelook hooks: the third-person orbit, its wall raytrace and the final view rotation (Forge's CameraSetup
+     *  event is fed from them too) follow the freelook angles. Expect 18 sites. @return true if patched. */
+    private static boolean spliceFreelookCamera(ClassNode cn) {
+        MethodNode m = find(cn, ORIENT_MCP, ORIENT_SRG, ORIENT_DESC);
+        if (m == null) {
+            System.out.println("[S1mp1e/ASM] EntityRenderer.orientCamera not found, skipping Freelook camera");
+            return false;
+        }
+        int sites = spliceViewAngleReads(m, ENTITY_OWNER);
+        freelookViewPatched = sites > 0;
+        if (sites == 0) {
+            System.out.println("[S1mp1e/ASM] orientCamera angle reads not found (sites: 0) — Freelook camera disabled");
+            return false;
+        }
+        System.out.println("[S1mp1e/ASM] patched EntityRenderer.orientCamera (Freelook angle sites: " + sites + ")");
+        return true;
+    }
+
+    /** The Freelook angle reads in one method of RenderManager / ActiveRenderInfo (name-tag and particle facing). */
+    private static byte[] patchViewAngles(byte[] basic, String label, String mcp, String srg, String desc, String owner) {
+        ClassNode cn = read(basic);
+        MethodNode m = find(cn, mcp, srg, desc);
+        if (m == null) {
+            System.out.println("[S1mp1e/ASM] " + label + " not found, skipping Freelook facing");
+            return basic;
+        }
+        int sites = spliceViewAngleReads(m, owner);
+        if (sites == 0) {
+            System.out.println("[S1mp1e/ASM] " + label + " angle reads not found (sites: 0) — Freelook facing unchanged");
+            return basic;
+        }
+        System.out.println("[S1mp1e/ASM] patched " + label + " (Freelook angle sites: " + sites + ")");
+        return write(cn);
+    }
+
+    /** After every {@code GETFIELD owner.rotationYaw / prevRotationYaw} insert {@link CameraHooks#viewYaw(float)}, after
+     *  every {@code rotationPitch / prevRotationPitch} {@link CameraHooks#viewPitch(float)}: a float in, a float out, no
+     *  branch. Identity unless Freelook holds the camera. @return the number of reads patched. */
+    private static int spliceViewAngleReads(MethodNode m, String owner) {
+        List<FieldInsnNode> yaw = new ArrayList<FieldInsnNode>();
+        List<FieldInsnNode> pitch = new ArrayList<FieldInsnNode>();
+        for (AbstractInsnNode insn = m.instructions.getFirst(); insn != null; insn = insn.getNext()) {
+            if (insn.getOpcode() != Opcodes.GETFIELD) continue;
+            FieldInsnNode f = (FieldInsnNode) insn;
+            if (!owner.equals(f.owner) || !"F".equals(f.desc)) continue;
+            if (YAW_MCP.equals(f.name) || YAW_SRG.equals(f.name) || PREV_YAW_MCP.equals(f.name) || PREV_YAW_SRG.equals(f.name)) {
+                yaw.add(f);
+            } else if (PITCH_MCP.equals(f.name) || PITCH_SRG.equals(f.name)
+                    || PREV_PITCH_MCP.equals(f.name) || PREV_PITCH_SRG.equals(f.name)) {
+                pitch.add(f);
+            }
+        }
+        for (int i = 0; i < yaw.size(); i++) {
+            m.instructions.insert(yaw.get(i), new MethodInsnNode(Opcodes.INVOKESTATIC, HOOKS, "viewYaw", "(F)F", false));
+        }
+        for (int i = 0; i < pitch.size(); i++) {
+            m.instructions.insert(pitch.get(i), new MethodInsnNode(Opcodes.INVOKESTATIC, HOOKS, "viewPitch", "(F)F", false));
+        }
+        return yaw.size() + pitch.size();
+    }
+
+    /** In {@code updateCameraAndRender}, right after {@code mcProfiler.endStartSection("gui")}, insert
+     *  {@link CameraHooks#motionBlur()}. That call sits inside {@code if (theWorld != null)}, after renderWorld (with the
+     *  hand), renderEntityOutlineFramebuffer, the shader group and {@code getFramebuffer().bindFramebuffer(true)}, and
+     *  before renderGameOverlay (skipped with F1) and the screen, so every frame that draws the world passes it once.
+     *  The splice follows a void call (empty stack) and adds no branch. Expect 1 site. @return true if patched. */
+    private static boolean spliceMotionBlur(ClassNode cn) {
+        MethodNode m = find(cn, UCAR_MCP, UCAR_SRG, UCAR_DESC);
+        if (m == null) {
+            System.out.println("[S1mp1e/ASM] EntityRenderer.updateCameraAndRender not found, skipping MotionBlur");
+            return false;
+        }
+        List<AbstractInsnNode> sites = new ArrayList<AbstractInsnNode>();
+        for (AbstractInsnNode insn = m.instructions.getFirst(); insn != null; insn = insn.getNext()) {
+            if (!(insn instanceof LdcInsnNode) || !"gui".equals(((LdcInsnNode) insn).cst)) continue;
+            AbstractInsnNode call = nextReal(insn);
+            if (call == null || call.getOpcode() != Opcodes.INVOKEVIRTUAL) continue;
+            MethodInsnNode mi = (MethodInsnNode) call;
+            if (PROFILER_OWNER.equals(mi.owner) && SECTION_DESC.equals(mi.desc)) sites.add(mi);
+        }
+        if (sites.size() != 1) {
+            System.out.println("[S1mp1e/ASM] updateCameraAndRender \"gui\" profiler section not found (sites: " + sites.size()
+                    + ") — MotionBlur disabled");
+            return false;
+        }
+        m.instructions.insert(sites.get(0), new MethodInsnNode(Opcodes.INVOKESTATIC, HOOKS, "motionBlur", "()V", false));
+        motionBlurPatched = true;
+        System.out.println("[S1mp1e/ASM] patched EntityRenderer.updateCameraAndRender (MotionBlur after the \"gui\" section, sites: 1)");
+        return true;
     }
 
     /** After every read of {@code GameSettings.gammaSetting} in {@code updateLightmap}, pass the value
@@ -265,16 +501,100 @@ public final class CameraTransformer implements IClassTransformer {
         }
 
         handPatched = offset;
-        System.out.println("[S1mp1e/ASM] patched ItemRenderer.renderItemInFirstPerson (head capture + hand offset: " + offset + ", sites: 1)");
+
+        // (c) CS2Knife: the knife viewmodel right after the first pushMatrix (ahead of handOffset — the knife carries its
+        // own CS2 offsets), and vanilla's held item / bare arm skipped while it stands in. All three or none.
+        boolean knife = firstPush != null && spliceKnife(m, firstPush);
+        knifePatched = knife;
+
+        System.out.println("[S1mp1e/ASM] patched ItemRenderer.renderItemInFirstPerson (head capture + hand offset: " + offset
+                + ", CS2Knife: " + knife + ", sites: 1)");
         return write(cn);
     }
 
+    /**
+     * The three CS2Knife splices, applied only together (a knife drawn on top of a vanilla sword, or a hidden sword
+     * without a knife, would be worse than no knife):
+     * <ol>
+     *   <li>after the first {@code pushMatrix}: {@link CameraHooks#knifeFirstPerson()} — draws the knife while a sword
+     *       is held (modelview = camera + hand sway, item lighting on, like mc189o's inject point);</li>
+     *   <li>after the {@code GETFIELD itemToRender} that feeds {@code IFNULL}: {@link CameraHooks#firstPersonItem}
+     *       (ItemStack in, ItemStack out) — null while the knife stands in, so vanilla takes its empty-hand branch;</li>
+     *   <li>after that branch's {@code player.isInvisible()}: {@code FLOAD equip; FLOAD swing;}
+     *       {@link CameraHooks#armHidden}{@code (ZFF)Z} — true while the knife (or the CS arms) drew instead, so
+     *       vanilla skips {@code renderPlayerArm} and runs its own tail (popMatrix, disableRescaleNormal, lighting
+     *       off). The two float locals are read off the {@code renderPlayerArm} call's own arguments.</li>
+     * </ol>
+     * Each splice consumes and produces the same stack types and adds no branch, so the method's stack-map frames stay
+     * valid. @return true if all three were applied.
+     */
+    private static boolean spliceKnife(MethodNode m, MethodInsnNode firstPush) {
+        FieldInsnNode itemRead = null;
+        int itemReads = 0, armCalls = 0;
+        MethodInsnNode arm = null;
+        for (AbstractInsnNode insn = m.instructions.getFirst(); insn != null; insn = insn.getNext()) {
+            int op = insn.getOpcode();
+            if (op == Opcodes.GETFIELD) {
+                FieldInsnNode f = (FieldInsnNode) insn;
+                if (ITEM_RENDERER_OWNER.equals(f.owner) && ITEM_STACK_DESC.equals(f.desc)
+                        && (ITEM_TO_RENDER_MCP.equals(f.name) || ITEM_TO_RENDER_SRG.equals(f.name))) {
+                    AbstractInsnNode next = nextReal(f);
+                    if (next != null && next.getOpcode() == Opcodes.IFNULL) { itemRead = f; itemReads++; }
+                }
+            } else if (op == Opcodes.INVOKESPECIAL || op == Opcodes.INVOKEVIRTUAL) {
+                MethodInsnNode c = (MethodInsnNode) insn;
+                if (ITEM_RENDERER_OWNER.equals(c.owner) && PLAYER_ARM_DESC.equals(c.desc)
+                        && (PLAYER_ARM_MCP.equals(c.name) || PLAYER_ARM_SRG.equals(c.name))) { arm = c; armCalls++; }
+            }
+        }
+        // the bare-arm branch, walked back from the call:
+        //   INVOKEVIRTUAL isInvisible()Z; IFNE skip; ALOAD 0; ALOAD player; FLOAD equip; FLOAD swing; renderPlayerArm
+        MethodInsnNode invisible = null;
+        int equipVar = -1, swingVar = -1;
+        if (armCalls == 1) {
+            AbstractInsnNode swing = prevReal(arm);
+            AbstractInsnNode equip = swing == null ? null : prevReal(swing);
+            AbstractInsnNode player = equip == null ? null : prevReal(equip);
+            AbstractInsnNode self = player == null ? null : prevReal(player);
+            AbstractInsnNode jump = self == null ? null : prevReal(self);
+            AbstractInsnNode call = jump == null ? null : prevReal(jump);
+            if (swing != null && swing.getOpcode() == Opcodes.FLOAD && equip != null && equip.getOpcode() == Opcodes.FLOAD
+                    && player != null && player.getOpcode() == Opcodes.ALOAD
+                    && self != null && self.getOpcode() == Opcodes.ALOAD && ((VarInsnNode) self).var == 0
+                    && jump != null && jump.getOpcode() == Opcodes.IFNE
+                    && call != null && call.getOpcode() == Opcodes.INVOKEVIRTUAL) {
+                MethodInsnNode c = (MethodInsnNode) call;
+                if ("()Z".equals(c.desc) && (INVISIBLE_MCP.equals(c.name) || INVISIBLE_SRG.equals(c.name))) {
+                    invisible = c;
+                    equipVar = ((VarInsnNode) equip).var;
+                    swingVar = ((VarInsnNode) swing).var;
+                }
+            }
+        }
+        if (itemReads != 1 || invisible == null) {
+            System.out.println("[S1mp1e/ASM] renderItemInFirstPerson CS2Knife sites not found (itemToRender null check: "
+                    + itemReads + ", renderPlayerArm calls: " + armCalls + ", isInvisible guard: " + (invisible != null)
+                    + ") — CS2Knife disabled");
+            return false;
+        }
+        m.instructions.insert(firstPush, new MethodInsnNode(Opcodes.INVOKESTATIC, HOOKS, "knifeFirstPerson", "()V", false));
+        m.instructions.insert(itemRead, new MethodInsnNode(Opcodes.INVOKESTATIC, HOOKS, "firstPersonItem",
+                "(" + ITEM_STACK_DESC + ")" + ITEM_STACK_DESC, false));
+        InsnList post = new InsnList();
+        post.add(new VarInsnNode(Opcodes.FLOAD, equipVar));
+        post.add(new VarInsnNode(Opcodes.FLOAD, swingVar));
+        post.add(new MethodInsnNode(Opcodes.INVOKESTATIC, HOOKS, "armHidden", "(ZFF)Z", false));
+        m.instructions.insert(invisible, post);
+        return true;
+    }
+
     // -----------------------------------------------------------------------
-    // 3) KeyBinding.isKeyDown / isPressed — "Block other zoom" key filters
+    // 3) KeyBinding.isKeyDown / isPressed — "Block other zoom" key filters;
+    //    isKeyDown also reports a ToggleSprint-latched sprint / sneak key held (keyHeld = filterHeld + the latch)
     // -----------------------------------------------------------------------
     private static byte[] patchKeyBinding(byte[] basic) {
         ClassNode cn = read(basic);
-        int held  = wrapReturns(find(cn, KB_HELD_MCP,  KB_HELD_SRG,  KB_BOOL_DESC), "filterHeld");
+        int held  = wrapReturns(find(cn, KB_HELD_MCP,  KB_HELD_SRG,  KB_BOOL_DESC), "keyHeld");
         int click = wrapReturns(find(cn, KB_PRESS_MCP, KB_PRESS_SRG, KB_BOOL_DESC), "filterClick");
         if (held == 0 && click == 0) {
             System.out.println("[S1mp1e/ASM] KeyBinding.isKeyDown/isPressed not found, skipping Block-other-zoom");
@@ -327,7 +647,133 @@ public final class CameraTransformer implements IClassTransformer {
         return rets.size();
     }
 
+    // -----------------------------------------------------------------------
+    // 5) EffectRenderer — Particles: every particle enters through addEffect,
+    //    crit / enchant emitters through emitParticleAtEntity
+    // -----------------------------------------------------------------------
+    private static byte[] patchParticles(byte[] basic) {
+        ClassNode cn = read(basic);
+        boolean add = spliceAddEffect(cn);
+        boolean emit = spliceEmitter(cn);
+        return add || emit ? write(cn) : basic;
+    }
+
+    /** At the head of {@code addEffect}: {@code effect = CameraHooks.particle(effect)}. The method opens with Forge's own
+     *  {@code if (effect == null) return;}, so a particle the hook drops (null) leaves through that vanilla guard: the
+     *  splice adds no branch and leaves the stack as it found it. Applied only when that guard really is the first thing
+     *  in the method (ALOAD 1; IFNONNULL) — without it a null would reach getFXLayer. @return true if patched. */
+    private static boolean spliceAddEffect(ClassNode cn) {
+        MethodNode m = find(cn, ADD_EFFECT_MCP, ADD_EFFECT_SRG, ADD_EFFECT_DESC);
+        if (m == null) {
+            System.out.println("[S1mp1e/ASM] EffectRenderer.addEffect not found, skipping Particles");
+            return false;
+        }
+        AbstractInsnNode first = firstReal(m);
+        AbstractInsnNode second = first == null ? null : nextReal(first);
+        boolean guarded = first != null && first.getOpcode() == Opcodes.ALOAD && ((VarInsnNode) first).var == 1
+                && second != null && second.getOpcode() == Opcodes.IFNONNULL;
+        if (!guarded) {
+            System.out.println("[S1mp1e/ASM] EffectRenderer.addEffect does not open with its null guard — Particles disabled");
+            return false;
+        }
+        InsnList head = new InsnList();
+        head.add(new VarInsnNode(Opcodes.ALOAD, 1));
+        head.add(new MethodInsnNode(Opcodes.INVOKESTATIC, HOOKS, "particle", "(" + FX_TYPE + ")" + FX_TYPE, false));
+        head.add(new VarInsnNode(Opcodes.ASTORE, 1));
+        m.instructions.insert(head);
+        particlesPatched = true;
+        System.out.println("[S1mp1e/ASM] patched EffectRenderer.addEffect (Particles, sites: 1)");
+        return true;
+    }
+
+    /** In {@code emitParticleAtEntity}, the single {@code particleEmitters.add(new EntityParticleEmitter(..))} becomes
+     *  {@link CameraHooks#addEmitter}{@code (list, emitter)}, which skips the add while Particles is set to None. The
+     *  same values go in (List, Object) and come out (Z, which vanilla pops), and no branch is added. @return true if
+     *  patched. */
+    private static boolean spliceEmitter(ClassNode cn) {
+        MethodNode m = find(cn, EMITTER_MCP, EMITTER_SRG, EMITTER_DESC);
+        if (m == null) {
+            System.out.println("[S1mp1e/ASM] EffectRenderer.emitParticleAtEntity not found, skipping Particles emitters");
+            return false;
+        }
+        List<MethodInsnNode> sites = new ArrayList<MethodInsnNode>();
+        for (AbstractInsnNode insn = m.instructions.getFirst(); insn != null; insn = insn.getNext()) {
+            if (insn.getOpcode() != Opcodes.INVOKEINTERFACE) continue;
+            MethodInsnNode call = (MethodInsnNode) insn;
+            if ("java/util/List".equals(call.owner) && "add".equals(call.name) && "(Ljava/lang/Object;)Z".equals(call.desc)) {
+                sites.add(call);
+            }
+        }
+        if (sites.size() != 1) {
+            System.out.println("[S1mp1e/ASM] emitParticleAtEntity List.add not found (sites: " + sites.size()
+                    + ") — Particles emitters unchanged");
+            return false;
+        }
+        m.instructions.set(sites.get(0), new MethodInsnNode(Opcodes.INVOKESTATIC, HOOKS, "addEmitter",
+                "(Ljava/util/List;Ljava/lang/Object;)Z", false));
+        System.out.println("[S1mp1e/ASM] patched EffectRenderer.emitParticleAtEntity (Particles emitters, sites: 1)");
+        return true;
+    }
+
+    // -----------------------------------------------------------------------
+    // 6) LayerCape — DragonWings: the cape stands down while the wings show
+    // -----------------------------------------------------------------------
+
+    /** In {@code LayerCape.doRenderLayer}, the {@code player.isWearing(CAPE)} test becomes
+     *  {@link CameraHooks#capeWorn}{@code (player, part)}, which answers false while DragonWings shows wings on that
+     *  player and asks vanilla otherwise. Receiver and argument are already on the stack, so this is an opcode/owner swap
+     *  with no branch; vanilla's own {@code return} then skips the cape. Expect 1 site. */
+    private static byte[] patchWingsCape(byte[] basic) {
+        ClassNode cn = read(basic);
+        MethodNode m = find(cn, CAPE_LAYER_MCP, CAPE_LAYER_SRG, CAPE_LAYER_DESC);
+        if (m == null) {
+            System.out.println("[S1mp1e/ASM] LayerCape.doRenderLayer not found, skipping DragonWings cape");
+            return basic;
+        }
+        List<MethodInsnNode> sites = new ArrayList<MethodInsnNode>();
+        for (AbstractInsnNode insn = m.instructions.getFirst(); insn != null; insn = insn.getNext()) {
+            if (insn.getOpcode() != Opcodes.INVOKEVIRTUAL) continue;
+            MethodInsnNode call = (MethodInsnNode) insn;
+            if (CLIENT_PLAYER.equals(call.owner) && WEARING_DESC.equals(call.desc)
+                    && (WEARING_MCP.equals(call.name) || WEARING_SRG.equals(call.name))) {
+                sites.add(call);
+            }
+        }
+        if (sites.size() != 1) {
+            System.out.println("[S1mp1e/ASM] LayerCape isWearing(CAPE) not found (sites: " + sites.size()
+                    + ") — DragonWings shows over the cape");
+            return basic;
+        }
+        m.instructions.set(sites.get(0), new MethodInsnNode(Opcodes.INVOKESTATIC, HOOKS, "capeWorn",
+                "(L" + CLIENT_PLAYER + ";Lnet/minecraft/entity/player/EnumPlayerModelParts;)Z", false));
+        wingsCapePatched = true;
+        System.out.println("[S1mp1e/ASM] patched LayerCape.doRenderLayer (DragonWings cape, sites: 1)");
+        return write(cn);
+    }
+
     // ---- helpers ----------------------------------------------------------
+
+    /** The first instruction of {@code m} that actually executes, skipping labels, line numbers and frames. */
+    private static AbstractInsnNode firstReal(MethodNode m) {
+        AbstractInsnNode c = m.instructions.getFirst();
+        while (c != null && (c.getType() == AbstractInsnNode.LABEL
+                          || c.getType() == AbstractInsnNode.LINE
+                          || c.getType() == AbstractInsnNode.FRAME)) {
+            c = c.getNext();
+        }
+        return c;
+    }
+
+    /** The previous instruction that actually executes, skipping labels, line numbers and frames. */
+    private static AbstractInsnNode prevReal(AbstractInsnNode n) {
+        AbstractInsnNode c = n.getPrevious();
+        while (c != null && (c.getType() == AbstractInsnNode.LABEL
+                          || c.getType() == AbstractInsnNode.LINE
+                          || c.getType() == AbstractInsnNode.FRAME)) {
+            c = c.getPrevious();
+        }
+        return c;
+    }
 
     /** The next instruction that actually executes, skipping labels, line numbers and frames. */
     private static AbstractInsnNode nextReal(AbstractInsnNode n) {

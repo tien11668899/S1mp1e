@@ -122,6 +122,12 @@ public final class DevShot {
     private static boolean freelookMode;
     private static int flStage;
     private static long flT0;
+    // MBLUR mode (S1MP1E_SHOT_MODE=mblur), ported from 26.3: MotionBlur off / on while the camera turns, settle,
+    // teleport, cost.
+    private static final int P_MBLUR = 160;
+    // CAPE / CARD modes (S1MP1E_SHOT_MODE=cape, card, capecard), ported from 26.3: the glass cape and the target card
+    private static final int P_CAPE = 170, P_CARD = 171;
+    private static boolean mblurMode;
     private static int wgStage, mmStage;
     private static long wgT0, mmT0;
     private static net.minecraft.client.network.OtherClientPlayerEntity[] mmFakes;
@@ -209,6 +215,10 @@ public final class DevShot {
                 wingsMode = "wings".equals(mode);
                 minimapMode = "minimap".equals(mode);
                 freelookMode = "freelook".equals(mode);
+                mblurMode = "mblur".equals(mode);
+                capeCardMode = "capecard".equals(mode);
+                capeMode = "cape".equals(mode) || capeCardMode;
+                cardMode = "card".equals(mode);
                 visitMode = "visit".equals(mode);
                 dumpMode = "dump".equals(mode);
                 shotWorld = System.getenv("S1MP1E_SHOT_WORLD");
@@ -287,6 +297,9 @@ public final class DevShot {
                 case P_WINGS:              stepWings(client);                    break;
                 case P_MINIMAP:            stepMinimap(client);                  break;
                 case P_FREELOOK:           stepFreelook(client);                 break;
+                case P_MBLUR:              stepMblur(client);                    break;
+                case P_CAPE:               stepCape(client);                     break;
+                case P_CARD:               stepCard(client);                     break;
                 case P_VISIT:              stepVisit(client);                    break;
                 case P_DUMP:               stepDump(client);                     break;
                 case P_STOP:               stepStop(client);                     break;
@@ -580,6 +593,11 @@ public final class DevShot {
     // ---- step 4: world load, settle, loadout, shot ------------------------
 
     private static void stepWaitWorld(MinecraftClient client) {
+        // an unfocused test window must not stop on the pause menu at world join
+        try { client.options.pauseOnLostFocus = false; } catch (Throwable ignored) {}
+        if (client.world != null && client.player != null && client.currentScreen instanceof net.minecraft.client.gui.screen.GameMenuScreen) {
+            try { client.setScreen(null); } catch (Throwable ignored) {}
+        }
         // Intro mode: while the real world-entry LevelLoadingScreen is up (it carries the MODE_LOOP loop under the
         // glass mixin), grab a ~20 fps strip so the seamless loop can be judged frame by frame.
         if (introWorld && client.currentScreen instanceof net.minecraft.client.gui.screen.world.LevelLoadingScreen) {
@@ -613,6 +631,9 @@ public final class DevShot {
         if (wingsMode) { frames = 0; phase = P_WINGS; return; }
         if (minimapMode) { frames = 0; phase = P_MINIMAP; return; }
         if (freelookMode) { frames = 0; phase = P_FREELOOK; return; }
+        if (mblurMode) { frames = 0; phase = P_MBLUR; return; }
+        if (capeMode) { frames = 0; phase = P_CAPE; return; }
+        if (cardMode) { frames = 0; phase = P_CARD; return; }
         frames = 0; phase = P_WORLD;
     }
 
@@ -1047,6 +1068,82 @@ public final class DevShot {
 
     private static void wgNext(long now, int stage) { wgStage = stage; wgT0 = now; }
 
+    private static int mbStage;
+    private static long mbT0, mbLastNs, mbSumNs;
+    private static int mbCount;
+    private static float mbYaw;
+    private static double mbOffMs;
+    private static Integer mbOldFps;
+    private static Boolean mbOldVsync;
+
+    /**
+     * Shots: still / turning with the blur off, turning at strength 0.5 and 0.9 (the HUD must stay sharp), still again
+     * at 0.9 (must match the still-off shot: no trail left behind), and two frames after a 40-block teleport (no smear).
+     * Then the cost: mean frame time while turning, blur off vs on, with the frame cap and vsync lifted (both restored).
+     */
+    private static void stepMblur(MinecraftClient client) {
+        final ClientPlayerEntity player = client.player;
+        Module m = ModuleManager.byName("MotionBlur");
+        Setting strength = m == null ? null : m.setting("Blur strength");
+        if (player == null || m == null || strength == null) { phase = P_STOP; return; }
+        try { client.getToastManager().clear(); } catch (Throwable ignored) {}
+        try { if (client.currentScreen instanceof net.minecraft.client.gui.screen.GameMenuScreen) client.setScreen(null); } catch (Throwable ignored) {}
+        long now = System.nanoTime();
+        if (frames++ == 0) {
+            mbStage = 0;
+            mbT0 = now;
+            mbYaw = 0.0F;
+            try { client.options.pauseOnLostFocus = false; } catch (Throwable ignored) {}
+            m.setEnabled(false);
+            strength.doubleValue = 0.5D;
+            devCmd(client, "gamemode creative");
+            devCmd(client, "time set noon");
+            devCmd(client, "tp @s ~ ~ ~ 0 10");
+            return;
+        }
+        boolean turning = mbStage == 1 || mbStage == 2 || mbStage == 3 || mbStage == 6 || mbStage == 7;
+        if (turning) {
+            mbYaw += 4.0F;   // per frame: a fast flick at any frame rate
+            player.setYaw(mbYaw);
+            player.prevYaw = mbYaw;
+        }
+        if (mbStage == 6 || mbStage == 7) {   // cost: frame time after a 0.5 s warm-up
+            if ((now - mbT0) > 500_000_000L && mbLastNs != 0L) { mbSumNs += now - mbLastNs; mbCount++; }
+            mbLastNs = now;
+        }
+        double secs = (now - mbT0) / 1e9;
+        switch (mbStage) {
+            case 0 -> { if (secs > 3.0) { capture(client, "mb-01-still-off.png"); mbNext(now, 1); } }
+            case 1 -> { if (secs > 0.5) { capture(client, "mb-02-turn-off.png"); mbNext(now, 2); m.setEnabled(true); } }
+            case 2 -> { if (secs > 0.5) { capture(client, "mb-03-turn-on-50.png"); mbNext(now, 3); strength.doubleValue = 0.9D; } }
+            case 3 -> { if (secs > 0.5) { capture(client, "mb-04-turn-on-90.png"); mbNext(now, 4); } }
+            case 4 -> { if (secs > 1.5) { capture(client, "mb-05-still-on-90.png"); mbNext(now, 5); devCmd(client, "tp @s ~40 ~ ~"); } }
+            case 5 -> { if (secs > 0.12) { capture(client, "mb-06-after-teleport.png"); mbNext(now, 6);
+                        strength.doubleValue = 0.5D; m.setEnabled(false);
+                        try {
+                            mbOldFps = client.options.getMaxFps().getValue();
+                            mbOldVsync = client.options.getEnableVsync().getValue();
+                            client.options.getMaxFps().setValue(260);   // 260 = unlimited
+                            client.options.getEnableVsync().setValue(false);
+                        } catch (Throwable t) { skip("mblur frame cap", t); } } }
+            case 6 -> { if (secs > 3.5) { mbOffMs = mbCount == 0 ? 0.0D : mbSumNs / 1e6 / mbCount; mbNext(now, 7); m.setEnabled(true); } }
+            case 7 -> { if (secs > 3.5) {
+                        double onMs = mbCount == 0 ? 0.0D : mbSumNs / 1e6 / mbCount;
+                        System.out.println(String.format(java.util.Locale.ROOT,
+                                "[S1mp1e][DevShot] mblur frame ms off=%.3f on=%.3f (fps %.0f -> %.0f, cost %.3f ms)",
+                                mbOffMs, onMs, mbOffMs > 0 ? 1000.0 / mbOffMs : 0.0, onMs > 0 ? 1000.0 / onMs : 0.0, onMs - mbOffMs));
+                        m.setEnabled(false);
+                        try {
+                            if (mbOldFps != null) client.options.getMaxFps().setValue(mbOldFps);
+                            if (mbOldVsync != null) client.options.getEnableVsync().setValue(mbOldVsync);
+                        } catch (Throwable t) { skip("mblur frame cap restore", t); }
+                        mbNext(now, 8); } }
+            default -> { if (secs > 0.5) phase = P_STOP; }
+        }
+    }
+
+    private static void mbNext(long now, int stage) { mbStage = stage; mbT0 = now; mbLastNs = 0L; mbSumNs = 0L; mbCount = 0; }
+
     /**
      * docs/MINIMAP_SPEC.md acceptance sweep on a normal-terrain world: orientation check with coloured wool (red east,
      * blue north, then lime south placed AFTER the map is drawn = the block-update path), both shapes and orientations,
@@ -1459,6 +1556,182 @@ public final class DevShot {
     }
 
     /** Capture the current framebuffer to {@code outDir/name}, overwriting. */
+    // ---- glass cape (S1MP1E_SHOT_MODE=cape): GlassCape on, third person: idle from behind, walking, a 20-block fall,
+    //      landed, the mouse turning, jumping, front, sneaking, module off, with a per-frame trace of the drawn chain
+    //      (cape-trace.csv). A bright wall ahead gives the glass something to bend past the body.
+    private static boolean capeMode, capeCardMode;
+    private static int cpStage;
+    private static long cpT0;
+    private static int cpBurst;
+
+    private static void stepCape(MinecraftClient client) {
+        final net.minecraft.client.network.ClientPlayerEntity player = client.player;
+        Module cape = ModuleManager.byName("GlassCape");
+        if (player == null || client.inGameHud == null || cape == null) { frames = 0; phase = P_STOP; return; }
+        try { client.getToastManager().clear(); } catch (Throwable ignored) {}
+        try { if (client.currentScreen instanceof net.minecraft.client.gui.screen.GameMenuScreen) client.setScreen(null); } catch (Throwable ignored) {}
+        long now = System.nanoTime();
+        if (frames++ == 0) {
+            cpStage = 0;
+            cpT0 = now;
+            try { client.options.pauseOnLostFocus = false; } catch (Throwable ignored) {}
+            Module wings = ModuleManager.byName("DragonWings");
+            if (wings != null) wings.setEnabled(false);
+            cape.setEnabled(true);
+            pcmd(client, "gamemode creative");
+            pcmd(client, "time set noon");
+            pcmd(client, "weather clear");
+            pcmd(client, "clear @s");   // the throwaway devshot world: nothing hiding the back
+            pcmd(client, "tp @s ~ ~ ~ 0 12");
+            // facing +Z after the tp: +X is to the left
+            pcmd(client, "fill ~-4 ~ ~6 ~4 ~4 ~6 minecraft:white_concrete");
+            pcmd(client, "fill ~-4 ~ ~6 ~-2 ~4 ~6 minecraft:light_blue_concrete");
+            pcmd(client, "fill ~2 ~ ~6 ~4 ~4 ~6 minecraft:orange_concrete");
+            pcmd(client, "fill ~-1 ~2 ~6 ~1 ~4 ~6 minecraft:magenta_concrete");
+            client.options.setPerspective(net.minecraft.client.option.Perspective.THIRD_PERSON_BACK);
+            cpOpenTrace();
+            return;
+        }
+        double secs = (now - cpT0) / 1e9;
+        double fdt = cpLastNanos == 0L ? 0.0 : (now - cpLastNanos) / 1e9;
+        cpLastNanos = now;
+        switch (cpStage) {
+            case 0 -> { if (secs > 3.5) { capture(client, "cape-01-back-idle.png"); cpNext(now, 1);
+                        pcmd(client, "tp @s ~ ~ ~-5"); } }   // back up (re-hangs the cape): room to walk toward the wall
+            case 1 -> { if (secs > 0.6) { cpNext(now, 2); cpTag("walk"); client.options.forwardKey.setPressed(true); } }
+            case 2 -> { if (secs > 1.3) { capture(client, "cape-02-walking.png"); cpNext(now, 3); cpTag("stop");
+                        client.options.forwardKey.setPressed(false); } }
+            case 3 -> { if (secs > 0.8) { cpNext(now, 4); cpTag("fall"); pcmd(client, "tp @s ~ ~20 ~"); } }
+            case 4 -> { if (secs > 1.0 && cpBurst == 0) { capture(client, "cape-03-falling.png"); cpBurst = 1; }
+                        if (secs > 0.5 && player.isOnGround()) { cpBurst = 0; cpNext(now, 5); cpTag("landed"); } }
+            // after landing: three shots at least 40 ms apart by the frame clock
+            case 5 -> { if (secs > 1.5 && cpBurst < 3 && now - cpLastShot > 40_000_000L) {
+                            capture(client, "cape-04-landed-" + cpBurst + ".png"); cpBurst++; cpLastShot = now; }
+                        if (secs > 2.5) { cpBurst = 0; cpNext(now, 6); cpTag("turn"); } }
+            case 6 -> { player.changeLookDirection(180.0 * fdt / 0.15, 0.0);   // the mouse turning 180°/s
+                        if (secs > 1.0) { cpNext(now, 7); cpTag("idle2"); } }
+            case 7 -> { if (secs > 1.0) { cpNext(now, 8); cpTag("jump"); client.options.jumpKey.setPressed(true); } }
+            case 8 -> { if (secs > 1.5) { cpNext(now, 9); cpTag("idle3"); client.options.jumpKey.setPressed(false); } }
+            case 9 -> { if (secs > 1.5) { capture(client, "cape-05-rest.png"); cpNext(now, 10); cpTag("front");
+                        client.options.setPerspective(net.minecraft.client.option.Perspective.THIRD_PERSON_FRONT); } }
+            case 10 -> { if (secs > 1.0) { capture(client, "cape-06-front.png"); cpNext(now, 11); cpTag("sneak");
+                        client.options.setPerspective(net.minecraft.client.option.Perspective.THIRD_PERSON_BACK);
+                        client.options.sneakKey.setPressed(true); } }
+            case 11 -> { if (secs > 1.2) { capture(client, "cape-07-sneak.png"); cpNext(now, 12); cpTag("off");
+                        client.options.sneakKey.setPressed(false); cape.setEnabled(false); } }
+            case 12 -> { if (secs > 0.8) { capture(client, "cape-08-module-off.png"); cpNext(now, 13);
+                        client.options.setPerspective(net.minecraft.client.option.Perspective.FIRST_PERSON); cpCloseTrace(); } }
+            // capecard: the card scene 40 blocks away, then the card steps (one launch for both features)
+            case 13 -> { if (secs > 0.5) { if (capeCardMode) { pcmd(client, "tp @s ~40 ~ ~ 0 0"); cpNext(now, 14); } else { frames = 0; phase = P_STOP; } } }
+            default -> { if (secs > 0.6) { frames = 0; phase = P_CARD; } }
+        }
+    }
+
+    private static void cpNext(long now, int stage) { cpStage = stage; cpT0 = now; }
+
+    private static long cpLastNanos, cpLastShot;
+    private static java.io.PrintWriter cpTrace;
+
+    /** Per-frame cloth trace for the cape test: GlassCape writes each frame's chain to cape-trace.csv. */
+    private static void cpOpenTrace() {
+        try {
+            cpTrace = new java.io.PrintWriter(new java.io.BufferedWriter(new java.io.FileWriter(new File(outDir, "cape-trace.csv"))));
+            dev.s1mp1e.client.cape.GlassCape.traceTo(cpTrace);
+            cpTag("idle");
+        } catch (Throwable t) {
+            System.out.println("[S1mp1e][DevShot] cape trace unavailable: " + t);
+        }
+    }
+
+    private static void cpTag(String tag) { dev.s1mp1e.client.cape.GlassCape.traceTag(tag); }
+
+    private static void cpCloseTrace() {
+        dev.s1mp1e.client.cape.GlassCape.traceTo(null);
+        if (cpTrace != null) cpTrace.close();
+        cpTrace = null;
+    }
+
+    // ---- target card (S1MP1E_SHOT_MODE=card): the crosshair on stone (empty hand, then a pickaxe), on half-grown
+    //      wheat, on a cow, on another player (a client-only fake), then on the sky (the card fades out) ----
+    private static boolean cardMode;
+    private static int tcStage;
+    private static long tcT0;
+    private static net.minecraft.client.network.OtherClientPlayerEntity tcFake;
+    private static boolean tcShot, tcShot2;
+    private static net.minecraft.util.math.BlockPos tcBase;
+
+    private static void stepCard(MinecraftClient client) {
+        final net.minecraft.client.network.ClientPlayerEntity player = client.player;
+        Module card = ModuleManager.byName("TargetCard");
+        if (player == null || client.inGameHud == null || card == null) { frames = 0; phase = P_STOP; return; }
+        try { client.getToastManager().clear(); } catch (Throwable ignored) {}
+        try { if (client.currentScreen instanceof net.minecraft.client.gui.screen.GameMenuScreen) client.setScreen(null); } catch (Throwable ignored) {}
+        long now = System.nanoTime();
+        if (frames++ == 0) {
+            tcStage = 0;
+            tcT0 = now;
+            try { client.options.pauseOnLostFocus = false; } catch (Throwable ignored) {}
+            card.setEnabled(true);
+            pcmd(client, "gamemode creative");
+            pcmd(client, "time set noon");
+            pcmd(client, "weather clear");
+            pcmd(client, "clear @s");
+            tcBase = player.getBlockPos();
+            int x = tcBase.getX(), y = tcBase.getY(), z = tcBase.getZ();
+            pcmd(client, String.format(java.util.Locale.ROOT, "setblock %d %d %d minecraft:stone", x, y, z + 2));
+            pcmd(client, String.format(java.util.Locale.ROOT, "setblock %d %d %d minecraft:farmland", x + 3, y - 1, z + 2));
+            pcmd(client, String.format(java.util.Locale.ROOT, "setblock %d %d %d minecraft:wheat[age=4]", x + 3, y, z + 2));
+            pcmd(client, String.format(java.util.Locale.ROOT, "summon minecraft:cow %.1f %d %.1f {NoAI:1b,Rotation:[90f,0f]}", x - 2.5, y, z + 3.5));
+            tcAim(client, x + 0.5, y + 0.5, z + 2.5);   // the stone
+            return;
+        }
+        double secs = (now - tcT0) / 1e9;
+        int x = tcBase.getX(), y = tcBase.getY(), z = tcBase.getZ();
+        switch (tcStage) {
+            case 0 -> { if (secs > 3.0) { capture(client, "card-01-stone-hand.png"); tcNext(now, 1);
+                        pcmd(client, "item replace entity @s weapon.mainhand with minecraft:diamond_pickaxe"); } }
+            case 1 -> { if (secs > 0.8) { capture(client, "card-02-stone-pickaxe.png"); tcNext(now, 2);
+                        tcAim(client, x + 3.5, y + 0.25, z + 2.5); } }   // the wheat
+            case 2 -> { if (secs > 0.8) { capture(client, "card-03-wheat.png"); tcNext(now, 3);
+                        tcAim(client, x - 2.5, y + 0.75, z + 3.5); } }   // the cow
+            case 3 -> { if (secs > 0.8) { capture(client, "card-04-cow.png"); tcNext(now, 4);
+                        // another player (client-only, default skin), facing us, clear of the stone and the wheat
+                        net.minecraft.client.network.OtherClientPlayerEntity rp = mmFake(client, "S1mp1e_Test", 2.0, 4.0);
+                        if (rp != null) { rp.setYaw(180F); rp.prevYaw = 180F; rp.setHeadYaw(180F); rp.bodyYaw = 180F; rp.prevBodyYaw = 180F; }
+                        tcFake = rp;
+                        tcAim(client, x + 2.5, y + 1.2, z + 4.5); } }
+            // full health, then hurt to 13 (6.5 hearts): mid-glide and settled; then the crosshair leaves (the sky):
+            // the card stays 3 s, then fades
+            case 4 -> { if (secs > 0.8) { capture(client, "card-05-player.png"); tcNext(now, 5); } }
+            // the hurt comes well after that shot: writing a PNG stalls the next frame ~50 ms, and a capture copies the
+            // frame before it
+            case 5 -> { if (secs > 0.4) { if (tcFake != null) tcFake.setHealth(13F); tcNext(now, 6); tcShot = false; tcShot2 = false; } }
+            case 6 -> { if (!tcShot && secs > 0.04) { capture(client, "card-06-hurt-40ms.png"); tcShot = true; }
+                        if (!tcShot2 && secs > 0.12) { capture(client, "card-07-hurt-120ms.png"); tcShot2 = true; }
+                        if (secs > 0.7) { capture(client, "card-08-hurt.png"); tcNext(now, 7); tcShot = false;
+                            pcmd(client, String.format(java.util.Locale.ROOT, "tp @s %.1f %d %.1f 0 -40", x + 0.5, y, z + 0.5)); } }
+            case 7 -> { if (!tcShot && secs > 1.5) { capture(client, "card-09-left-1.5s.png"); tcShot = true; }
+                        if (secs > 3.6) { capture(client, "card-10-left-3.6s.png"); tcNext(now, 8); } }
+            default -> { if (secs > 0.3) { frames = 0; phase = P_STOP; } }
+        }
+    }
+
+    /** Stand on the base block's centre and look at a point (yaw 0 = +Z, pitch down positive). */
+    private static void tcAim(MinecraftClient client, double tx, double ty, double tz) {
+        double ex = tcBase.getX() + 0.5, ey = tcBase.getY() + 1.62, ez = tcBase.getZ() + 0.5;
+        double dx = tx - ex, dy = ty - ey, dz = tz - ez;
+        double yaw = Math.toDegrees(Math.atan2(-dx, dz));
+        double pitch = Math.toDegrees(-Math.atan2(dy, Math.sqrt(dx * dx + dz * dz)));
+        pcmd(client, String.format(java.util.Locale.ROOT, "tp @s %.3f %d %.3f %.2f %.2f", ex, tcBase.getY(), ez, yaw, pitch));
+    }
+
+    private static void tcNext(long now, int stage) { tcStage = stage; tcT0 = now; }
+
+    /** A command as the player, at the player (so @s and ~ mean the player), on the integrated server thread. */
+    private static void pcmd(MinecraftClient client, String cmd) {
+        serverCmd(client, "execute as @p at @s run " + cmd);
+    }
+
     static void capture(MinecraftClient client, String name) {
         NativeImage img = null;
         try {

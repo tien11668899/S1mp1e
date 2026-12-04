@@ -18,6 +18,8 @@ import java.awt.font.GlyphVector;
 import java.awt.image.BufferedImage;
 import java.io.InputStream;
 import java.nio.ByteBuffer;
+import java.nio.FloatBuffer;
+import java.nio.IntBuffer;
 import java.util.LinkedHashMap;
 import java.util.Map;
 
@@ -29,6 +31,13 @@ import java.util.Map;
  *
  * <p>If the OTF can't be loaded (missing / bad JRE), every method transparently falls
  * back to Minecraft's bitmap {@code FontRenderer}, so the GUI is never left textless.
+ *
+ * <p><b>Size tiers.</b> A run drawn magnified — a name tag up close, HUD text at a Scale above 1 — would stretch that
+ * GUI-scale raster several times and look soft. So {@link #run} measures, from the current matrices and viewport, how
+ * many window pixels one GUI px covers where the run starts, and when that is more than the raster has texels it draws
+ * the run from glyphs rasterised again at GUI scale × 2, × 4 or × 8 (the smallest tier at least the draw scale, the
+ * texel density capped at {@link #MAX_DENSITY} so one glyph stays a small texture), like 26.3's name-tag font tiers.
+ * Layout never changes: advances always come from the base glyphs.
  *
  * <p>All calls happen on the render thread inside {@code drawScreen}. GL discipline
  * mirrors the rest of {@link GlassWidgets}: front-facing quads (the GUI pass culls
@@ -73,9 +82,35 @@ public final class GlassFont {
     /** AA + fractional-metrics context, used to size each glyph to its real ink bounds. */
     private static final FontRenderContext FRC = new FontRenderContext(null, true, true);
 
+    /** Size tiers for magnified runs, as multiples of the GUI scale. */
+    private static final int[] TIERS = { 2, 4, 8 };
+    /** Most texels per GUI px a tier may use: a glyph is then rasterised at 9 × 18 = 162 px (a CJK one ≈ 170 × 170). */
+    private static final int MAX_DENSITY = 18;
+    /** Cap on cached tier glyphs (up to ~110 KB of texture each); evicted the same way as {@code cache}. */
+    private static final int MAX_TIER_GLYPHS = 384;
+    /** Texels per GUI px of each tier at the current GUI scale (set in {@link #rebuild}). */
+    private static final int[] tierDensity = new int[TIERS.length];
+    private static final Font[] tierFont = new Font[TIERS.length], tierFontFb = new Font[TIERS.length];
+    private static final Map<Integer, Glyph> tierCache =
+            new LinkedHashMap<Integer, Glyph>(128, 0.75f, true) {
+                @Override protected boolean removeEldestEntry(Map.Entry<Integer, Glyph> eldest) {
+                    if (size() <= MAX_TIER_GLYPHS) return false;
+                    Glyph g = eldest.getValue();
+                    if (g != null && g.tex != 0) {
+                        try { GlStateManager.deleteTexture(g.tex); } catch (Throwable ignored) {}
+                    }
+                    return true;
+                }
+            };
+    private static final FloatBuffer MODELVIEW = BufferUtils.createFloatBuffer(16);
+    private static final FloatBuffer PROJECTION = BufferUtils.createFloatBuffer(16);
+    private static final IntBuffer VIEWPORT = BufferUtils.createIntBuffer(16);
+    private static final float[] WIN = new float[2];
+
     /** One rasterised glyph. w/h = texture size (physical px); ix/iy = ink bounds relative to
-     *  the pen origin/baseline (physical px, iy negative = above baseline); advGui = pen advance. */
-    private static final class Glyph { int tex, w, h, ix, iy; float advGui; }
+     *  the pen origin/baseline (physical px, iy negative = above baseline); advGui = pen advance;
+     *  dens = texels per GUI px of its raster (the GUI scale, or a tier's density). */
+    private static final class Glyph { int tex, w, h, ix, iy; float advGui, dens; }
 
     private GlassFont() {}
 
@@ -113,6 +148,13 @@ public final class GlassFont {
         // texture binding is cleared alongside the GL delete.
         for (Glyph g : cache.values()) { try { GlStateManager.deleteTexture(g.tex); } catch (Throwable ignored) {} }
         cache.clear();
+        for (Glyph g : tierCache.values()) { try { GlStateManager.deleteTexture(g.tex); } catch (Throwable ignored) {} }
+        tierCache.clear();
+        for (int i = 0; i < TIERS.length; i++) {
+            tierDensity[i] = Math.min(MAX_DENSITY, sf * TIERS[i]);
+            tierFont[i] = null;     // derived on first use
+            tierFontFb[i] = null;
+        }
         scale = sf;
         float pts = GUI_H * sf;
         derived   = base.deriveFont(pts);
@@ -149,16 +191,86 @@ public final class GlassFont {
         FontMetrics gfm = useBase ? fm : fmFb;
         int adv = Math.max(1, gfm.charWidth(c));
 
+        gl = raster(c, f);
+        gl.advGui = adv / (float) scale;
+        gl.dens = scale;
+        cache.put(Character.valueOf(c), gl);
+        return gl;
+    }
+
+    /** {@code c} rasterised for size tier {@code t}; its advance is the base glyph's, so layout is unchanged. */
+    private static Glyph tierGlyph(char c, int t) {
+        Integer key = Integer.valueOf((t << 16) | c);
+        Glyph gl = tierCache.get(key);
+        if (gl != null) return gl;
+        Glyph baseGlyph = glyph(c);
+        if (tierFont[t] == null) {
+            tierFont[t] = base.deriveFont(GUI_H * tierDensity[t]);
+            tierFontFb[t] = fallback.deriveFont(GUI_H * tierDensity[t]);
+        }
+        gl = raster(c, derived.canDisplay(c) ? tierFont[t] : tierFontFb[t]);
+        gl.advGui = baseGlyph.advGui;
+        gl.dens = tierDensity[t];
+        tierCache.put(key, gl);
+        return gl;
+    }
+
+    /**
+     * The size tier for a run that starts at GUI-space (x, y) under the current modelview, projection and viewport:
+     * the window pixels one GUI px covers there, against the base raster's texels per GUI px (the GUI scale). -1 when
+     * the base raster is enough (GUI text, minified or barely magnified text, a point behind the eye).
+     */
+    private static int tierFor(float x, float y) {
+        try {
+            MODELVIEW.clear();
+            PROJECTION.clear();
+            VIEWPORT.clear();
+            GlStateManager.getFloat(GL11.GL_MODELVIEW_MATRIX, MODELVIEW);
+            GlStateManager.getFloat(GL11.GL_PROJECTION_MATRIX, PROJECTION);
+            GL11.glGetInteger(GL11.GL_VIEWPORT, VIEWPORT);
+            if (!project(x, y)) return -1;
+            float x0 = WIN[0], y0 = WIN[1];
+            if (!project(x + 1f, y)) return -1;
+            double along = Math.hypot(WIN[0] - x0, WIN[1] - y0);
+            if (!project(x, y + 1f)) return -1;
+            double down = Math.hypot(WIN[0] - x0, WIN[1] - y0);
+            double px = Math.max(along, down);   // window px per GUI px = texels per GUI px the run needs
+            if (!(px > scale * 1.05D)) return -1;
+            int pick = -1;
+            for (int i = 0; i < TIERS.length; i++) {
+                if (tierDensity[i] <= scale) continue;   // the cap leaves no gain at this GUI scale
+                pick = i;
+                if (tierDensity[i] >= px) break;         // the smallest tier at least the draw scale
+            }
+            return pick;
+        } catch (Throwable t) {
+            return -1;
+        }
+    }
+
+    /** Window coordinates of GUI-space (x, y, 0) into {@link #WIN}; false behind the eye. Matrices are column-major. */
+    private static boolean project(float x, float y) {
+        FloatBuffer m = MODELVIEW, p = PROJECTION;
+        float ex = m.get(0) * x + m.get(4) * y + m.get(12);
+        float ey = m.get(1) * x + m.get(5) * y + m.get(13);
+        float ez = m.get(2) * x + m.get(6) * y + m.get(14);
+        float ew = m.get(3) * x + m.get(7) * y + m.get(15);
+        float cx = p.get(0) * ex + p.get(4) * ey + p.get(8) * ez + p.get(12) * ew;
+        float cy = p.get(1) * ex + p.get(5) * ey + p.get(9) * ez + p.get(13) * ew;
+        float cw = p.get(3) * ex + p.get(7) * ey + p.get(11) * ez + p.get(15) * ew;
+        if (cw <= 1.0E-6F) return false;
+        WIN[0] = (cx / cw * 0.5F + 0.5F) * VIEWPORT.get(2);
+        WIN[1] = (cy / cw * 0.5F + 0.5F) * VIEWPORT.get(3);
+        return true;
+    }
+
+    /** {@code c} in {@code f}, rasterised into its own texture sized to its real ink box plus {@link #PAD}. */
+    private static Glyph raster(char c, Font f) {
         // Size the glyph texture to its ACTUAL rendered ink box (not the font's generic
         // ascent/descent), so descenders/tall glyphs are never clipped.
         Rectangle ink = f.createGlyphVector(FRC, String.valueOf(c)).getPixelBounds(FRC, 0f, 0f);
-        gl = new Glyph();
-        gl.advGui = adv / (float) scale;
-        if (ink.width <= 0 || ink.height <= 0) {   // blank glyph (space etc.) — advance only
-            gl.tex = 0; gl.w = 0; gl.h = 0; gl.ix = 0; gl.iy = 0;
-            cache.put(Character.valueOf(c), gl);
-            return gl;
-        }
+        Glyph gl = new Glyph();
+        if (ink.width <= 0 || ink.height <= 0) return gl;   // blank glyph (space etc.) — advance only
         int w = ink.width + PAD * 2;
         int h = ink.height + PAD * 2;
         BufferedImage img = new BufferedImage(w, h, BufferedImage.TYPE_INT_ARGB);
@@ -174,7 +286,6 @@ public final class GlassFont {
 
         gl.tex = upload(img, w, h);
         gl.w = w; gl.h = h; gl.ix = ink.x; gl.iy = ink.y;
-        cache.put(Character.valueOf(c), gl);
         return gl;
     }
 
@@ -187,6 +298,11 @@ public final class GlassFont {
         }
         buf.flip();
         int tex = GL11.glGenTextures();
+        // Force a real bind (as on the 1.8.9 Ornithe line). GL hands out a deleted texture's id again; if that texture
+        // was deleted behind GlStateManager's back while bound, its cache still says this id is bound, a plain
+        // bindTexture(tex) is a no-op, and the upload lands in whatever texture is really bound: the glyph stays empty
+        // and draws as a white box.
+        GlStateManager.bindTexture(0);
         GlStateManager.bindTexture(tex);
         GL11.glTexParameteri(GL11.GL_TEXTURE_2D, GL11.GL_TEXTURE_MIN_FILTER, GL11.GL_LINEAR);
         GL11.glTexParameteri(GL11.GL_TEXTURE_2D, GL11.GL_TEXTURE_MAG_FILTER, GL11.GL_LINEAR);
@@ -274,13 +390,15 @@ public final class GlassFont {
         GlStateManager.disableAlpha();
         GlStateManager.color(r, g, b, a);
 
+        int tier = tierFor(x, y);   // -1: the GUI-scale raster; else a sharper one for a magnified run
         float penX = x;
         for (int i = 0; i < s.length(); i++) {
-            Glyph gl = glyph(s.charAt(i));
+            Glyph gl = tier < 0 ? glyph(s.charAt(i)) : tierGlyph(s.charAt(i), tier);
             if (gl.tex != 0) {
-                // place the ink box by its real bounds relative to the pen/baseline
-                float qx0 = penX + (gl.ix - PAD) / sc, qy0 = baseY + (gl.iy - PAD) / sc;
-                float qx1 = qx0 + gl.w / sc, qy1 = qy0 + gl.h / sc;
+                // place the ink box by its real bounds relative to the pen/baseline, in its own raster's texels
+                float d = gl.dens;
+                float qx0 = penX + (gl.ix - PAD) / d, qy0 = baseY + (gl.iy - PAD) / d;
+                float qx1 = qx0 + gl.w / d, qy1 = qy0 + gl.h / d;
                 GlStateManager.bindTexture(gl.tex);
                 // front-facing (TL→BL→BR→TR) so the GUI's back-face cull keeps it
                 GL11.glBegin(GL11.GL_QUADS);

@@ -4,6 +4,7 @@ import com.mojang.blaze3d.pipeline.RenderPipeline;
 import com.mojang.blaze3d.vertex.VertexConsumer;
 import com.seagull.liquidglass.client.mixin.GuiGraphicsExtractorAccessor;
 import com.seagull.liquidglass.client.render.GlassPipeline;
+import com.seagull.liquidglass.client.render.LiquidRenderState;
 import com.seagull.liquidglass.client.render.RoundRectRenderState;
 import net.minecraft.client.gui.GuiGraphics;
 import net.minecraft.client.gui.navigation.ScreenRectangle;
@@ -152,6 +153,17 @@ public final class GlassWidgets {
         } else {
             roundRect(g, x0, y0, x1, y1, r, argb);
         }
+    }
+
+    /**
+     * The loading screens' liquid drop ({@link LiquidLoader}): two discs of radius {@code r}, {@code sep} either side of
+     * ({@code cx}, {@code cy}) along {@code angle}, joined by the shader's smooth-min neck, on a quad of half-size
+     * {@code half}. Nothing is drawn without the liquid pipeline: callers check {@link GlassPipeline#liquidUsable()}.
+     */
+    public static void liquid(GuiGraphics g, float cx, float cy, float half, float angle, float sep, float r, int argb) {
+        if (half <= 0f || ((argb >>> 24) & 0xFF) == 0) return;
+        if (!(GlassPipeline.ensureReady() && GlassPipeline.liquidUsable())) return;
+        add(g, new LiquidRenderState(GlassPipeline.liquid(), g.pose(), cx, cy, half, angle, sep, r, argb, scissor()));
     }
 
     /**

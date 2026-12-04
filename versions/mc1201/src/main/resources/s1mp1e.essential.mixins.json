@@ -18,6 +18,7 @@
     "EssGradientMixin",
     "EssTextShadowMixin",
     "EssFontShadowMixin",
+    "EssTextBoundsMixin",
     "EssShadowEffectMixin",
     "EssScissorMixin",
     "EssExtractorImplMixin",

@@ -25,7 +25,15 @@ public final class S1mp1eClient implements ClientModInitializer {
     public static void init() {
         if (initialized) return;
         initialized = true;
+        // 26.3 perf experiments, on the render (main) thread; both stay off unless their environment variable is set.
+        // Guarded here too: CoreIsolation links against JNA, which a stripped launcher might not ship.
+        try { dev.s1mp1e.o.client.perf.CoreIsolation.start(); } catch (Throwable t) { System.out.println("[S1mp1e] core isolation unavailable: " + t); }
+        try { dev.s1mp1e.o.client.perf.ThreadPriorities.start(); } catch (Throwable ignored) { }
         MinecraftForge.EVENT_BUS.register(new dev.s1mp1e.o.glass.hook.GlassHudHandler());
+        // NameTags "Refract": tags captured in the world pass are drawn as refracting glass right after the HUD grab
+        MinecraftForge.EVENT_BUS.register(new dev.s1mp1e.o.glass.hook.NameTagGlass());
+        // TNT fuse labels over lit TNT (projected at the TNT renderer, drawn in the HUD pass with the name tags)
+        MinecraftForge.EVENT_BUS.register(new dev.s1mp1e.o.glass.hook.TntCountdown());
         // 世界裡非容器畫面（暫停、選項）背後的模糊。在容器處理器之前註冊，容器保有自己的漸層。
         MinecraftForge.EVENT_BUS.register(new dev.s1mp1e.o.glass.hook.GlassMenuBlurHandler());
         MinecraftForge.EVENT_BUS.register(new dev.s1mp1e.o.glass.hook.GlassContainerHandler());

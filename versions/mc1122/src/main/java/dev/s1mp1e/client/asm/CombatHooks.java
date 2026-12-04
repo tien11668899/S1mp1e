@@ -1,7 +1,9 @@
 package dev.s1mp1e.client.asm;
 
+import dev.s1mp1e.client.module.DragonWingsModule;
 import dev.s1mp1e.client.module.NoHurtCamModule;
 import dev.s1mp1e.client.module.OldAnimationsModule;
+import dev.s1mp1e.client.module.ParticlesModule;
 import net.minecraft.client.entity.AbstractClientPlayer;
 import net.minecraft.client.renderer.GlStateManager;
 import net.minecraft.entity.EntityLivingBase;
@@ -179,5 +181,58 @@ public final class CombatHooks {
         GlStateManager.rotate((float) i * f1 * -20.0F, 0.0F, 0.0F, 1.0F);
         GlStateManager.rotate(f1 * -80.0F, 1.0F, 0.0F, 0.0F);
         GlStateManager.rotate((float) i * -45.0F, 0.0F, 1.0F, 0.0F);
+    }
+
+    // -----------------------------------------------------------------------
+    // 4) Particles: ParticleManager's queue adds (CombatTransformer redirects
+    //    the Queue.add in addEffect and in both emitParticleAtEntity here)
+    // -----------------------------------------------------------------------
+
+    /**
+     * Replaces {@code queue.add(particle)} inside {@code ParticleManager.addEffect}: the particle is queued unless
+     * {@link ParticlesModule#drop} drops it (a dropped particle is simply never added, so it costs nothing
+     * afterwards). Only the module query is guarded; the add itself behaves exactly like vanilla's. The caller pops
+     * the boolean.
+     */
+    @SuppressWarnings({"rawtypes", "unchecked"})
+    public static boolean addParticle(java.util.Queue queue, Object particle) {
+        boolean drop;
+        try {
+            drop = ParticlesModule.drop(false);
+        } catch (Throwable t) {
+            drop = false;   // never-throw: a failed query keeps the particle
+        }
+        return !drop && queue.add(particle);
+    }
+
+    /** As {@link #addParticle}, for {@code ParticleManager.emitParticleAtEntity} (crit / enchant / totem bursts). */
+    @SuppressWarnings({"rawtypes", "unchecked"})
+    public static boolean addEmitter(java.util.Queue queue, Object emitter) {
+        boolean drop;
+        try {
+            drop = ParticlesModule.drop(true);
+        } catch (Throwable t) {
+            drop = false;
+        }
+        return !drop && queue.add(emitter);
+    }
+
+    // -----------------------------------------------------------------------
+    // 5) DragonWings: LayerCape.doRenderLayer's isInvisible() test
+    // -----------------------------------------------------------------------
+
+    /**
+     * Replaces {@code player.isInvisible()} in the cape layer's head check ({@code hasPlayerInfo() && !isInvisible()
+     * && isWearing(CAPE) && getLocationCape() != null}): true also while the DragonWings module shows the wings on this
+     * player (the local player only), or the glass cape owns its back, so vanilla's own short-circuit skips the cape.
+     * Purely visual.
+     */
+    public static boolean capeHidden(AbstractClientPlayer player) {
+        if (player.isInvisible()) return true;   // vanilla's own answer, unguarded
+        try {
+            return DragonWingsModule.showsOn(player) || dev.s1mp1e.client.cape.GlassCape.replacesCapeOn(player);
+        } catch (Throwable t) {
+            return false;
+        }
     }
 }

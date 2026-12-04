@@ -184,9 +184,14 @@ final class DevShotScenes {
         if (has("sensprobe")) queueSens();
         if (has("p263")) queueP263();
         if (has("mmap")) queueMinimap();
+        if (has("mblur")) queueMblur();
         if (has("combat")) queueCombat();
         if (has("pack")) queuePack();
         if (has("pvp")) queuePvp();
+        if (has("cape") || has("card") || has("capecard")) {   // the glass cape and the target card (CapeCardShot)
+            add(new Scene() { public boolean step(Minecraft mc, int f) {
+                return CapeCardShot.step(mc, mode(), new java.io.File(System.getenv("S1MP1E_SHOT"))); } });
+        }
         add(new Scene() { public boolean step(Minecraft mc, int f) { mc.openScreen(null); return true; } });
         wait(5);
     }
@@ -390,6 +395,115 @@ final class DevShotScenes {
         log(new Act() { void run(Minecraft mc) {
             System.out.println("[S1mp1e][DevShot] mmap off: texture=" + dev.s1mp1e.o.minimap.MinimapData.hasTexture()
                     + " active=" + dev.s1mp1e.o.minimap.MinimapData.active); } });
+    }
+
+    // ---- mblur：動態模糊 ---------------------------------------------------------------------------------
+
+    /**
+     * {@code mblur}（mc263 {@code stepMblur} 的移植）：MotionBlur off / on while the camera turns, settle, teleport, cost.
+     * Shots: still / turning with the blur off, turning at strength 0.5 and 0.9 (the HUD must stay sharp), still again at
+     * 0.9 (must match the still-off shot: no trail left behind), and two frames after a 40-block teleport (no smear).
+     * Then the cost: mean frame time while turning, blur off vs on, with the frame cap and vsync lifted (both restored).
+     * The module's own on / strength are put back at the end. Log: {@code [DevShot] mblur ...}.
+     */
+    private static void queueMblur() {
+        add(new Scene() {
+            int stage, count, oldFps;
+            long t0, lastNs, sumNs;
+            float yaw;
+            double offMs, oldStrength;
+            boolean oldVsync, wasOn;
+
+            public boolean step(final Minecraft mc, int f) {
+                dev.s1mp1e.o.client.Module m = ModuleManager.byName("MotionBlur");
+                dev.s1mp1e.o.client.Setting strength = m == null ? null : m.setting("Blur strength");
+                if (mc.player == null || m == null || strength == null) {
+                    System.out.println("[S1mp1e][DevShot] mblur: no MotionBlur module");
+                    return true;
+                }
+                if (mc.screen != null) mc.openScreen(null);
+                long now = System.nanoTime();
+                if (f == 0) {
+                    t0 = now;
+                    yaw = 0f;
+                    wasOn = m.enabled;
+                    oldStrength = strength.doubleValue;
+                    mc.options.pauseOnUnfocus = false;
+                    m.setEnabled(false);
+                    strength.doubleValue = 0.5D;
+                    mc.player.yaw = 0f;
+                    mc.player.lastYaw = 0f;
+                    mc.player.pitch = 10f;
+                    mc.player.lastPitch = 10f;
+                    onServer(mc, new Runnable() { public void run() { try {
+                        mc.getServer().getPlayerManager().getAll().get(0)
+                          .setGameMode(net.minecraft.world.WorldSettings.GameMode.CREATIVE);
+                        mc.getServer().getWorld(0).setTimeOfDay(6000L);
+                    } catch (Throwable t) { System.out.println("[S1mp1e][DevShot] mblur setup: " + t); } } });
+                    return false;
+                }
+                boolean turning = stage == 1 || stage == 2 || stage == 3 || stage == 6 || stage == 7;
+                if (turning) {
+                    yaw += 4f;   // per frame: a fast flick at any frame rate
+                    mc.player.yaw = yaw;
+                    mc.player.lastYaw = yaw;
+                }
+                if (stage == 6 || stage == 7) {   // cost: frame time after a 0.5 s warm-up
+                    if (now - t0 > 500_000_000L && lastNs != 0L) { sumNs += now - lastNs; count++; }
+                    lastNs = now;
+                }
+                double secs = (now - t0) / 1e9;
+                switch (stage) {
+                    case 0: if (secs > 3.0) { capture(mc, "mb-01-still-off.png"); next(now, 1); } break;
+                    case 1: if (secs > 0.5) { capture(mc, "mb-02-turn-off.png"); next(now, 2); m.setEnabled(true); } break;
+                    case 2: if (secs > 0.5) { capture(mc, "mb-03-turn-on-50.png"); next(now, 3); strength.doubleValue = 0.9D; } break;
+                    case 3: if (secs > 0.5) { capture(mc, "mb-04-turn-on-90.png"); next(now, 4); } break;
+                    case 4: if (secs > 1.5) {
+                        capture(mc, "mb-05-still-on-90.png");
+                        next(now, 5);
+                        onServer(mc, new Runnable() { public void run() { try {
+                            net.minecraft.server.entity.living.player.ServerPlayerEntity sp =
+                                    mc.getServer().getPlayerManager().getAll().get(0);
+                            sp.networkHandler.teleport(sp.x + 40.0, sp.y, sp.z, sp.yaw, sp.pitch);
+                        } catch (Throwable t) { System.out.println("[S1mp1e][DevShot] mblur teleport: " + t); } } });
+                    } break;
+                    case 5: if (secs > 0.12) {
+                        capture(mc, "mb-06-after-teleport.png");
+                        next(now, 6);
+                        strength.doubleValue = 0.5D;
+                        m.setEnabled(false);
+                        oldFps = mc.options.fpsLimit;
+                        oldVsync = mc.options.vsync;
+                        mc.options.fpsLimit = 260;   // 260 = unlimited
+                        mc.options.vsync = false;
+                        try { org.lwjgl.opengl.Display.setVSyncEnabled(false); } catch (Throwable ignored) {}
+                    } break;
+                    case 6: if (secs > 3.5) {
+                        offMs = count == 0 ? 0.0 : sumNs / 1e6 / count;
+                        next(now, 7);
+                        m.setEnabled(true);
+                    } break;
+                    case 7: if (secs > 3.5) {
+                        double onMs = count == 0 ? 0.0 : sumNs / 1e6 / count;
+                        System.out.println(String.format(java.util.Locale.ROOT,
+                                "[S1mp1e][DevShot] mblur frame ms off=%.3f on=%.3f (fps %.0f -> %.0f, cost %.3f ms; focused=%b)",
+                                offMs, onMs, offMs > 0 ? 1000.0 / offMs : 0.0, onMs > 0 ? 1000.0 / onMs : 0.0, onMs - offMs,
+                                org.lwjgl.opengl.Display.isActive()));
+                        m.setEnabled(false);
+                        mc.options.fpsLimit = oldFps;
+                        mc.options.vsync = oldVsync;
+                        try { org.lwjgl.opengl.Display.setVSyncEnabled(oldVsync); } catch (Throwable ignored) {}
+                        strength.doubleValue = oldStrength;
+                        m.setEnabled(wasOn);
+                        next(now, 8);
+                    } break;
+                    default: return secs > 0.5;
+                }
+                return false;
+            }
+
+            private void next(long now, int s) { stage = s; t0 = now; lastNs = 0L; sumNs = 0L; count = 0; }
+        });
     }
 
     // ---- combat：1.8.9 戰鬥與流暢度 ------------------------------------------------------------------------

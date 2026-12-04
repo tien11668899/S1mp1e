@@ -134,6 +134,8 @@ public final class S1mp1eClient implements ClientModInitializer {
 
         // Build modules + load saved config (guarded internally; never throws).
         try { ModuleManager.init(); } catch (Throwable t) { System.out.println("[S1mp1e] module init failed: " + t); }
+        // 26.3 performance experiment (dev.s1mp1e.client.perf), off unless S1MP1E_BG_PRIORITY=1; never throws.
+        dev.s1mp1e.client.perf.ThreadPriorities.start();
 
         // HUD modules paint here, once per frame. Each module guards itself (F1 /
         // no player), and a throw in one is swallowed so it never kills the HUD pass.
@@ -151,6 +153,11 @@ public final class S1mp1eClient implements ClientModInitializer {
             HudRenderCallback.EVENT.register((matrices, tickDelta) -> {
                 MinecraftClient c = MinecraftClient.getInstance();
                 if (c.player == null) return;
+                // Glass name-tag plates (NameTags, Glass mode): captured + cancelled in world space, drawn here first so
+                // the module HUD stays on top of them.
+                try { dev.s1mp1e.client.gui.NameTagGlass.render(matrices); } catch (Throwable ignored) {}
+                // TNT fuse labels: the same world-space glass, the same layer
+                try { dev.s1mp1e.client.gui.TntCountdown.render(matrices); } catch (Throwable ignored) {}
                 for (Module m : ModuleManager.all()) {
                     if (!(m instanceof HudRenderer)) continue;
                     float vis = HudFade.visibility(m, m.enabled);
@@ -199,6 +206,18 @@ public final class S1mp1eClient implements ClientModInitializer {
             });
         } catch (Throwable t) {
             System.out.println("[S1mp1e] menu-key poll registration failed: " + t);
+        }
+
+        // Module ticks at the end of every client tick (ToggleSprint, Freelook, Minimap). Guarded like the poll above.
+        try {
+            ClientTickEvents.END_CLIENT_TICK.register(client -> {
+                try { dev.s1mp1e.client.module.ToggleSprintModule.tick(); } catch (Throwable ignored) {}
+                try { dev.s1mp1e.client.module.FreelookModule.tick(); } catch (Throwable ignored) {}
+                try { dev.s1mp1e.client.module.MinimapModule.tick(); } catch (Throwable ignored) {}
+                try { dev.s1mp1e.client.knife.KnifeRenderer.tickEquipState(); } catch (Throwable ignored) {}
+            });
+        } catch (Throwable t) {
+            System.out.println("[S1mp1e] module tick registration failed: " + t);
         }
     }
 }

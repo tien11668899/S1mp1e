@@ -29,5 +29,5 @@
   "injectors": {
     "defaultRequire": 0
   },
-  "refmap": "s1mp1e-1.20.1-refmap.json"
+  "refmap": "s1mp1e-1.19.2-refmap.json"
 }

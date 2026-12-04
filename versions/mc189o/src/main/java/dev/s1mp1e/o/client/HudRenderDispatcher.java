@@ -68,7 +68,12 @@ public final class HudRenderDispatcher {
                     GlStateManager.translatef(-cx, -cy, 0f);
                 }
                 HudFade.alpha = vis;
-                ((HudRenderer) m).renderHud();
+                if (dev.s1mp1e.o.client.perf.GpuProfile.ON) dev.s1mp1e.o.client.perf.GpuProfile.pushOwn("hud:" + m.getClass().getSimpleName());
+                try {
+                    ((HudRenderer) m).renderHud();
+                } finally {
+                    if (dev.s1mp1e.o.client.perf.GpuProfile.ON) dev.s1mp1e.o.client.perf.GpuProfile.popOwn();
+                }
             } catch (Throwable t) {
                 // one bad module never breaks the HUD pass
             } finally {

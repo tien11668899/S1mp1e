@@ -1095,6 +1095,7 @@ public final class DevShot {
                 "net.minecraft.client.gui.recipebook.GuiRecipeBook",
                 "net.minecraft.client.gui.recipebook.GuiButtonRecipeTab",
                 "net.minecraft.client.gui.recipebook.GuiButtonRecipe",
+                "net.minecraft.client.gui.recipebook.RecipeBookPage",   // wave 3 recipe cascade
                 "net.minecraft.client.gui.GuiButtonToggle",
                 "net.minecraft.client.renderer.EntityRenderer",
                 "net.minecraft.client.renderer.entity.RenderLivingBase",
@@ -1173,6 +1174,10 @@ public final class DevShot {
             auditSite("GuiButtonRecipeTab.drawButton",   dev.s1mp1e.glass.asm.S1mp1eTransformer.recipeTabPatched,   fail);
             auditSite("GuiButtonRecipe.drawButton",      dev.s1mp1e.glass.asm.S1mp1eTransformer.recipeCellPatched,  fail);
             auditSite("GuiButtonToggle.drawButton",      dev.s1mp1e.glass.asm.S1mp1eTransformer.recipeTogglePatched, fail);
+            // wave 3: recipe-book slide + cascade
+            auditSite("GuiRecipeBook.render slide",      dev.s1mp1e.glass.asm.S1mp1eTransformer.recipeSlidePatched, fail);
+            auditSite("GuiButtonRecipe.drawButton cascade", dev.s1mp1e.glass.asm.S1mp1eTransformer.recipeCellScalePatched, fail);
+            auditSite("RecipeBookPage.updateButtonsForPage cascade", dev.s1mp1e.glass.asm.S1mp1eTransformer.recipeCascadePatched, fail);
             // BATCH B (G) HUD overlays
             auditSite("GuiNewChat.drawChat (G1)",        dev.s1mp1e.glass.asm.S1mp1eTransformer.chatPatched,       fail);
             auditSite("GuiChat.drawScreen input (G1)",   dev.s1mp1e.glass.asm.S1mp1eTransformer.chatInputPatched,  fail);

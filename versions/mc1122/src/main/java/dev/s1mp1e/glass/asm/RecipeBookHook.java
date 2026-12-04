@@ -1,6 +1,7 @@
 package dev.s1mp1e.glass.asm;
 
 import java.lang.reflect.Field;
+import java.util.ArrayList;
 import java.util.List;
 import java.util.WeakHashMap;
 
@@ -8,13 +9,20 @@ import dev.s1mp1e.glass.anim.Fade;
 import dev.s1mp1e.glass.anim.Spring;
 import dev.s1mp1e.glass.render.GlassProgram;
 import dev.s1mp1e.glass.render.GlassRenderer;
+import dev.s1mp1e.glass.render.GuiAmbient;
 import dev.s1mp1e.glass.render.PanelGhost;
+import dev.s1mp1e.glass.render.RecipeBookSlide;
+import dev.s1mp1e.glass.render.RecipeCascade;
 import dev.s1mp1e.glass.render.SceneCapture;
+import net.minecraft.client.Minecraft;
 import net.minecraft.client.gui.GuiButton;
 import net.minecraft.client.gui.GuiButtonToggle;
+import net.minecraft.client.gui.ScaledResolution;
 import net.minecraft.client.gui.recipebook.GuiButtonRecipe;
 import net.minecraft.client.gui.recipebook.GuiButtonRecipeTab;
 import net.minecraft.client.gui.recipebook.GuiRecipeBook;
+import net.minecraft.client.gui.recipebook.RecipeBookPage;
+import net.minecraft.client.renderer.GlStateManager;
 
 /**
  * Liquid glass for the recipe book — the 1.12.2 counterpart of mc1211/mc1201's
@@ -251,6 +259,199 @@ public final class RecipeBookHook {
             warn("recipe toggle", t);
         }
         vanilla(self, x, y, u, v, w, h);
+    }
+
+    // -----------------------------------------------------------------------
+    // (e) Recipe-book animation — 26.3's RecipeBookSlide / RecipeCascade on 1.12.2
+    //     (the inventory glide itself is RecipeBookGlideHandler, a Forge event)
+    // -----------------------------------------------------------------------
+
+    /** True while {@link #slideBegin} holds the translate + clip bracket open for the current book render. */
+    private static boolean slideOpen = false;
+
+    /**
+     * {@code GuiRecipeBook.render} HEAD: while the book slides, shift its whole render by
+     * {@link RecipeBookSlide#bookShift} (model-view: the glass, sprites, text and item models all follow it) and clip
+     * it at the inventory's animated left edge ({@link GuiAmbient}: the GL scissor, which the search field's own clip
+     * then stays inside). 1.12.2 draws the inventory's glass panel before the book and its slots and items after it,
+     * so only the part of the book that has cleared the inventory's edge shows — it slides out from behind it.
+     */
+    public static void slideBegin(GuiRecipeBook self) {
+        if (slideOpen) slideEnd();                      // a bracket left open by a render that threw
+        try {
+            if (!RecipeBookSlide.slides(self)) return;
+            int bookOpenX = bookX(self);
+            if (bookOpenX == Integer.MIN_VALUE) return;
+            float shift = RecipeBookSlide.bookShift(bookOpenX);
+            ScaledResolution sr = new ScaledResolution(Minecraft.getMinecraft());
+            GuiAmbient.clip(0f, 0f, Math.max(0, RecipeBookSlide.animatedX() + 1), sr.getScaledHeight());
+            GlStateManager.pushMatrix();
+            GlStateManager.translate(shift, 0f, 0f);
+            slideOpen = true;
+        } catch (Throwable t) {
+            GuiAmbient.clear();
+            warn("recipe book slide", t);
+        }
+    }
+
+    /**
+     * {@code GuiRecipeBook.render}, before every RETURN: close the bracket {@link #slideBegin} opened. No argument —
+     * the RETURN-side splices load no local (the 1.12.2 frames are liveness-trimmed there).
+     */
+    public static void slideEnd() {
+        if (!slideOpen) return;
+        slideOpen = false;
+        try {
+            GlStateManager.popMatrix();
+        } catch (Throwable ignored) {
+            // the clip below must still go
+        }
+        GuiAmbient.clear();
+    }
+
+    /** {@code GuiRecipeBook.render}'s {@code isVisible()} guard: keep drawing while the book slides shut. */
+    public static boolean visible(GuiRecipeBook self) {
+        if (self.isVisible()) return true;
+        try {
+            return RecipeBookSlide.closing(self);
+        } catch (Throwable t) {
+            return false;
+        }
+    }
+
+    /** The book was just opened: its glass fades in again, as it does the first time. */
+    public static void reopen(GuiRecipeBook self) {
+        Book b = BOOKS.get(self);
+        if (b != null) {
+            b.open.snap(0f);
+            b.open.to(1f);
+        }
+    }
+
+    /** True while {@link #cellBegin} pushed the cascade pose for the button being drawn. */
+    private static boolean cellPosed = false;
+
+    /**
+     * {@code GuiButtonRecipe.drawButton} HEAD — the cascade entrance ({@link RecipeCascade}). One model-view scale about
+     * the button centre grows the glass cell and the item icon together (vanilla's own "new recipe" bounce nests
+     * inside it). Returns false before the button's turn: the whole draw is skipped.
+     */
+    public static boolean cellBegin(GuiButtonRecipe self) {
+        cellPosed = false;
+        try {
+            float s = RecipeCascade.scale(self);
+            if (s < 0f) return false;                    // not born yet: draw nothing
+            if (s >= 1f) return true;                    // settled
+            float cx = self.x + self.width / 2f, cy = self.y + self.height / 2f;
+            GlStateManager.pushMatrix();
+            GlStateManager.translate(cx, cy, 0f);
+            GlStateManager.scale(s, s, 1f);
+            GlStateManager.translate(-cx, -cy, 0f);
+            cellPosed = true;
+        } catch (Throwable t) {
+            warn("recipe cascade cell", t);
+        }
+        return true;
+    }
+
+    /** {@code GuiButtonRecipe.drawButton}, before every RETURN: drop the cascade pose (no argument, see slideEnd). */
+    public static void cellEnd() {
+        if (!cellPosed) return;
+        cellPosed = false;
+        GlStateManager.popMatrix();
+    }
+
+    /** Last cascaded content per page: the page number + the identity of each visible button's RecipeList. */
+    private static final WeakHashMap<RecipeBookPage, Object[]> PAGE_SIG = new WeakHashMap<RecipeBookPage, Object[]>();
+
+    /**
+     * {@code RecipeBookPage.updateButtonsForPage}, before RETURN — the single place a page's content is (re)assigned:
+     * on opening, page turn, category switch, search, but also on craftability-only refreshes (inventory changes). The
+     * page's recipe identities are compared with the last cascade, so an unchanged page never re-animates. 1.12.2 fills
+     * the page in {@code initVisuals} BEFORE {@code toggleVisibility}, so a fill while the book is still closed is an
+     * opening: it always cascades, after most of the slide-out.
+     */
+    public static void cascade(RecipeBookPage page) {
+        try {
+            resolvePageFields();
+            if (fPageButtons == null || fPageCurrent == null) return;
+            Object o = fPageButtons.get(page);
+            if (!(o instanceof List)) return;
+            List<GuiButtonRecipe> shown = new ArrayList<GuiButtonRecipe>();
+            for (Object b : (List<?>) o) {
+                if (b instanceof GuiButtonRecipe && ((GuiButtonRecipe) b).visible) shown.add((GuiButtonRecipe) b);
+            }
+            Object[] sig = new Object[shown.size() + 1];
+            sig[0] = Integer.valueOf(fPageCurrent.getInt(page));
+            for (int i = 0; i < shown.size(); i++) sig[i + 1] = shown.get(i).getList();
+            boolean opening = !bookOpen();
+            if (!opening && sameSig(sig, PAGE_SIG.get(page))) return;
+            PAGE_SIG.put(page, sig);
+            RecipeCascade.schedule(shown,
+                    opening ? RecipeBookSlide.openingCascadeBase() : RecipeBookSlide.cascadeBase());
+        } catch (Throwable t) {
+            warn("recipe cascade", t);
+        }
+    }
+
+    private static boolean bookOpen() {
+        Minecraft mc = Minecraft.getMinecraft();
+        return mc.player != null && mc.player.getRecipeBook().isGuiOpen();
+    }
+
+    private static boolean sameSig(Object[] a, Object[] b) {
+        if (a == null || b == null || a.length != b.length) return false;
+        if (!a[0].equals(b[0])) return false;
+        for (int i = 1; i < a.length; i++) if (a[i] != b[i]) return false;
+        return true;
+    }
+
+    // GuiRecipeBook.xOffset / width and RecipeBookPage.buttons / currentPage are private: cached reflection, MCP name
+    // first (dev) then the 1.12.2 SRG name (production), verified in the snapshot_20180814 fields.csv.
+    private static Field fXOffset, fWidth, fPageButtons, fPageCurrent;
+    private static boolean slideFieldsResolved = false, pageFieldsResolved = false;
+
+    /** The book body's x exactly as {@code render} computes it: {@code (width - 147) / 2 - xOffset}. */
+    private static int bookX(GuiRecipeBook self) {
+        if (!slideFieldsResolved) {
+            slideFieldsResolved = true;
+            fXOffset = field(new String[] { "xOffset", "field_191903_n" });
+            fWidth   = field(new String[] { "width", "field_191904_o" });
+            if (fXOffset == null || fWidth == null) {
+                System.out.println("[S1mp1e] GuiRecipeBook.xOffset/width not found; recipe-book slide disabled");
+            }
+        }
+        if (fXOffset == null || fWidth == null) return Integer.MIN_VALUE;
+        try {
+            return (fWidth.getInt(self) - 147) / 2 - fXOffset.getInt(self);
+        } catch (Throwable t) {
+            return Integer.MIN_VALUE;
+        }
+    }
+
+    private static void resolvePageFields() {
+        if (pageFieldsResolved) return;
+        pageFieldsResolved = true;
+        fPageButtons = pageField("buttons", "field_193743_h");
+        fPageCurrent = pageField("currentPage", "field_193738_c");
+        if (fPageButtons == null || fPageCurrent == null) {
+            System.out.println("[S1mp1e] RecipeBookPage.buttons/currentPage not found; recipe cascade disabled");
+        }
+    }
+
+    private static Field pageField(String mcp, String srg) {
+        for (String n : new String[] { mcp, srg }) {
+            try {
+                Field f = RecipeBookPage.class.getDeclaredField(n);
+                f.setAccessible(true);
+                return f;
+            } catch (NoSuchFieldException ignored) {
+                // try the next candidate name
+            } catch (Throwable t) {
+                return null;
+            }
+        }
+        return null;
     }
 
     // ---- helpers ----------------------------------------------------------

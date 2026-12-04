@@ -16,6 +16,12 @@ import org.spongepowered.asm.mixin.injection.ModifyArg;
  * CURRENT GUI scale, making the atlas em == the on-screen em at whatever scale the player uses. {@code oversample}
  * scales both bake resolution and the {@code 1/oversample} display scale-back, so size/advances are unchanged.
  * Baked at font load → takes the scale on launch and any reload (F3+T).
+ *
+ * <p>The JSON {@code oversample} picks a multiple of that scale: {@code default.json}'s 2 means the GUI scale itself,
+ * and the name-tag fonts ({@code assets/s1mp1e/font/nametag_x2|x4|x8.json}, oversample 4 / 8 / 16) bake 2, 4 and 8
+ * times as many texels, for name tags drawn that much bigger than GUI text ({@link dev.s1mp1e.client.gui.NameTagFont}).
+ * Those tiers are clamped to 18 instead of 8, so a tall glyph (STB scales the font's ascent-to-descent to
+ * {@code size x oversample} = 12 x 18 = 216 px) still fits a 256x256 atlas page; a glyph that does not fit is drawn blank.
  */
 @Mixin(TrueTypeFontLoader.class)
 public class FontOversampleMixin {
@@ -35,6 +41,9 @@ public class FontOversampleMixin {
                 if (gs >= 1) os = gs;
             }
         } catch (Throwable ignored) {}
-        return os < 1 ? 1f : (os > 8 ? 8f : (float) os);
+        float tier = original > 2.0f ? original / 2.0f : 1.0f;      // default.json 2 -> x1; name-tag fonts 4/8/16 -> x2/x4/x8
+        float cap = tier > 1.0f ? 18f : 8f;
+        float v = os * tier;
+        return v < 1f ? 1f : (v > cap ? cap : v);
     }
 }

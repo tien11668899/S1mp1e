@@ -32,9 +32,11 @@ public abstract class BlockOutlineMixin {
             "Lnet/minecraft/client/renderer/LevelRenderer;renderHitOutline("
             + "Lcom/mojang/blaze3d/vertex/PoseStack;Lcom/mojang/blaze3d/vertex/VertexConsumer;"
             + "DDDLnet/minecraft/client/renderer/state/BlockOutlineRenderState;IF)V";
+    // 1.21.11 moved RenderType into net.minecraft.client.renderer.rendertype (javap: getBuffer at 45 = secondary
+    // outline, 84 = lines; renderHitOutline at 77 = secondary, 143 = main)
     private static final String GET_BUFFER =
             "Lnet/minecraft/client/renderer/MultiBufferSource$BufferSource;getBuffer("
-            + "Lnet/minecraft/client/renderer/RenderType;)Lcom/mojang/blaze3d/vertex/VertexConsumer;";
+            + "Lnet/minecraft/client/renderer/rendertype/RenderType;)Lcom/mojang/blaze3d/vertex/VertexConsumer;";
 
     @ModifyArg(method = "renderBlockOutline",
                at = @At(value = "INVOKE", target = HIT_OUTLINE, ordinal = 1), index = 6)

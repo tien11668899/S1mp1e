@@ -1,0 +1,361 @@
+package dev.s1mp1e.client.module;
+
+import com.mojang.blaze3d.systems.RenderSystem;
+import dev.s1mp1e.client.HudBounds;
+import dev.s1mp1e.client.HudRenderer;
+import dev.s1mp1e.client.Module;
+import dev.s1mp1e.client.Setting;
+import dev.s1mp1e.client.gui.HudText;
+import dev.s1mp1e.client.hud.HudFade;
+import dev.s1mp1e.glass.render.GlassCorners;
+import java.util.Locale;
+import java.util.Objects;
+import net.minecraft.block.BlockState;
+import net.minecraft.block.CocoaBlock;
+import net.minecraft.block.CropBlock;
+import net.minecraft.block.NetherWartBlock;
+import net.minecraft.block.StemBlock;
+import net.minecraft.block.SweetBerryBushBlock;
+import net.minecraft.client.MinecraftClient;
+import net.minecraft.client.font.TextRenderer;
+import net.minecraft.client.util.math.MatrixStack;
+import net.minecraft.client.gui.PlayerSkinDrawer;
+import net.minecraft.client.network.AbstractClientPlayerEntity;
+import net.minecraft.util.Identifier;
+import net.minecraft.client.world.ClientWorld;
+import net.minecraft.entity.Entity;
+import net.minecraft.entity.ItemEntity;
+import net.minecraft.entity.LivingEntity;
+import net.minecraft.entity.player.PlayerEntity;
+import net.minecraft.item.ItemStack;
+import net.minecraft.item.SpawnEggItem;
+import net.minecraft.tag.BlockTags;
+import net.minecraft.state.property.Properties;
+import net.minecraft.util.hit.BlockHitResult;
+import net.minecraft.util.hit.EntityHitResult;
+import net.minecraft.util.hit.HitResult;
+import net.minecraft.util.math.BlockPos;
+
+/**
+ * Target card (Jade / WTHIT style): what the crosshair is on, in a small liquid-glass card at the top of the screen —
+ * the block or creature with its icon and name, then one line of what matters about it:
+ * <ul>
+ *   <li>a block that needs a tool: whether what you hold will drop it ("需要 鎬" in red, "可以採集" in green), else
+ *       which tool mines it;</li>
+ *   <li>a crop, nether wart, cocoa, sweet berry bush or stem: how grown it is, with a thin bar ("已成熟" when ripe);</li>
+ *   <li>a creature: its health in hearts (2 points a heart), with a thin bar that drains toward the right;</li>
+ *   <li>another player: their face (skin and hat layer) and their name, then their health.</li>
+ * </ul>
+ * Bars run along the card's bottom like the option sliders' track (2.5 px, round ends). The card fades and scales in,
+ * its width and bar glide as the content changes, and it fades out when the crosshair leaves; a player stays on the
+ * card for 3 s after it (health still live; blocks under the crosshair do not take over).
+ *
+ * <p>Yarn port of the 26.3 module: the glass panel and the bar go through {@link HudGlass}'s ctx-aware helpers (they
+ * apply the HUD fade themselves), the face through {@link PlayerSkinDrawer}.
+ *
+ * <p>Only what is under the crosshair. Another player's health is its own switch, on by default, on every server.
+ */
+public final class TargetCardModule extends Module implements HudBounds, HudRenderer {
+    private static final int PAD = 6, ICON = 16, GAP = 6, LINE = 10;
+    /**
+     * The bar is the option sliders' track (VanillaSliderSkin): 2.5 px with round ends, its centre 5.5 px above the
+     * card's bottom, 3.5 px in from the sides, under a body that ends 8 px above the bottom.
+     */
+    private static final float TRACK_HALF = 1.25F, TRACK_INSET = 3.5F, TRACK_UP = 5.5F, BAR_BELOW = 8F;
+    /** Time constant of the width glide. */
+    private static final float GLIDE_S = 0.07F;
+    /** Time constant of the bar glide (health falling or rising). */
+    private static final float BAR_S = 0.12F;
+    /** How long a player's card stays after the crosshair leaves them (then it fades). */
+    private static final long HOLD_NS = 3_000_000_000L;
+    private static final int WHITE = 0xFFFFFFFF, MUTED = 0xC8FFFFFF, GOOD = 0xFF7CE38B, BAD = 0xFFFF6B6B,
+            HEALTH = 0xFFFF5A5F, GROWTH = 0xFF7CE38B, TRACK = 0x4DFFFFFF;   // track: 30 % white, as the sliders'
+
+    /** -1: automatic, centred at the top of the screen. */
+    public final Setting posX = add(Setting.integer("X", -1, -1, 4000));
+    public final Setting posY = add(Setting.integer("Y", -1, -1, 4000));
+    public final Setting scale = add(Setting.number("Scale", 1.0D, 0.5D, 2.0D));
+    public final Setting showTool = add(Setting.bool("Show tool", true));
+    public final Setting showGrowth = add(Setting.bool("Show growth", true));
+    public final Setting showHealth = add(Setting.bool("Show health", true));
+    public final Setting playerHealth = add(Setting.bool("Player health", true));
+
+    public int lastW = 120, lastH = 28;
+    private int guiW, guiH;
+    private static boolean warned;
+
+    /** What the card shows this frame. */
+    private static final class Content {
+        ItemStack icon = ItemStack.EMPTY;
+        /** Another player's skin: the card shows their face where an item icon would be. */
+        Identifier face;
+        String title = "";
+        String line;
+        int lineColour = MUTED;
+        float progress = -1F;
+        int barColour = WHITE;
+        /** Health drains toward the right: the bar keeps its right end. Growth fills from the left. */
+        boolean fromRight;
+        /** The entity shown (null for a block). */
+        Entity entity;
+        /** What the bar belongs to: it glides within one target and snaps to a new one. */
+        Object key;
+    }
+
+    private final Object fadeKey = new Object();
+    private Content shown;          // last content, kept while the card fades out
+    private float curW = -1F;
+    private long lastNs;
+    /** The player kept on the card after the crosshair left them, until heldUntil. */
+    private Entity held;
+    private long heldUntil;
+    private float barShown = -1F;
+    private Object barFor;
+
+    public TargetCardModule() {
+        super("TargetCard", "HUD");
+        this.enabled = true;
+    }
+
+    @Override
+    public void renderHud(MatrixStack ctx) {
+        MinecraftClient mc = MinecraftClient.getInstance();
+        TextRenderer font = mc.textRenderer;
+        guiW = mc.getWindow().getScaledWidth();
+        guiH = mc.getWindow().getScaledHeight();
+        long ns = net.minecraft.util.Util.getMeasuringTimeNano();
+        float dt = lastNs == 0L ? 0F : Math.min(0.1F, (ns - lastNs) / 1.0e9F);
+        lastNs = ns;
+
+        Content now = null;
+        if (mc.currentScreen == null) {
+            Content hit = resolve(mc);
+            if (hit != null && hit.entity != null) {
+                // an entity under the crosshair always shows; a player stays HOLD_NS after the crosshair leaves them
+                held = hit.entity instanceof PlayerEntity ? hit.entity : null;
+                heldUntil = ns + HOLD_NS;
+                now = hit;
+            } else if (held != null && ns < heldUntil && held.isAlive() && !held.isRemoved() && held.getWorld() == mc.world) {
+                now = entity(mc, held);   // live: their health keeps updating while the card waits (blocks don't take over)
+            } else {
+                held = null;
+                now = hit;
+            }
+        }
+        if (now != null) shown = now;
+        float v = HudFade.visibility(fadeKey, now != null, false);
+        if (v <= 0.004F || shown == null) {
+            if (now == null) {
+                shown = null;
+                curW = -1F;
+            }
+            return;
+        }
+        Content k = shown;
+
+        // size
+        int textW = font.getWidth(k.title);
+        if (k.line != null) textW = Math.max(textW, font.getWidth(k.line));
+        textW = Math.max(textW, 48);
+        boolean icon = !k.icon.isEmpty() || k.face != null;
+        boolean bar = k.progress >= 0F;
+        float targetW = PAD + (icon ? ICON + GAP : 0) + textW + PAD;
+        float textH = 9 + (k.line != null ? LINE : 0);
+        float body = Math.max(icon ? ICON : 0, textH);
+        float h = PAD + body + (bar ? BAR_BELOW : PAD);
+        curW = curW < 0F ? targetW : curW + (targetW - curW) * (1F - (float) Math.exp(-dt / GLIDE_S));
+        if (k.progress >= 0F) {
+            if (barShown < 0F || !Objects.equals(barFor, k.key)) barShown = k.progress;
+            else barShown += (k.progress - barShown) * (1F - (float) Math.exp(-dt / BAR_S));
+            barFor = k.key;
+        }
+        float s = (float) scale.doubleValue;
+        lastW = Math.round(curW * s);
+        lastH = Math.round(h * s);
+
+        float saved = HudFade.alpha;
+        HudFade.alpha = saved * v;
+        ctx.push();
+        try {
+            float x = hudX(), y = hudY();
+            float k2 = HudFade.SCALE_FROM + (1F - HudFade.SCALE_FROM) * HudFade.easeOut(v);
+            ctx.translate(x + lastW * 0.5F, y + lastH * 0.5F, 0F);
+            ctx.scale(s * k2, s * k2, 1F);
+            ctx.translate(-curW * 0.5F, -h * 0.5F, 0F);
+            float a = HudFade.alpha;
+            // the glass and a whisper of dark scrim (both helpers apply the HUD fade themselves)
+            HudGlass.glassBoxCtx(ctx, 0F, 0F, curW, h, 0.9F);
+            HudGlass.roundFillCtx(ctx, 0F, 0F, curW, h, GlassCorners.HOTBAR_RADIUS, (Math.round(255F * 0.9F * 0.14F) << 24) | 0x1C1C1E);
+
+            float tx = PAD + (icon ? ICON + GAP : 0);
+            float ty = PAD + Math.max(0F, ((icon ? ICON : 0) - textH) * 0.5F);
+            int iy = Math.round(PAD + (body - ICON) * 0.5F);
+            if (k.face != null) {
+                // 1.19.2: the face takes no colour; the blit is immediate, so the shader colour fades it with the card
+                RenderSystem.enableBlend();
+                RenderSystem.setShaderColor(1F, 1F, 1F, a);
+                RenderSystem.setShaderTexture(0, k.face);
+                PlayerSkinDrawer.draw(ctx, PAD, iy, ICON);
+                RenderSystem.setShaderColor(1F, 1F, 1F, 1F);
+            }
+            else if (icon && a > 0.35F) {
+                // the item renderer draws under RenderSystem's model-view stack here: carry this matrix over
+                MatrixStack mv = RenderSystem.getModelViewStack();
+                mv.push();
+                try {
+                    mv.multiplyPositionMatrix(ctx.peek().getPositionMatrix());
+                    RenderSystem.applyModelViewMatrix();
+                    mc.getItemRenderer().renderInGui(k.icon, PAD, iy);
+                } finally {
+                    mv.pop();
+                    RenderSystem.applyModelViewMatrix();
+                }
+            }
+            HudText.draw(ctx, k.title, tx, ty, WHITE, false);
+            if (k.line != null) HudText.draw(ctx, k.line, tx, ty + LINE, k.lineColour, false);
+            if (bar) {
+                // along the card's bottom like a slider's track; health keeps its right end, growth fills from the left
+                float cy = h - TRACK_UP, x0 = TRACK_INSET, x1 = curW - TRACK_INSET;
+                HudGlass.roundFillCtx(ctx, x0, cy - TRACK_HALF, x1, cy + TRACK_HALF, TRACK_HALF, TRACK);
+                float fw = (x1 - x0) * Math.max(0F, Math.min(1F, barShown));
+                if (fw > 0.05F) {
+                    float w = Math.max(fw, 2F * TRACK_HALF);
+                    float f0 = k.fromRight ? x1 - w : x0;
+                    HudGlass.roundFillCtx(ctx, f0, cy - TRACK_HALF, f0 + w, cy + TRACK_HALF, TRACK_HALF, k.barColour);
+                }
+            }
+        } finally {
+            HudFade.alpha = saved;
+            ctx.pop();
+        }
+    }
+
+    private static int fade(int argb, float a) {
+        return (Math.round(((argb >>> 24) & 0xFF) * a) << 24) | (argb & 0xFFFFFF);
+    }
+
+    // ---- what is under the crosshair ----
+
+    private Content resolve(MinecraftClient mc) {
+        HitResult hr = mc.crosshairTarget;
+        ClientWorld world = mc.world;
+        PlayerEntity p = mc.player;
+        if (hr == null || world == null || p == null) return null;
+        try {
+            if (hr.getType() == HitResult.Type.BLOCK && hr instanceof BlockHitResult bhr) return block(world, p, bhr.getBlockPos());
+            if (hr.getType() == HitResult.Type.ENTITY && hr instanceof EntityHitResult ehr) return entity(mc, ehr.getEntity());
+        } catch (Throwable t) {
+            if (!warned) {
+                warned = true;
+                System.out.println("[S1mp1e] target card: " + t);
+            }
+        }
+        return null;
+    }
+
+    private Content block(ClientWorld world, PlayerEntity p, BlockPos pos) {
+        BlockState st = world.getBlockState(pos);
+        if (st.isAir()) return null;
+        Content k = new Content();
+        k.key = pos.toImmutable();
+        k.title = st.getBlock().getName().getString();
+        ItemStack icon = st.getBlock().getPickStack(world, pos, st);   // 1.21.3: on the block
+        if (icon.isEmpty()) icon = new ItemStack(st.getBlock().asItem());
+        k.icon = icon;
+
+        // growth first: on a crop it matters more than the (no) tool
+        if (showGrowth.boolValue) {
+            int age = -1, max = -1;
+            if (st.getBlock() instanceof CropBlock crop) {
+                age = st.get(crop.getAgeProperty());   // 1.19.2: getAge is protected
+                max = crop.getMaxAge();
+            } else if (st.getBlock() instanceof NetherWartBlock || st.getBlock() instanceof SweetBerryBushBlock) {
+                age = st.get(Properties.AGE_3);
+                max = 3;
+            } else if (st.getBlock() instanceof CocoaBlock) {
+                age = st.get(Properties.AGE_2);
+                max = 2;
+            } else if (st.getBlock() instanceof StemBlock) {
+                age = st.get(Properties.AGE_7);
+                max = 7;
+            }
+            if (max > 0) {
+                float f = Math.max(0F, Math.min(1F, age / (float) max));
+                k.progress = f;
+                k.barColour = GROWTH;
+                if (age >= max) {
+                    k.line = "已成熟";
+                    k.lineColour = GOOD;
+                } else {
+                    k.line = "成熟度 " + Math.round(f * 100F) + "%";
+                }
+                return k;
+            }
+        }
+        if (showTool.boolValue) {
+            String tool = st.isIn(BlockTags.PICKAXE_MINEABLE) ? "鎬" : st.isIn(BlockTags.AXE_MINEABLE) ? "斧"
+                    : st.isIn(BlockTags.SHOVEL_MINEABLE) ? "鏟" : st.isIn(BlockTags.HOE_MINEABLE) ? "鋤" : null;
+            if (st.isToolRequired()) {
+                if (p.canHarvest(st)) {
+                    k.line = "可以採集";   // (a ✓ falls back to a thin grey glyph in this font)
+                    k.lineColour = GOOD;
+                } else {
+                    k.line = "需要 " + (tool != null ? tool : "合適工具");
+                    k.lineColour = BAD;
+                }
+            } else if (tool != null) {
+                k.line = "工具：" + tool;
+            }
+        }
+        return k;
+    }
+
+    private Content entity(MinecraftClient mc, Entity e) {
+        Content k = new Content();
+        k.entity = e;
+        k.key = e;
+        k.title = e.getDisplayName().getString();
+        if (e instanceof ItemEntity item) {
+            k.icon = item.getStack().copy();   // 1.19.2: no copyWithCount
+            k.icon.setCount(1);
+            int n = item.getStack().getCount();
+            if (n > 1) k.line = "× " + n;
+            return k;
+        }
+        if (e instanceof AbstractClientPlayerEntity other) {
+            // their face and their name (the account name: display names carry team prefixes and suffixes)
+            k.face = other.getSkinTexture();
+            k.title = other.getName().getString();
+        } else {
+            SpawnEggItem egg = SpawnEggItem.forEntity(e.getType());
+            k.icon = egg != null ? new ItemStack(egg) : ItemStack.EMPTY;
+        }
+        if (showHealth.boolValue && e instanceof LivingEntity le) {
+            boolean other = e instanceof PlayerEntity && e != mc.player;
+            if (!other || playerHealth.boolValue) {
+                float hp = le.getHealth(), max = le.getMaxHealth();
+                // hearts, as the health bar counts them: 2 points a heart, a started heart shown as a half
+                k.line = "♥ " + number((float) Math.ceil(hp - 0.001F) / 2F);
+                k.lineColour = HEALTH;
+                k.progress = max > 0F ? hp / max : 0F;
+                k.barColour = HEALTH;
+                k.fromRight = true;
+            }
+        }
+        return k;
+    }
+
+    private static String number(float f) {
+        float r = Math.round(f * 10F) / 10F;
+        return r == (int) r ? Integer.toString((int) r) : String.format(Locale.ROOT, "%.1f", r);
+    }
+
+    // ---- HudBounds ----
+    public int hudX() { return posX.intValue >= 0 ? posX.intValue : Math.max(0, (guiW - hudW()) / 2); }
+    public int hudY() { return posY.intValue >= 0 ? posY.intValue : 4; }
+    public void hudSetPos(int x, int y) { posX.setInt(x); posY.setInt(y); }
+    public int hudW() { return lastW > 0 ? lastW : 120; }
+    public int hudH() { return lastH > 0 ? lastH : 28; }
+    public void hudResetPos() { posX.reset(); posY.reset(); }
+    public String hudLabel() { return name; }
+}

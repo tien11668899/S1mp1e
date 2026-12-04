@@ -94,7 +94,7 @@ public final class ScreenDissolve {
         int prevFbo = GL11.glGetInteger(GL_FRAMEBUFFER_BINDING);
 
         if (snapTex == 0 || snapW != w || snapH != h) {
-            if (snapTex != 0) GL11.glDeleteTextures(snapTex);
+            if (snapTex != 0) GlStateManager.deleteTexture(snapTex);
             snapTex = GL11.glGenTextures();
             GL11.glBindTexture(GL11.GL_TEXTURE_2D, snapTex);
             // level 0 defined + a non-mipmap filter BEFORE the copy (an incomplete texture samples as "texturing off" =

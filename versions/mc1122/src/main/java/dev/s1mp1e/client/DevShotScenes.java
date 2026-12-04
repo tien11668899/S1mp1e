@@ -106,6 +106,13 @@ final class DevShotScenes {
         if (has("load")) queueLoad();
         if (has("trans")) queueTrans();
         if (has("ag")) queueAg();
+        if (has("p263")) queueP263();
+        if (has("mmap")) queueMinimap();
+        if (has("mblur")) queueMblur();
+        if (has("cape") || has("card") || has("capecard")) {   // the glass cape and the target card (CapeCardShot)
+            add(new Scene() { public boolean step(Minecraft mc, int f) {
+                return CapeCardShot.step(mc, mode(), new java.io.File(System.getenv("S1MP1E_SHOT"))); } });
+        }
         add(new Scene() { public boolean step(Minecraft mc, int f) { mc.displayGuiScreen(null); return true; } });
         wait(5);
     }
@@ -616,6 +623,429 @@ final class DevShotScenes {
             onServer(mc, new Runnable() { public void run() { try { mc.getIntegratedServer().getPlayerList().getPlayers().get(0).setHealth(20f); } catch (Throwable ignored) {} } });
             return true; } });
         wait(10);
+    }
+
+    // ---- motion blur (mblur) ----
+
+    /**
+     * {@code mblur} (mc263 {@code stepMblur}): MotionBlur off / on while the camera turns, settle, teleport, cost.
+     * Shots: still / turning with the blur off, turning at strength 0.5 and 0.9 (the HUD must stay sharp), still again at
+     * 0.9 (must match the still-off shot: no trail left behind), and two frames after a 40-block teleport (no smear).
+     * Then the cost: mean frame time while turning, blur off vs on, with the frame cap and vsync lifted (both restored).
+     * The module's own on / strength are put back at the end. Log: {@code [DevShot] mblur ...}.
+     */
+    private static void queueMblur() {
+        add(new Scene() {
+            int stage, count, oldFps;
+            long t0, lastNs, sumNs;
+            float yaw;
+            double offMs, oldStrength;
+            boolean oldVsync, wasOn;
+
+            public boolean step(final Minecraft mc, int f) {
+                Module m = ModuleManager.byName("MotionBlur");
+                Setting strength = m == null ? null : m.setting("Blur strength");
+                if (mc.player == null || m == null || strength == null) {
+                    System.out.println("[S1mp1e][DevShot] mblur: no MotionBlur module");
+                    return true;
+                }
+                if (mc.currentScreen != null) mc.displayGuiScreen(null);
+                long now = System.nanoTime();
+                if (f == 0) {
+                    t0 = now;
+                    yaw = 0f;
+                    wasOn = m.enabled;
+                    oldStrength = strength.doubleValue;
+                    mc.gameSettings.pauseOnLostFocus = false;
+                    m.setEnabled(false);
+                    strength.doubleValue = 0.5D;
+                    mc.player.rotationYaw = 0f;
+                    mc.player.prevRotationYaw = 0f;
+                    mc.player.rotationPitch = 10f;
+                    mc.player.prevRotationPitch = 10f;
+                    onServer(mc, new Runnable() { public void run() { try {
+                        mc.getIntegratedServer().getPlayerList().getPlayers().get(0)
+                          .setGameType(net.minecraft.world.GameType.CREATIVE);
+                        mc.getIntegratedServer().worlds[0].setWorldTime(6000L);
+                    } catch (Throwable t) { System.out.println("[S1mp1e][DevShot] mblur setup: " + t); } } });
+                    return false;
+                }
+                boolean turning = stage == 1 || stage == 2 || stage == 3 || stage == 6 || stage == 7;
+                if (turning) {
+                    yaw += 4f;   // per frame: a fast flick at any frame rate
+                    mc.player.rotationYaw = yaw;
+                    mc.player.prevRotationYaw = yaw;
+                }
+                if (stage == 6 || stage == 7) {   // cost: frame time after a 0.5 s warm-up
+                    if (now - t0 > 500_000_000L && lastNs != 0L) { sumNs += now - lastNs; count++; }
+                    lastNs = now;
+                }
+                double secs = (now - t0) / 1e9;
+                switch (stage) {
+                    case 0: if (secs > 3.0) { capture(mc, "mb-01-still-off.png"); next(now, 1); } break;
+                    case 1: if (secs > 0.5) { capture(mc, "mb-02-turn-off.png"); next(now, 2); m.setEnabled(true); } break;
+                    case 2: if (secs > 0.5) { capture(mc, "mb-03-turn-on-50.png"); next(now, 3); strength.doubleValue = 0.9D; } break;
+                    case 3: if (secs > 0.5) { capture(mc, "mb-04-turn-on-90.png"); next(now, 4); } break;
+                    case 4: if (secs > 1.5) {
+                        capture(mc, "mb-05-still-on-90.png");
+                        next(now, 5);
+                        onServer(mc, new Runnable() { public void run() { try {
+                            net.minecraft.entity.player.EntityPlayerMP sp =
+                                    mc.getIntegratedServer().getPlayerList().getPlayers().get(0);
+                            sp.connection.setPlayerLocation(sp.posX + 40.0, sp.posY, sp.posZ, sp.rotationYaw, sp.rotationPitch);
+                        } catch (Throwable t) { System.out.println("[S1mp1e][DevShot] mblur teleport: " + t); } } });
+                    } break;
+                    case 5: if (secs > 0.12) {
+                        capture(mc, "mb-06-after-teleport.png");
+                        next(now, 6);
+                        strength.doubleValue = 0.5D;
+                        m.setEnabled(false);
+                        oldFps = mc.gameSettings.limitFramerate;
+                        oldVsync = mc.gameSettings.enableVsync;
+                        mc.gameSettings.limitFramerate = 260;   // 260 = unlimited
+                        mc.gameSettings.enableVsync = false;
+                        try { org.lwjgl.opengl.Display.setVSyncEnabled(false); } catch (Throwable ignored) {}
+                    } break;
+                    case 6: if (secs > 3.5) {
+                        offMs = count == 0 ? 0.0 : sumNs / 1e6 / count;
+                        next(now, 7);
+                        m.setEnabled(true);
+                    } break;
+                    case 7: if (secs > 3.5) {
+                        double onMs = count == 0 ? 0.0 : sumNs / 1e6 / count;
+                        System.out.println(String.format(java.util.Locale.ROOT,
+                                "[S1mp1e][DevShot] mblur frame ms off=%.3f on=%.3f (fps %.0f -> %.0f, cost %.3f ms; focused=%b)",
+                                offMs, onMs, offMs > 0 ? 1000.0 / offMs : 0.0, onMs > 0 ? 1000.0 / onMs : 0.0, onMs - offMs,
+                                org.lwjgl.opengl.Display.isActive()));
+                        m.setEnabled(false);
+                        mc.gameSettings.limitFramerate = oldFps;
+                        mc.gameSettings.enableVsync = oldVsync;
+                        try { org.lwjgl.opengl.Display.setVSyncEnabled(oldVsync); } catch (Throwable ignored) {}
+                        strength.doubleValue = oldStrength;
+                        m.setEnabled(wasOn);
+                        next(now, 8);
+                    } break;
+                    default: return secs > 0.5;
+                }
+                return false;
+            }
+
+            private void next(long now, int s) { stage = s; t0 = now; lastNs = 0L; sumNs = 0L; count = 0; }
+        });
+    }
+
+    // ---- p263: the modules ported from 26.3 by way of mc189o (its p263 scene) -----------------------------
+
+    /**
+     * {@code p263}: ToggleSprint (a tap latches sprint / sneak, a second tap releases; glass status pill), Freelook (held:
+     * the camera orbits the player while the player keeps facing the same way; released: back to first person),
+     * Particles (the same 300 flames, module off vs Reduced), NameTags (an armour stand's plate in Glass / Vanilla /
+     * Off), DragonWings (from behind standing, then sneaking). First logs which splices are live. Values go to the log
+     * ({@code [DevShot] p263 ...}), one shot each.
+     */
+    private static void queueP263() {
+        log(new Act() { void run(Minecraft mc) {
+            System.out.println("[S1mp1e][DevShot] p263 splices: particles=" + dev.s1mp1e.client.asm.CombatTransformer.particlesPatched
+                    + " cape=" + dev.s1mp1e.client.asm.CombatTransformer.capePatched
+                    + " keyFilter=" + dev.s1mp1e.client.asm.CameraTransformer.keyFilterPatched
+                    + " freelookTurn=" + dev.s1mp1e.client.asm.CameraTransformer.freelookTurnPatched
+                    + " freelookCamera=" + dev.s1mp1e.client.asm.CameraTransformer.freelookCameraPatched
+                    + " freelookFacing=" + dev.s1mp1e.client.asm.CameraTransformer.freelookFacingPatched
+                    + " freelookParticle=" + dev.s1mp1e.client.asm.CameraTransformer.freelookParticlePatched
+                    + " nameTag=" + dev.s1mp1e.glass.asm.S1mp1eTransformer.nameTagPatched
+                    + " wingsLayer=" + dev.s1mp1e.client.wings.DragonWingsLayer.installed()); } });
+        add(new Scene() { public boolean step(Minecraft mc, int f) {
+            mc.displayGuiScreen(null);
+            module("ToggleSprint", true);
+            setting("ToggleSprint", "Toggle sprint", true);
+            setting("ToggleSprint", "Toggle sneak", true);
+            setting("ToggleSprint", "Show status", true);
+            module("Freelook", true);
+            setting("Freelook", "Third person", true);
+            module("Particles", false);
+            module("NameTags", true);
+            return true; } });
+        wait(20);
+        // ToggleSprint: one press latches, a second press releases
+        tap(true);
+        wait(20);
+        log(new Act() { void run(Minecraft mc) {
+            System.out.println("[S1mp1e][DevShot] p263 sprint latched: keyBindSprint.isKeyDown=" + mc.gameSettings.keyBindSprint.isKeyDown()); } });
+        shot("p263-sprint-latched.png");
+        tap(false);
+        wait(20);
+        log(new Act() { void run(Minecraft mc) {
+            System.out.println("[S1mp1e][DevShot] p263 sneak latched: keyBindSneak.isKeyDown=" + mc.gameSettings.keyBindSneak.isKeyDown()
+                    + " sneaking=" + mc.player.isSneaking()); } });
+        shot("p263-sneak-latched.png");
+        tap(false);
+        tap(true);
+        wait(20);
+        log(new Act() { void run(Minecraft mc) {
+            System.out.println("[S1mp1e][DevShot] p263 released: keyBindSprint.isKeyDown=" + mc.gameSettings.keyBindSprint.isKeyDown()
+                    + " keyBindSneak.isKeyDown=" + mc.gameSettings.keyBindSneak.isKeyDown()); } });
+        shot("p263-released.png");
+        // Freelook: hold, look 90 degrees to the side and a little down; the player keeps facing the same way
+        final float[] before = new float[2];
+        add(new Scene() { public boolean step(Minecraft mc, int f) {
+            before[0] = mc.player.rotationYaw; before[1] = mc.player.rotationPitch;
+            dev.s1mp1e.client.module.FreelookModule.devHold = true; return true; } });
+        wait(10);
+        add(new Scene() { public boolean step(Minecraft mc, int f) {
+            dev.s1mp1e.client.module.FreelookModule.turn(600f, -100f); return true; } });
+        wait(10);
+        log(new Act() { void run(Minecraft mc) {
+            System.out.println("[S1mp1e][DevShot] p263 freelook: active=" + dev.s1mp1e.client.module.FreelookModule.active()
+                    + " perspective=" + mc.gameSettings.thirdPersonView
+                    + " camera=" + dev.s1mp1e.client.module.FreelookModule.yaw() + "/" + dev.s1mp1e.client.module.FreelookModule.pitch()
+                    + " player=" + mc.player.rotationYaw + "/" + mc.player.rotationPitch + " (before " + before[0] + "/" + before[1] + ")"); } });
+        shot("p263-freelook.png");
+        add(new Scene() { public boolean step(Minecraft mc, int f) {
+            dev.s1mp1e.client.module.FreelookModule.devHold = false; return true; } });
+        wait(4);
+        shot("p263-freelook-return.png");
+        wait(60);
+        log(new Act() { void run(Minecraft mc) {
+            System.out.println("[S1mp1e][DevShot] p263 freelook done: active=" + dev.s1mp1e.client.module.FreelookModule.active()
+                    + " perspective=" + mc.gameSettings.thirdPersonView); } });
+        shot("p263-freelook-done.png");
+        // Particles: how many of the same 300 flames get added, off vs Reduced (keep 33 %)
+        particles("off");
+        wait(10);
+        add(new Scene() { public boolean step(Minecraft mc, int f) {
+            module("Particles", true); setting("Particles", "Amount", "Reduced"); return true; } });
+        particles("reduced");
+        wait(10);
+        add(new Scene() { public boolean step(Minecraft mc, int f) { module("Particles", false); return true; } });
+        // NameTags: an armour stand with a name, three blocks ahead of the player
+        add(new Scene() { public boolean step(final Minecraft mc, int f) {
+            final double yaw = Math.toRadians(mc.player.rotationYaw);
+            final double x = mc.player.posX - Math.sin(yaw) * 3.0, y = mc.player.posY, z = mc.player.posZ + Math.cos(yaw) * 3.0;
+            onServer(mc, new Runnable() { public void run() { try {
+                net.minecraft.world.World w = mc.getIntegratedServer().getWorld(0);
+                net.minecraft.entity.item.EntityArmorStand stand = new net.minecraft.entity.item.EntityArmorStand(w, x, y, z);
+                stand.setCustomNameTag("S1mp1e");
+                stand.setAlwaysRenderNameTag(true);
+                w.spawnEntity(stand);
+            } catch (Throwable t) { System.out.println("[S1mp1e][DevShot] p263 stand: " + t); } } });
+            return true; } });
+        wait(40);
+        for (final String mode : new String[]{"Glass", "Vanilla", "Off"}) {
+            add(new Scene() { public boolean step(Minecraft mc, int f) { setting("NameTags", "Background", mode); return true; } });
+            wait(6);
+            shot("p263-nametag-" + mode.toLowerCase() + ".png");
+        }
+        add(new Scene() { public boolean step(Minecraft mc, int f) { setting("NameTags", "Background", "Glass"); return true; } });
+        // DragonWings: from behind (third-person back view) standing, mid-beat, then sneaking (folded)
+        add(new Scene() { public boolean step(Minecraft mc, int f) {
+            module("DragonWings", true); mc.gameSettings.thirdPersonView = 1; mc.renderGlobal.setDisplayListEntitiesDirty(); return true; } });
+        wait(30);
+        shot("p263-wings-stand.png");
+        wait(12);
+        shot("p263-wings-stand2.png");
+        tap(false);
+        wait(40);
+        shot("p263-wings-sneak.png");
+        tap(false);
+        add(new Scene() { public boolean step(Minecraft mc, int f) {
+            module("DragonWings", false); mc.gameSettings.thirdPersonView = 0; mc.renderGlobal.setDisplayListEntitiesDirty(); return true; } });
+        wait(5);
+    }
+
+    // ---- mmap: the glass minimap (mc189o's mmap scene) -------------------------------------------------------
+
+    /**
+     * {@code mmap}: the glass minimap. Switch the module on, wait until the texture is complete (pendingWork 0), then
+     * build a pond, a stone tower, a plank house, sand, leaves and a small gold pad around the player and wait for the
+     * block updates to reach the map (the client-world listener: block changes, and the partial chunk packets a big fill
+     * sends); one shot each for round + follow facing, north up, rounded square + Classic colours, close and far zoom,
+     * the Tab radar (three pigs, two dropped diamonds), and the full-screen map; finally switch the module off with
+     * setEnabled and confirm the texture is freed after a second. Values go to the log ({@code [DevShot] mmap ...}).
+     */
+    private static void queueMinimap() {
+        add(new Scene() { public boolean step(Minecraft mc, int f) {
+            mc.displayGuiScreen(null);
+            Module m = ModuleManager.byName("Minimap");
+            if (m != null) m.setEnabled(true);
+            setting("Minimap", "Shape", "Round");
+            setting("Minimap", "Orientation", "Follow facing");
+            setting("Minimap", "Zoom", "Medium");
+            setting("Minimap", "Map style", "Apple");
+            setting("Minimap", "Show players", true);
+            setting("Minimap", "Tab radar", true);
+            return true; } });
+        settleMap("start");
+        shot("mmap-start.png");
+        final int[] at = new int[2];
+        add(new Scene() { public boolean step(final Minecraft mc, int f) {
+            final int bx = net.minecraft.util.math.MathHelper.floor(mc.player.posX), bz = net.minecraft.util.math.MathHelper.floor(mc.player.posZ);
+            at[0] = bx; at[1] = bz;
+            onServer(mc, new Runnable() { public void run() { try {
+                net.minecraft.world.World w = mc.getIntegratedServer().getWorld(0);
+                // superflat: bedrock 0, dirt 1-2, grass 3. A 2-deep pond NE, a stone tower NW, a plank house S, sand E,
+                // leaves W, and a 3x3 gold pad just north of the player (few columns: the per-column path, not a tile)
+                fill(w, bx + 6, 1, bz - 14, bx + 16, 3, bz - 4, net.minecraft.init.Blocks.WATER.getDefaultState());
+                fill(w, bx - 14, 4, bz - 14, bx - 9, 9, bz - 9, net.minecraft.init.Blocks.STONE.getDefaultState());
+                fill(w, bx - 5, 4, bz + 7, bx + 1, 6, bz + 12, net.minecraft.init.Blocks.PLANKS.getDefaultState());
+                fill(w, bx + 5, 3, bz + 5, bx + 13, 3, bz + 12, net.minecraft.init.Blocks.SAND.getDefaultState());
+                fill(w, bx - 16, 4, bz + 2, bx - 11, 6, bz + 6, net.minecraft.init.Blocks.LEAVES.getDefaultState());
+                fill(w, bx - 1, 4, bz - 6, bx + 1, 4, bz - 4, net.minecraft.init.Blocks.GOLD_BLOCK.getDefaultState());
+                for (int i = 0; i < 3; i++) {
+                    net.minecraft.entity.passive.EntityPig pig = new net.minecraft.entity.passive.EntityPig(w);
+                    pig.setLocationAndAngles(bx + 3.5 + i * 2, 4.0, bz + 2.5, 0f, 0f);
+                    w.spawnEntity(pig);
+                }
+                for (int i = 0; i < 2; i++) {
+                    w.spawnEntity(new net.minecraft.entity.item.EntityItem(w, bx - 3.5 - i * 2, 4.2, bz - 2.5,
+                            new net.minecraft.item.ItemStack(net.minecraft.init.Items.DIAMOND)));
+                }
+            } catch (Throwable t) { System.out.println("[S1mp1e][DevShot] mmap build: " + t); } } });
+            return true; } });
+        waitMs(600);
+        settleMap("built");
+        log(new Act() { void run(Minecraft mc) {
+            System.out.println("[S1mp1e][DevShot] mmap built around " + at[0] + "," + at[1]
+                    + " player yaw=" + mc.player.rotationYaw + " world colours: water=" + colourAt(mc, at[0] + 11, at[1] - 9)
+                    + " stone=" + colourAt(mc, at[0] - 11, at[1] - 11) + " gold=" + colourAt(mc, at[0], at[1] - 5)); } });
+        shot("mmap-built-round-follow.png");
+        add(new Scene() { public boolean step(Minecraft mc, int f) { setting("Minimap", "Orientation", "North up"); return true; } });
+        waitMs(300);
+        shot("mmap-northup.png");
+        add(new Scene() { public boolean step(Minecraft mc, int f) {
+            setting("Minimap", "Shape", "Rounded square"); setting("Minimap", "Map style", "Classic"); return true; } });
+        settleMap("classic");
+        shot("mmap-square-classic.png");
+        add(new Scene() { public boolean step(Minecraft mc, int f) { setting("Minimap", "Zoom", "Close"); return true; } });
+        waitMs(600);
+        shot("mmap-close.png");
+        add(new Scene() { public boolean step(Minecraft mc, int f) {
+            setting("Minimap", "Zoom", "Far"); setting("Minimap", "Map style", "Apple"); setting("Minimap", "Shape", "Round"); return true; } });
+        settleMap("far");
+        waitMs(600);
+        shot("mmap-far.png");
+        // Tab radar: hold the player-list key (three pigs, two diamonds nearby)
+        add(new Scene() { public boolean step(Minecraft mc, int f) {
+            setting("Minimap", "Zoom", "Medium");
+            net.minecraft.client.settings.KeyBinding.setKeyBindState(mc.gameSettings.keyBindPlayerList.getKeyCode(), true); return true; } });
+        waitMs(700);
+        shot("mmap-radar.png");
+        add(new Scene() { public boolean step(Minecraft mc, int f) {
+            net.minecraft.client.settings.KeyBinding.setKeyBindState(mc.gameSettings.keyBindPlayerList.getKeyCode(), false); return true; } });
+        waitMs(300);
+        // full-screen map
+        add(new Scene() { public boolean step(Minecraft mc, int f) {
+            mc.displayGuiScreen(new dev.s1mp1e.client.gui.MinimapScreen()); return true; } });
+        waitMs(800);
+        shot("mmap-full.png");
+        add(new Scene() { public boolean step(Minecraft mc, int f) { mc.displayGuiScreen(null); return true; } });
+        waitMs(300);
+        // switching the module off frees the texture once the fade is over (MinimapModule.tick, 1 s)
+        add(new Scene() { public boolean step(Minecraft mc, int f) {
+            Module m = ModuleManager.byName("Minimap");
+            if (m != null) m.setEnabled(false);
+            return true; } });
+        waitMs(1600);
+        log(new Act() { void run(Minecraft mc) {
+            System.out.println("[S1mp1e][DevShot] mmap off: texture=" + dev.s1mp1e.client.minimap.MinimapData.hasTexture()
+                    + " active=" + dev.s1mp1e.client.minimap.MinimapData.active); } });
+    }
+
+    /** Wait (up to 15 s) until the minimap texture exists and has no queued work; logs how long it took. */
+    private static void settleMap(final String tag) {
+        final long[] t0 = new long[1];
+        add(new Scene() { public boolean step(Minecraft mc, int f) {
+            if (f == 0) t0[0] = System.nanoTime();
+            long ms = (System.nanoTime() - t0[0]) / 1000000L;
+            int p = dev.s1mp1e.client.minimap.MinimapData.pendingWork();
+            boolean tex = dev.s1mp1e.client.minimap.MinimapData.hasTexture();
+            boolean done = f >= 10 && tex && p == 0 || ms >= 15000L;
+            if (done) System.out.println("[S1mp1e][DevShot] mmap " + tag + ": texture=" + tex + " pending=" + p
+                    + " after " + ms + " ms / " + f + " frames");
+            return done; } });
+    }
+
+    /** The map colour id the vanilla rules give world column (x, z), read on the client. */
+    private static String colourAt(Minecraft mc, int x, int z) {
+        try {
+            net.minecraft.world.chunk.Chunk c = mc.world.getChunk(x >> 4, z >> 4);
+            int y = c.getHeightValue(x & 15, z & 15);
+            net.minecraft.util.math.BlockPos p = new net.minecraft.util.math.BlockPos(x, y - 1, z);
+            net.minecraft.block.state.IBlockState s = c.getBlockState(p);
+            return s.getMapColor(mc.world, p).colorIndex + "@" + (y - 1);
+        } catch (Throwable t) { return "?"; }
+    }
+
+    private static void fill(net.minecraft.world.World w, int x0, int y0, int z0, int x1, int y1, int z1,
+                             net.minecraft.block.state.IBlockState state) {
+        for (int y = y0; y <= y1; y++)
+            for (int z = z0; z <= z1; z++)
+                for (int x = x0; x <= x1; x++)
+                    w.setBlockState(new net.minecraft.util.math.BlockPos(x, y, z), state, 2);
+    }
+
+    /** Wait {@code ms} of wall-clock time (frame counts vary with the frame rate). */
+    private static void waitMs(final long ms) {
+        final long[] t0 = new long[1];
+        add(new Scene() { public boolean step(Minecraft mc, int f) {
+            if (f == 0) t0[0] = System.nanoTime();
+            return System.nanoTime() - t0[0] >= ms * 1000000L; } });
+    }
+
+    /** Press and release the sprint (true) or sneak key, held across a few client ticks so ToggleSprint sees the edge. */
+    private static void tap(final boolean sprint) {
+        final int[] code = new int[1];
+        add(new Scene() { public boolean step(Minecraft mc, int f) {
+            code[0] = (sprint ? mc.gameSettings.keyBindSprint : mc.gameSettings.keyBindSneak).getKeyCode();
+            net.minecraft.client.settings.KeyBinding.setKeyBindState(code[0], true); return true; } });
+        waitMs(200);
+        add(new Scene() { public boolean step(Minecraft mc, int f) {
+            net.minecraft.client.settings.KeyBinding.setKeyBindState(code[0], false); return true; } });
+        waitMs(200);
+    }
+
+    /**
+     * 300 flame particles in front of the player in one frame; logs how many the particle manager actually took. Added
+     * straight to the particle manager: the world path first drops everything under the player's own "Particles:
+     * Minimal" option, which would hide what the module does. 1.12.2 queues new particles and moves them into its
+     * layers on the next client tick, so they are counted a few ticks later (a flame lives at least 12 ticks).
+     */
+    private static void particles(final String tag) {
+        final int[] before = new int[1];
+        add(new Scene() { public boolean step(Minecraft mc, int f) {
+            before[0] = count(mc);
+            double yaw = Math.toRadians(mc.player.rotationYaw);
+            double x = mc.player.posX - Math.sin(yaw) * 2.5, y = mc.player.posY + 1.2, z = mc.player.posZ + Math.cos(yaw) * 2.5;
+            java.util.Random r = new java.util.Random(7);
+            int flame = net.minecraft.util.EnumParticleTypes.FLAME.getParticleID();
+            for (int i = 0; i < 300; i++) {
+                mc.effectRenderer.spawnEffectParticle(flame,
+                        x + r.nextGaussian() * 0.6, y + r.nextGaussian() * 0.4, z + r.nextGaussian() * 0.6, 0.0, 0.01, 0.0);
+            }
+            return true; } });
+        waitMs(250);
+        log(new Act() { void run(Minecraft mc) {
+            System.out.println("[S1mp1e][DevShot] p263 particles " + tag + ": added " + (count(mc) - before[0]) + " of 300"); } });
+        shot("p263-particles-" + tag + ".png");
+    }
+
+    private static int count(Minecraft mc) {
+        try { return Integer.parseInt(mc.effectRenderer.getStatistics().trim()); } catch (Throwable t) { return -1; }
+    }
+
+    private static void module(String name, boolean on) {
+        Module m = ModuleManager.byName(name);
+        if (m != null) m.enabled = on; else System.out.println("[S1mp1e][DevShot] no module " + name);
+    }
+
+    private static void setting(String module, String setting, Object v) {
+        Module m = ModuleManager.byName(module);
+        Setting s = m == null ? null : m.setting(setting);
+        if (s == null) { System.out.println("[S1mp1e][DevShot] no setting " + module + "/" + setting); return; }
+        if (v instanceof Boolean) s.boolValue = (Boolean) v; else s.setMode(String.valueOf(v));
+    }
+
+    private static void log(final Act act) {
+        add(new Scene() { public boolean step(Minecraft mc, int f) { act.run(mc); return true; } });
     }
 
     // ---- screen transitions (group 5) ----

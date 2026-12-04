@@ -41,6 +41,7 @@
     "InGameHudEffectMixin",
     "FontSmoothMixin",
     "FontOversampleMixin",
+    "FontTextureFixMixin",
     "TextShaderCoverageFixMixin",
     "MouseZoomSensitivityMixin",
     "InGameHudFoodMixin",
@@ -82,6 +83,7 @@
     "SplashOverlayIntroMixin",
     "LevelLoadingScreenGlassMixin",
     "ProgressScreenGlassMixin",
+    "DownloadingTerrainScreenGlassMixin",
     "ConnectScreenGlassMixin",
     "ListMotionMixin",
     "WorldEntryScrimMixin",
@@ -127,7 +129,21 @@
     "CapeWingsMixin",
     "MinimapChunkMixin",
     "MinimapBlockMixin",
-    "BidiFastPathMixin"
+    "BidiFastPathMixin",
+    "MotionBlurMixin", "ImeFocusMixin", "ImeScreenMixin", "ImeChatMixin",
+    "TntCameraMixin", "ItemCooldownsAccessor", "CooldownInstanceAccessor", "GlassCapeMixin",
+    "PickRateMixin",
+    "GpuProfileFrameMixin",
+    "GpuProfileGameMixin",
+    "ScrollStepMixin",
+    "NativeImageAccessor",
+    "SoundManagerAccessor",
+    "SoundSystemAccessor",
+    "BufferBuilderAccessor",
+    "KnifeInputMixin",
+    "KnifeViewmodelMixin",
+    "CsArmMixin",
+    "EditBoxWidgetTypingMixin"
   ],
   "injectors": {
     "defaultRequire": 1

@@ -26,12 +26,18 @@ public final class S1mp1eClient implements ClientModInitializer {
      *  report a key still "pressed" from before the window took focus (e.g. a modifier held while
      *  launching), which used to auto-open the config a few seconds after entering a world. */
     private boolean menuArmed;
+    /** Set by {@code MenuKeyEventMixin} when a menu-key PRESS arrives with no screen open; consumed (always) by the next
+     *  tick, so a tap shorter than a tick, which the state poll below can miss, still opens the menu (26.3 parity). */
+    public static volatile boolean menuKeyEvent;
 
     @Override
     public void onInitializeClient() {
         System.out.println("[S1mp1e] client init — liquid glass 0.1.0 (1.20.1 Fabric)");
         // Essential compat fallback if our preLaunch ran before Essential's loader put it on the classpath
         dev.s1mp1e.glass.compat.essential.EssentialPreLaunch.retry();
+        // 26.3's opt-in render-thread experiments (env S1MP1E_CORE_ISOLATION / S1MP1E_BG_PRIORITY; never throw)
+        dev.s1mp1e.client.perf.CoreIsolation.start();
+        dev.s1mp1e.client.perf.ThreadPriorities.start();
 
         // DEV ONLY (set by `runClient` via -Ds1mp1e.preloadMixinTargets=true, never in production): load the
         // widget classes our GUI mixins target right away, so a broken injection (defaultRequire 1) fails at launch
@@ -128,6 +134,8 @@ public final class S1mp1eClient implements ClientModInitializer {
             // this frame; draw the refractive glass + text here, over the world backdrop grabbed at InGameHud HEAD. A
             // no-op when nothing was captured (Vanilla / Off / module off), so it costs nothing in those modes.
             try { dev.s1mp1e.client.gui.NameTagGlass.render(ctx); } catch (Throwable ignored) {}
+            // TNT fuse labels: the same world-space glass, the same layer
+            try { dev.s1mp1e.client.gui.TntCountdown.render(ctx); } catch (Throwable ignored) {}
             for (Module m : ModuleManager.all()) {
                 if (!(m instanceof HudRenderer)) continue;
                 float vis = HudFade.visibility(m, m.enabled);
@@ -166,8 +174,10 @@ public final class S1mp1eClient implements ClientModInitializer {
             boolean down = mk > 0
                     && client.isWindowFocused()
                     && InputUtil.isKeyPressed(client.getWindow().getHandle(), mk);
+            boolean event = menuKeyEvent;
+            menuKeyEvent = false;   // always consumed: a press must never linger into a later tick
             if (!down) menuArmed = true;   // released -> real presses from now on are intentional
-            if (menuArmed && down && !menuWasDown && client.currentScreen == null) {
+            if ((event || (menuArmed && down && !menuWasDown)) && client.currentScreen == null) {
                 client.setScreen(new S1mp1eConfigScreen());
             }
             menuWasDown = down;

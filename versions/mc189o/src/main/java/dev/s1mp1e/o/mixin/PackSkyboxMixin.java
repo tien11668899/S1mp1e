@@ -24,7 +24,7 @@ import org.spongepowered.asm.mixin.injection.callback.CallbackInfo;
  * Nether and the End keep their own skies.
  */
 @Mixin(WorldRenderer.class)
-public abstract class PackSkyboxMixin {
+public abstract class PackSkyboxMixin implements dev.s1mp1e.o.client.SkyLast.Drawer {
     /** Half the cube's side: its corners (87 blocks away) stay inside the sky pass's far plane (2 × render distance ≥ 128). */
     private static final float S1MP1E$HALF = 50.0F;
 
@@ -37,6 +37,19 @@ public abstract class PackSkyboxMixin {
     private void s1mp1e$skybox(float tickDelta, int anaglyphRenderPass, CallbackInfo ci) {
         if (!PackSky.active || !PackSky.skybox || world == null || !world.dimension.isNatural()) return;
         ci.cancel();
+        // SkyLast: drawn after the opaque terrain instead, only on the pixels nothing opaque covers
+        if (dev.s1mp1e.o.client.SkyLast.defer(tickDelta)) return;
+        s1mp1e$drawSkybox(tickDelta);
+    }
+
+    @Override
+    public void s1mp1e$drawDeferredSky(float tickDelta) {
+        if (!PackSky.active || !PackSky.skybox || world == null || !world.dimension.isNatural()) return;
+        s1mp1e$drawSkybox(tickDelta);
+    }
+
+    @org.spongepowered.asm.mixin.Unique
+    private void s1mp1e$drawSkybox(float tickDelta) {
         Tesselator tesselator = Tesselator.getInstance();
         BufferBuilder buf = tesselator.getBuffer();
         GlStateManager.disableFog();
