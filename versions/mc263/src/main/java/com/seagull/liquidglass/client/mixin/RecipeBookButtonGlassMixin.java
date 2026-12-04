@@ -1,5 +1,6 @@
 package com.seagull.liquidglass.client.mixin;
 
+import com.seagull.liquidglass.client.animation.Ios;
 import com.mojang.renderpearl.api.pipeline.RenderPipeline;
 import com.seagull.liquidglass.client.animation.Fade;
 import com.seagull.liquidglass.client.render.GlassCorners;
@@ -67,17 +68,19 @@ public abstract class RecipeBookButtonGlassMixin {
       boolean over = self.isHoveredOrFocused();
       Fade hover = lg$hover.get(self);
       if (hover == null) {
-         hover = new Fade(over ? 1.0F : 0.0F, LG_HOVER_MS);
+         hover = new Fade(over ? 1.0F : 0.0F, Ios.DEFAULT);
          lg$hover.put(self, hover);
       }
       float target = over ? 1.0F : 0.0F;
       if (hover.target() != target) {
-         hover.snap(hover.value());
+         // (the iOS spring retargets from the live value and velocity: no snap)
          hover.to(target);
       }
       int liftG = Math.round(255.0F * (1.0F - LG_LIFT_ON * hover.value())) & 0xFF;
       int alphaByte = Math.round(255.0F * ScreenOpenFade.value(Minecraft.getInstance().gui.screen())) & 0xFF;
       int col = (self.active ? 255 : 102) << 24 | GlassCorners.knobByte(w, h) << 16 | liftG << 8 | alphaByte;
+      // the iOS toolbar-button material under the button's rim and hover light
+      if (GlassPipeline.capsuleUsable()) { com.seagull.liquidglass.client.render.IosMaterial m = com.seagull.liquidglass.client.render.IosMaterial.TOOLBAR_BUTTON; ((GuiGraphicsExtractorAccessor) g).liquidglass$guiRenderState().addGuiElement(new GlassRectRenderState(GlassPipeline.capsule(), m.textureSetup(), g.pose(), x, y, x + w, y + h, 10, m.color(GlassCorners.knobByte(w, h) << 16 | 0xFF00 | alphaByte), null)); }
       ((GuiGraphicsExtractorAccessor) g).liquidglass$guiRenderState()
             .addGuiElement(new GlassRectRenderState(GlassPipeline.btn(), TextureSetup.noTexture(), g.pose(), x, y, x + w, y + h, 10, col, null));
       g.blit(RenderPipelines.GUI_TEXTURED, LG_ICON, x, y, 0.0F, 0.0F, w, h, 20, 18);

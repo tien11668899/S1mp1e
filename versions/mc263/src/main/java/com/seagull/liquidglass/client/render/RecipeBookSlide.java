@@ -1,5 +1,7 @@
 package com.seagull.liquidglass.client.render;
 
+import com.seagull.liquidglass.client.animation.Ios;
+
 
 /**
  * The recipe book slides out from BEHIND the inventory instead of popping in, and slides back behind it when closed.
@@ -57,7 +59,7 @@ public final class RecipeBookSlide {
    private static float progress() {
       float t = (net.minecraft.util.Util.getNanos() - startNs) / 1.0e9F * timeScale;
       if (t <= 0F) return 0F;
-      float p = 1F - (1F + W * t) * (float) Math.exp(-W * t);
+      float p = Ios.step(Ios.DEFAULT, t);
       return p >= 0.998F ? 1F : p;
    }
 

@@ -1,5 +1,6 @@
 package com.seagull.liquidglass.client.mixin;
 
+import com.seagull.liquidglass.client.animation.Ios;
 import com.seagull.liquidglass.client.render.BossGhost;
 import com.seagull.liquidglass.client.render.GlassPipeline;
 import com.seagull.liquidglass.client.render.GlassRectRenderState;
@@ -74,8 +75,7 @@ public abstract class BossBarGlassMixin {
             if (now - it.next()[1] > 5_000_000_000L) it.remove();
          }
       }
-      float t = (now - s[0]) / 1.0e9F / LG_FADE_S;
-      return t <= 0F ? 0F : (t >= 1F ? 1F : t);
+      return Ios.progress(Ios.BLUR_IN, (now - s[0]) / 1.0e9F);   // iOS blur-in spring
    }
 
    @Inject(
@@ -99,10 +99,10 @@ public abstract class BossBarGlassMixin {
       if (bar == BAR_BACKGROUND_SPRITES) {
          int x0 = x - MARGIN, y0 = y - MARGIN, x1 = x + width + MARGIN, y1 = y + h + MARGIN;
          if (GlassPipeline.capsuleUsable()) {
-            TextureSetup ts = TextureSetup.singleTexture(GlassPipeline.backdropView(), GlassPipeline.sampler());
+            TextureSetup ts = com.seagull.liquidglass.client.render.IosMaterial.THIN_DARK.textureSetup();
             int opacity = Math.round(GLASS_OPACITY * f) & 0xFF;
             ((GuiGraphicsExtractorAccessor) g).liquidglass$guiRenderState().addGuiElement(
-               new GlassRectRenderState(GlassPipeline.capsule(), ts, g.pose(), x0, y0, x1, y1, 8, GLASS_KNOBS | opacity, null));
+               new GlassRectRenderState(GlassPipeline.capsule(), ts, g.pose(), x0, y0, x1, y1, 8, com.seagull.liquidglass.client.render.IosMaterial.THIN_DARK.apply(GLASS_KNOBS | opacity), null));
          } else {
             HudGlass.glassBox(g, x0, y0, x1, y1, 0.9F * f);
          }

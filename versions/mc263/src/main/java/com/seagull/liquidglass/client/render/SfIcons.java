@@ -1,5 +1,6 @@
 package com.seagull.liquidglass.client.render;
 
+import com.seagull.liquidglass.client.animation.Ios;
 import com.mojang.blaze3d.platform.NativeImage;
 import com.mojang.blaze3d.systems.RenderSystem;
 import com.mojang.renderpearl.api.textures.AddressMode;
@@ -165,12 +166,12 @@ public final class SfIcons {
       Fade f = HOVER.get(key);
       if (f == null) {
          if (HOVER.size() > 512) HOVER.clear();
-         f = new Fade(over ? 1.0F : 0.0F, 100.0F);
+         f = new Fade(over ? 1.0F : 0.0F, Ios.DEFAULT);
          HOVER.put(key, f);
       }
       float target = over ? 1.0F : 0.0F;
       if (f.target() != target) {
-         f.snap(f.value());
+         // (the iOS spring retargets from the live value and velocity: no snap)
          f.to(target);
       }
       return f.value();

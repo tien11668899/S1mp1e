@@ -1,5 +1,6 @@
 package com.seagull.liquidglass.client.render;
 
+import com.seagull.liquidglass.client.animation.Ios;
 import java.util.ArrayList;
 import java.util.IdentityHashMap;
 import java.util.List;
@@ -60,7 +61,7 @@ public final class ChatArrival {
    private static float spring(long now, long born) {
       float t = (now - born) / 1.0e9F;
       if (t <= 0F) return 0F;
-      float p = 1F - (1F + W * t) * (float) Math.exp(-W * t);
+      float p = Ios.step(Ios.DEFAULT, t);
       return p >= 0.998F ? 1F : p;
    }
 

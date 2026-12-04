@@ -82,6 +82,17 @@ public final class MinimapData {
     private static ByteBuffer tileBuf;   // 16 x 16 RGBA
     private static ByteBuffer pixelBuf;  // 1 RGBA
     private static ByteBuffer zeroTile;  // 16 x 16 zeros
+
+    // ---- 3D 小地圖：第二張環狀貼圖（同樣的位址），每格 R 高度+32768、G 原色 r|g<<8、B 原色 b|旗標<<8、A 已知 ----
+    private static GpuTexture terrain;
+    private static GpuTextureView terrainView;
+    private static GpuSampler nearest;
+    private static ByteBuffer terrainTile;      // 16 x 16 x 8 bytes
+    private static ByteBuffer terrainPixel;     // 8 bytes
+    private static ByteBuffer zeroTerrainTile;  // 16 x 16 x 8 zeros
+    /** 每個槽位（區塊）最高／最低的地表：3D 射線從最高的上方開始、低於最低就停。 */
+    private static short[] slotMaxH, slotMinH;
+    private static final short NO_H = Short.MIN_VALUE;
     private static final int[] heights = new int[17 * 16];   // row 0 = the row north of the tile
     private static final MinimapColors.Column col = new MinimapColors.Column();
     private static final MinimapColors.Column colNorth = new MinimapColors.Column();
@@ -111,6 +122,47 @@ public final class MinimapData {
     public static boolean hasTexture() { return texture != null; }
     static GpuTextureView view() { return view; }
     static GpuSampler sampler() { return sampler; }
+    static GpuTextureView terrainView() { return terrainView; }
+    /** 不內插的取樣器（地形與參數貼圖只用 texelFetch，但 GUI 綁定還是要一個）。 */
+    static GpuSampler nearestSampler() { return nearest; }
+
+    /** 已載入範圍（環狀貼圖裡有內容的區塊）：方塊座標 [min, max)。 */
+    static int windowMinX() { return (pcx - half) << 4; }
+    static int windowMinZ() { return (pcz - half) << 4; }
+    static int windowMaxX() { return (pcx + half) << 4; }
+    static int windowMaxZ() { return (pcz + half) << 4; }
+
+    /** {@link #heightRange} 的結果（沒有已知的區塊時兩個都是 NO_H）。 */
+    static int rangeMin, rangeMax;
+
+    /**
+     * {@link #heightRange} 的快取：玩家換區塊或半徑改變時才整片重算（最遠縮放要掃 55×55 個區塊，每幀做占了渲染執行緒
+     * 3%）；之後新畫好的格子只會把範圍撐寬（{@link #widenSlot}）。清掉的區塊不縮小範圍：範圍偏寬只是射線多走幾步。
+     */
+    private static int hrCx = Integer.MIN_VALUE, hrCz = Integer.MIN_VALUE, hrR = -1;
+    private static int hrLo = Integer.MAX_VALUE, hrHi = Integer.MIN_VALUE;
+
+    /** 玩家所在區塊周圍 {@code radiusChunks} 內已畫好的區塊裡，地表的最低與最高（3D 射線的上下界）。 */
+    static void heightRange(int centerBlockX, int centerBlockZ, int radiusChunks) {
+        rangeMin = rangeMax = NO_H;
+        if (slotMaxH == null) return;
+        int ccx = centerBlockX >> 4, ccz = centerBlockZ >> 4;
+        if (ccx != hrCx || ccz != hrCz || radiusChunks != hrR) {
+            int lo = Integer.MAX_VALUE, hi = Integer.MIN_VALUE;
+            for (int z = ccz - radiusChunks; z <= ccz + radiusChunks; z++) {
+                for (int x = ccx - radiusChunks; x <= ccx + radiusChunks; x++) {
+                    if (!inWindow(x, z)) continue;
+                    int sl = slot(x, z);
+                    if (owner[sl] != key(x, z) || slotMaxH[sl] == NO_H) continue;
+                    lo = Math.min(lo, slotMinH[sl]);
+                    hi = Math.max(hi, slotMaxH[sl]);
+                }
+            }
+            hrCx = ccx; hrCz = ccz; hrR = radiusChunks;
+            hrLo = lo; hrHi = hi;
+        }
+        if (hrHi != Integer.MIN_VALUE) { rangeMin = hrLo; rangeMax = hrHi; }
+    }
 
     /** Texture side for a render distance: the window (s chunks) must hold every chunk the server can send. */
     private static int sizeFor(int renderDistance) {
@@ -125,6 +177,7 @@ public final class MinimapData {
      */
     static boolean ensure(Minecraft mc) {
         ClientLevel lvl = mc.level;
+        MapStore.ensureContext(mc);   // 地圖存檔跟著世界／維度
         if (lvl == null || mc.player == null) { release(); return false; }
         int want = sizeFor(mc.options.getEffectiveRenderDistance());
         // Map style switched in the ClickGUI: every texel is coloured with the other palette, so start over.
@@ -160,15 +213,26 @@ public final class MinimapData {
         view = dev.createTextureView(texture);
         if (sampler == null)
             sampler = dev.createSampler(AddressMode.REPEAT, AddressMode.REPEAT, FilterMode.LINEAR, FilterMode.LINEAR, 1, OptionalDouble.empty());
-        // start fully "unknown": one zero upload of the whole texture
-        ByteBuffer zeros = MemoryUtil.memCalloc(n * n * 4);
+        if (nearest == null)
+            nearest = dev.createSampler(AddressMode.REPEAT, AddressMode.REPEAT, FilterMode.NEAREST, FilterMode.NEAREST, 1, OptionalDouble.empty());
+        terrain = dev.createTexture(() -> "s1mp1e:minimap_terrain", GpuTexture.USAGE_COPY_DST | GpuTexture.USAGE_TEXTURE_BINDING,
+                GpuFormat.RGBA16_UNORM, n, n, 1, 1);
+        terrainView = dev.createTextureView(terrain);
+        // start fully "unknown": one zero upload of each whole texture
+        ByteBuffer zeros = MemoryUtil.memCalloc(n * n * 8);
         try {
-            dev.createCommandEncoder().writeToTexture(texture, zeros, 0, 0, 0, 0, n, n);
+            CommandEncoder enc = dev.createCommandEncoder();
+            enc.writeToTexture(texture, zeros, 0, 0, 0, 0, n, n);
+            enc.writeToTexture(terrain, zeros, 0, 0, 0, 0, n, n);
         } finally {
             MemoryUtil.memFree(zeros);
         }
         owner = new long[s * s];
         Arrays.fill(owner, EMPTY);
+        slotMaxH = new short[s * s];
+        slotMinH = new short[s * s];
+        Arrays.fill(slotMaxH, NO_H);
+        Arrays.fill(slotMinH, NO_H);
         relevantY = new short[n * n];
         Arrays.fill(relevantY, UNKNOWN_Y);
         buckets = new LongArrayFIFOQueue[half + 2];
@@ -177,8 +241,37 @@ public final class MinimapData {
             tileBuf = MemoryUtil.memAlloc(16 * 16 * 4);
             pixelBuf = MemoryUtil.memAlloc(4);
             zeroTile = MemoryUtil.memCalloc(16 * 16 * 4);
+            terrainTile = MemoryUtil.memAlloc(16 * 16 * 8);
+            terrainPixel = MemoryUtil.memAlloc(8);
+            zeroTerrainTile = MemoryUtil.memCalloc(16 * 16 * 8);
         }
         clearJobs();
+    }
+
+    /**
+     * 一格的地形（8 bytes，RGBA16_UNORM 的四個 16 位元通道，小端序 = LWJGL 緩衝區的原生順序）：高度+32768、原色 r|g<<8、
+     * 原色 b|旗標<<8（bit0 水、bit1–6 地圖顏色編號）、已知 0xFFFF。沒有顏色的格子全 0（未知），和顏色貼圖一致。
+     */
+    private static void putTerrain(ByteBuffer b, int off, MinimapColors.Column c) {
+        int rgb = MinimapColors.baseRgb(c);
+        if (rgb == 0) { b.putLong(off, 0L); return; }
+        int h = Math.max(-32768, Math.min(32767, c.height3d)) + 32768;
+        int flags = (MinimapColors.isWater(c) ? 1 : 0) | ((c.colour3d == null ? 0 : c.colour3d.id & 63) << 1);   // bit1–6 地圖顏色編號（遠景地形用）
+        b.putShort(off, (short) h);
+        b.putShort(off + 2, (short) (((rgb >> 16) & 0xFF) | (((rgb >> 8) & 0xFF) << 8)));
+        b.putShort(off + 4, (short) ((rgb & 0xFF) | (flags << 8)));
+        b.putShort(off + 6, (short) 0xFFFF);
+    }
+
+    /** 一格的高度算進它那個槽位（區塊 cx, cz）的最高／最低（只會變寬；整塊重算時重設），也撐寬 heightRange 的快取。 */
+    private static void widenSlot(int sl, int h, int cx, int cz) {
+        short v = clampShort(h);
+        if (slotMaxH[sl] == NO_H || v > slotMaxH[sl]) slotMaxH[sl] = v;
+        if (slotMinH[sl] == NO_H || v < slotMinH[sl]) slotMinH[sl] = v;
+        if (Math.abs(cx - hrCx) <= hrR && Math.abs(cz - hrCz) <= hrR) {
+            if (v > hrHi) hrHi = v;
+            if (v < hrLo) hrLo = v;
+        }
     }
 
     /** Free the GPU texture and forget everything (module off, world left, dimension or render distance changed). */
@@ -186,11 +279,18 @@ public final class MinimapData {
         active = false;
         if (view != null) { try { view.close(); } catch (Throwable ignored) {} }
         if (texture != null) { try { texture.close(); } catch (Throwable ignored) {} }
+        if (terrainView != null) { try { terrainView.close(); } catch (Throwable ignored) {} }
+        if (terrain != null) { try { terrain.close(); } catch (Throwable ignored) {} }
         view = null;
         texture = null;
+        terrainView = null;
+        terrain = null;
         level = null;
         owner = null;
         relevantY = null;
+        slotMaxH = slotMinH = null;
+        hrCx = hrCz = Integer.MIN_VALUE;
+        hrR = -1;
         windowValid = false;
         clearJobs();
     }
@@ -352,18 +452,24 @@ public final class MinimapData {
         }
         int sl = slot(cx, cz);
         int baseX = Math.floorMod(x0, n), baseZ = Math.floorMod(z0, n);
+        slotMaxH[sl] = slotMinH[sl] = NO_H;
         for (int z = 0; z < 16; z++) {
             for (int x = 0; x < 16; x++) {
                 MinimapColors.surface(level, chunk, x0 + x, z0 + z, pos, col);
                 int northH = heights[z * 16 + x];
                 if (northH == Integer.MIN_VALUE) northH = col.height;
                 heights[(z + 1) * 16 + x] = col.height;
-                tileBuf.putInt((z * 16 + x) * 4, MinimapColors.shade(col, northH, x0 + x, z0 + z));
+                int shaded = MinimapColors.shade(col, northH, x0 + x, z0 + z);
+                tileBuf.putInt((z * 16 + x) * 4, shaded);
+                putTerrain(terrainTile, (z * 16 + x) * 8, col);
+                if (shaded != 0) widenSlot(sl, col.height3d, cx, cz);
                 relevantY[(baseZ + z) * n + baseX + x] = clampShort(col.relevantY);
             }
         }
         long t1 = STATS ? System.nanoTime() : 0L;
         enc.writeToTexture(texture, tileBuf, 0, 0, baseX, baseZ, 16, 16);
+        enc.writeToTexture(terrain, terrainTile, 0, 0, baseX, baseZ, 16, 16);
+        MapStore.putChunk(cx, cz, tileBuf, terrainTile);   // 全螢幕地圖：記住探索過的地方
         owner[sl] = key(cx, cz);
         // a full tile supersedes any pending column jobs of this chunk (they are skipped when they come up)
         columnsPerChunk.remove(key(cx, cz));
@@ -387,8 +493,11 @@ public final class MinimapData {
                 MinimapColors.surface(level, north, x0 + x, wz - 1, pos, colNorth);
                 northH = colNorth.height;
             }
-            tileBuf.putInt(x * 4, MinimapColors.shade(col, northH, x0 + x, wz));
+            int shaded = MinimapColors.shade(col, northH, x0 + x, wz);
+            tileBuf.putInt(x * 4, shaded);
             relevantY[tz * n + tx + x] = clampShort(col.relevantY);
+            putTerrain(terrainPixel, 0, col);
+            MapStore.putColumn(x0 + x, wz, shaded, terrainPixel.getLong(0));
         }
         long t1 = STATS ? System.nanoTime() : 0L;
         enc.writeToTexture(texture, tileBuf, 0, 0, tx, tz, 16, 1);
@@ -411,10 +520,15 @@ public final class MinimapData {
             northH = colNorth.height;
         }
         int tx = Math.floorMod(wx, n), tz = Math.floorMod(wz, n);
-        pixelBuf.putInt(0, MinimapColors.shade(col, northH, wx, wz));
+        int shaded = MinimapColors.shade(col, northH, wx, wz);
+        pixelBuf.putInt(0, shaded);
+        putTerrain(terrainPixel, 0, col);
+        if (shaded != 0) widenSlot(slot(cx, cz), col.height3d, cx, cz);
         relevantY[tz * n + tx] = clampShort(col.relevantY);
         long t1 = STATS ? System.nanoTime() : 0L;
         enc.writeToTexture(texture, pixelBuf, 0, 0, tx, tz, 1, 1);
+        enc.writeToTexture(terrain, terrainPixel, 0, 0, tx, tz, 1, 1);
+        MapStore.putColumn(wx, wz, shaded, terrainPixel.getLong(0));
         if (STATS) { statColumns++; statBytes += 4; timed(t0, t1, System.nanoTime()); }
         return true;
     }
@@ -423,6 +537,8 @@ public final class MinimapData {
         int sx = sl % s, sz = sl / s;
         long t0 = STATS ? System.nanoTime() : 0L;
         enc.writeToTexture(texture, zeroTile, 0, 0, sx * 16, sz * 16, 16, 16);
+        enc.writeToTexture(terrain, zeroTerrainTile, 0, 0, sx * 16, sz * 16, 16, 16);
+        slotMaxH[sl] = slotMinH[sl] = NO_H;
         for (int z = 0; z < 16; z++) Arrays.fill(relevantY, (sz * 16 + z) * n + sx * 16, (sz * 16 + z) * n + sx * 16 + 16, UNKNOWN_Y);
         if (STATS) { statClears++; statBytes += 16 * 16 * 4; timed(t0, t0, System.nanoTime()); }
     }

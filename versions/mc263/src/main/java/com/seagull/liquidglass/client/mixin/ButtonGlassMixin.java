@@ -1,5 +1,6 @@
 package com.seagull.liquidglass.client.mixin;
 
+import com.seagull.liquidglass.client.animation.Ios;
 import java.util.WeakHashMap;
 
 import com.mojang.renderpearl.api.pipeline.RenderPipeline;
@@ -65,11 +66,12 @@ public abstract class ButtonGlassMixin {
          boolean over = self.isHoveredOrFocused();
          Fade hover = lg$hoverFades.get(self);
          if (hover == null) {
-            hover = new Fade(over ? 1.0F : 0.0F, HOVER_FADE_MS);   // start settled: no flash on a rebuilt screen
+            hover = new Fade(over ? 1.0F : 0.0F, Ios.DEFAULT);   // start settled: no flash on a rebuilt screen
             lg$hoverFades.put(self, hover);
          }
          lg$retarget(hover, over ? 1.0F : 0.0F);
-         float lift = LIFT_ON * hover.value();
+         // hover lift, or the iOS flex press glow when that is brighter (small buttons glow fully, wide ones 0.2)
+         float lift = Math.max(LIFT_ON * hover.value(), Math.min(1.0F, com.seagull.liquidglass.client.render.FlexGlow.get(self)));
          int liftG = Math.round(255.0F * (1.0F - lift)) & 0xFF;
 
          // screen-open opacity: the fade shared with the glass option sliders, restarted per screen instance
@@ -77,6 +79,15 @@ public abstract class ButtonGlassMixin {
          int alphaByte = Math.round((tint >>> 24 & 0xFF) * ScreenOpenFade.value(screen)) & 0xFF;
 
          int col = (self.active ? 255 : 102) << 24 | 0xFF0000 | liftG << 8 | alphaByte;
+         // the iOS toolbar-button material (toolbarButtonBackground: blur 15, saturation 1.1, luminance curve)
+         // under the button's own rim / hover light
+         if (GlassPipeline.capsuleUsable()) {
+            com.seagull.liquidglass.client.render.IosMaterial m = com.seagull.liquidglass.client.render.IosMaterial.TOOLBAR_BUTTON;
+            ((GuiGraphicsExtractorAccessor)g)
+               .liquidglass$guiRenderState()
+               .addGuiElement(new GlassRectRenderState(GlassPipeline.capsule(), m.textureSetup(), g.pose(), x, y, x + w, y + h, 10,
+                  m.color(0xFFFF00 | alphaByte), null));
+         }
          ((GuiGraphicsExtractorAccessor)g)
             .liquidglass$guiRenderState()
             .addGuiElement(new GlassRectRenderState(GlassPipeline.btn(), TextureSetup.noTexture(), g.pose(), x, y, x + w, y + h, 10, col, null));
@@ -89,7 +100,7 @@ public abstract class ButtonGlassMixin {
    private static void lg$retarget(Fade fade, float target) {
       if (fade.target() != target) {
          float current = fade.value();
-         fade.snap(current);
+         // (the iOS spring retargets from the live value and velocity: no snap)
          fade.to(target);
       }
    }

@@ -1,0 +1,39 @@
+{
+  "required": false,
+  "minVersion": "0.8",
+  "package": "dev.s1mp1e.client.realmixin",
+  "plugin": "dev.s1mp1e.client.real.SodiumMixinPlugin",
+  "compatibilityLevel": "JAVA_21",
+  "client": [
+    "RealSodiumProgramMixin",
+    "RealSodiumRenderMixin",
+    "SodiumWorldRendererAccessor",
+    "RealSodiumBlockClassMixin",
+    "RealSodiumFluidClassMixin",
+    "RealSodiumLavaLayerMixin",
+    "RealSodiumVertexClassMixin",
+    "RealSodiumWaterMergeMixin",
+    "RealSodiumTerrainMergeMixin",
+    "RealSodiumMeshTaskMixin",
+    "RealSodiumLodBlockMixin",
+    "RealSodiumLodCullMixin",
+    "RealSodiumRegionCulledMixin",
+    "RealSodiumDistanceMixin",
+    "RealSodiumIndexedLatchMixin",
+    "RealSodiumIndexedVertexBufferMixin",
+    "RealSodiumIndexedBuffersMixin",
+    "RealSodiumIndexedMeshPartsMixin",
+    "RealSodiumIndexedOutputMixin",
+    "RealSodiumIndexedStorageMixin",
+    "RealSodiumIndexedUploadMixin",
+    "RealSodiumIndexedRegionMixin",
+    "RealSodiumIndexedDrawMixin",
+    "VKMultiDrawBatchAccessor",
+    "RealSodiumMeshDrawMixin",
+    "LevelSliceAccessor",
+    "BlockRenderContextAccessor"
+  ],
+  "injectors": {
+    "defaultRequire": 1
+  }
+}

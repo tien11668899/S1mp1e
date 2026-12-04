@@ -27,10 +27,8 @@ import org.spongepowered.asm.mixin.injection.callback.CallbackInfo;
 @Mixin(MenuTabBar.class)
 public abstract class SegmentedTabBarMixin {
 
-   /** Pill glide time constant (the S1mp1e menu's tab slide feel). */
-   @Unique private static final float LG_TAU = 0.075F;
-   /** Per bar: pill x0, x1 and the last frame time (double: nanos stay exact). */
-   @Unique private static final WeakHashMap<MenuTabBar, double[]> LG_PILL = new WeakHashMap<>();
+   /** Per bar: the iOS selection lens (TabLens), its width spring and the last frame time. */
+   @Unique private static final WeakHashMap<MenuTabBar, Object[]> LG_PILL = new WeakHashMap<>();
 
    @Inject(method = "extractWidgetRenderState", at = @At("HEAD"))
    private void lg$segment(GuiGraphicsExtractor g, int mouseX, int mouseY, float delta, CallbackInfo ci) {
@@ -50,19 +48,30 @@ public abstract class SegmentedTabBarMixin {
       if (sel != null) {
          float tx0 = sel.getX() + 3, tx1 = sel.getRight() - 3;
          long now = Util.getNanos();
-         double[] st = LG_PILL.get((MenuTabBar) (Object) this);
+         // the iOS 26 segmented / tab-bar selection lens: a click is a tap (lift, slide on 0.9 / 0.4, settle after
+         // lensHangTime); the width follows on the same selection spring
+         Object[] st = LG_PILL.get((MenuTabBar) (Object) this);
          if (st == null) {
-            st = new double[] { tx0, tx1, now };
+            st = new Object[] { new com.seagull.liquidglass.client.animation.TabLens((tx0 + tx1) / 2.0F, (y0 + y1) / 2.0F, tx1 - tx0),
+               new com.seagull.liquidglass.client.animation.IosSpring(tx1 - tx0, com.seagull.liquidglass.client.animation.Ios.TAB_SELECT.damping, com.seagull.liquidglass.client.animation.Ios.TAB_SELECT.response),
+               new long[] { now } };
             LG_PILL.put((MenuTabBar) (Object) this, st);
          }
-         float dt = Math.min(0.1F, Math.max(0.0F, (now - (long) st[2]) / 1.0e9F));
-         float k = 1.0F - (float) Math.exp(-dt / LG_TAU);
-         st[0] += (tx0 - st[0]) * k;
-         st[1] += (tx1 - st[1]) * k;
-         st[2] = now;
-         if (Math.abs(st[0] - tx0) < 0.05) st[0] = tx0;
-         if (Math.abs(st[1] - tx1) < 0.05) st[1] = tx1;
-         GlassWidgets.capsule(g, (float) st[0], y0 + 2, (float) st[1], y1 - 2, 1.0F, 0.81F, a, true);
+         com.seagull.liquidglass.client.animation.TabLens lens = (com.seagull.liquidglass.client.animation.TabLens) st[0];
+         com.seagull.liquidglass.client.animation.IosSpring width = (com.seagull.liquidglass.client.animation.IosSpring) st[1];
+         long[] lastNs = (long[]) st[2];
+         float dt = Math.min(0.1F, Math.max(0.0F, (now - lastNs[0]) / 1.0e9F));
+         lastNs[0] = now;
+         lens.select((tx0 + tx1) / 2.0F, (y0 + y1) / 2.0F, false);
+         width.setTarget(tx1 - tx0);
+         lens.update(dt);
+         width.update(dt);
+         float hw = width.value() / 2.0F * lens.sx();
+         float hh = ((y1 - 2) - (y0 + 2)) / 2.0F * lens.sy();
+         float cx = lens.x(), cy = (y0 + y1) / 2.0F;
+         // lifted: the pill clears (white lift 0.81 -> 0.03), as the lens does
+         float lift = 0.81F + (0.03F - 0.81F) * lens.lift();
+         GlassWidgets.capsule(g, cx - hw, cy - hh, cx + hw, cy + hh, 1.0F, lift, a, true);
       }
       dev.s1mp1e.client.gui.SegmentedTabs.active = true;
    }

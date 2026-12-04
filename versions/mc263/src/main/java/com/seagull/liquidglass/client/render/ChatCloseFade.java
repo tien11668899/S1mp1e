@@ -1,5 +1,7 @@
 package com.seagull.liquidglass.client.render;
 
+import com.seagull.liquidglass.client.animation.Ios;
+
 /**
  * Fade the chat input OUT when chat closes. The bar and its text are drawn by {@code ChatScreen}, which is gone the
  * instant chat closes, so they would pop away. {@code ChatInputGlassMixin} calls {@link #begin} from
@@ -28,16 +30,15 @@ public final class ChatCloseFade {
    /** Bar ghost opacity 0..1 (0 once over). */
    public static float alpha() {
       if (closeNs == 0L) return 0F;
-      float t = (net.minecraft.util.Util.getNanos() - closeNs) / 1.0e9F / OUT_S;
-      if (t >= 1F) return 0F;
-      return 1F - (t < 0F ? 0F : t);
+      // iOS content blur-out spring (0.8 / 0.45)
+      return 1F - Ios.progress(Ios.BLUR_OUT, (net.minecraft.util.Util.getNanos() - closeNs) / 1.0e9F);
    }
 
    /** Text ghost progress 0..1 (1 = gone); a little longer than the bar so the words visibly lift off. */
    public static float textProgress() {
       if (closeNs == 0L) return 1F;
-      float t = (net.minecraft.util.Util.getNanos() - closeNs) / 1.0e9F / TEXT_OUT_S;
-      return t >= 1F ? 1F : Math.max(0F, t);
+      // the words lift off on the menu morph's eject spring (0.75 / 0.5)
+      return Ios.progress(Ios.MORPH_EJECT, (net.minecraft.util.Util.getNanos() - closeNs) / 1.0e9F);
    }
 
    public static boolean active() {

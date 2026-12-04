@@ -24,7 +24,8 @@ import org.spongepowered.asm.mixin.injection.callback.CallbackInfo;
 @Mixin(AbstractScrollArea.class)
 public abstract class ScrollAreaSmoothMixin implements SmoothScrollHost {
 
-   @Unique private static final double LG_TAU = 0.085;
+   /** iOS UIScrollView.DecelerationRate.fast (0.99 per ms): a wheel notch glides out with this time constant. */
+   @Unique private static final double LG_TAU = com.seagull.liquidglass.client.animation.Ios.decelerationTau(com.seagull.liquidglass.client.animation.Ios.DECELERATION_FAST);
 
    @Shadow public abstract double scrollAmount();
    @Shadow public abstract void setScrollAmount(double amount);

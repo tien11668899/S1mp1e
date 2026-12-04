@@ -34,7 +34,8 @@ dependencies {
     // Compile-only: Sodium + Reese's Sodium Options, for the liquid-glass video-settings restyle
     // (liquidglass.rso.mixins.json, applied only when RSO is installed). Plain files, not modCompileOnly, so Loom
     // leaves their class tweakers alone; for a dev test drop the same jars into run/mods.
-    compileOnly files('libs/compat/sodium-fabric-0.9.1+mc26.2.jar', 'libs/compat/reeses-sodium-options-fabric-2.2.3+mc26.2.jar')
+    // Sodium 0.9.2+mc26.3 = the version players run; the S1mp1e Real renderer mixes into its terrain renderer.
+    compileOnly files('libs/compat/sodium-fabric-0.9.2+mc26.3.jar', 'libs/compat/reeses-sodium-options-fabric-2.2.3+mc26.2.jar')
     // Essential 1.5 (the only line for 26.3): Elementa 774 / UniversalCraft 534, extract-to-texture renderer.
     compileOnly files('libs/compat/essential/elementa-774.jar', 'libs/compat/essential/universalcraft-26.3-fabric-534.jar', 'libs/compat/essential/kotlin-stdlib-2.3.0.jar', 'libs/compat/essential/essential-1.5.0.1-26.3.jar')
 }

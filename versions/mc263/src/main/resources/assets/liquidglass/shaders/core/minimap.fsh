@@ -8,14 +8,14 @@
 // The fractional coordinate U/V must stay inside [-1.5, 2.5); the Java side guarantees it. A constant integer
 // offset changes neither fwidth() nor the REPEAT sampling of the map texture, so it costs nothing.
 //
-//   kV = mode * 8 + flags          mode 0 map, 1 lens (player marker glass), 2 heading beam, 3 dot
+//   kV = mode * 8 + flags          mode 0 map, 1 lens (player marker glass), 2 heading beam, 3 dot, 5 image (an offscreen render: the 3D map)
 //   kU = mode-specific value       map: square corner radius as a fraction of the half-size, 0..63
 //
 // Map and lens quads carry MAP-TEXTURE coordinates in UV (world xz / texture size, unwrapped; REPEAT wraps them)
 // and their element-local 0..1 coordinate in vColor.rg (exactly 0 or 1 at the corners, so interpolation is exact);
 // vColor.a is the element opacity. Beam and dot quads carry the local coordinate in UV and their colour in vColor.
 //
-// Map flags: bit0 square shape, bit1 soft colours. Dot flags: bit0 white edge (player inner circle) else dark edge.
+// Map flags: bit0 square shape, bit1 soft colours, bit2 chunk grid. Dot flags: bit0 white edge (player inner circle) else dark edge.
 
 layout(std140) uniform DynamicTransforms {
     mat4 ModelViewMat;
@@ -107,6 +107,27 @@ void main() {
         bool outside = max(abs(fromCentre.x), abs(fromCentre.y)) > limit;
 
         vec4 c = mapColour(uv, soft, outside);
+        if ((flags & 4) != 0 && !outside) {
+            // 區塊格線：每 16 格一條，一個實體像素寬（貼圖座標 = 世界方塊 mod N，N 是 16 的倍數）
+            vec2 wp = uv * vec2(textureSize(Sampler0, 0));
+            vec2 dist = abs(fract(wp / 16.0 + 0.5) - 0.5) * 16.0;
+            vec2 fw = max(fwidth(wp), vec2(1e-4));
+            float l = 1.0 - smoothstep(0.5, 1.5, min(dist.x / fw.x, dist.y / fw.y));
+            c.rgb = mix(c.rgb, vec3(1.0), l * 0.40);
+        }
+        fragColor = vec4(c.rgb, c.a * cov * vColor.a) * ColorModulator;
+        return;
+    }
+
+    if (mode == 5) {
+        // ---------------- an offscreen image (the 3D map, rendered into its own texture), masked like the map ----------------
+        bool square = (flags & 1) != 0;
+        vec2 inner = halfPx - vec2(aa);
+        float d = square ? sdRoundBox(p, inner, min(inner.x, inner.y) * clamp(kU / 63.0, 0.0, 1.0))
+                         : length(p) - min(inner.x, inner.y);
+        float cov = 1.0 - smoothstep(-aa, aa, d);
+        if (cov <= 0.001) discard;
+        vec4 c = texture(Sampler0, uv);
         fragColor = vec4(c.rgb, c.a * cov * vColor.a) * ColorModulator;
         return;
     }

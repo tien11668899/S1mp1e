@@ -1,5 +1,6 @@
 package com.seagull.liquidglass.client.mixin;
 
+import com.seagull.liquidglass.client.animation.Ios;
 import com.seagull.liquidglass.client.render.GlassPipeline;
 import dev.s1mp1e.client.hud.HudGlass;
 import net.minecraft.client.gui.Font;
@@ -38,7 +39,7 @@ public abstract class ActionBarGlassMixin {
       long now = net.minecraft.util.Util.getNanos();
       if (now - lg$lastDrawn > LG_GONE_NS) lg$shownAt = now;
       lg$lastDrawn = now;
-      float t = (now - lg$shownAt) / 1.0e9F / LG_FADE_S;
+      float t = Ios.progress(Ios.BLUR_IN, (now - lg$shownAt) / 1.0e9F);   // iOS blur-in spring
       if (t >= 1F) return argb;
       float f = t <= 0F ? 0F : t;
       int a = Math.round((argb >>> 24 & 0xFF) * f) & 0xFF;

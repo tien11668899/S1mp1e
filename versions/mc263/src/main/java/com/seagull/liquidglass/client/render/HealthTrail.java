@@ -15,6 +15,7 @@ public final class HealthTrail {
    private static final float MAX_ALPHA = 0.9F;
 
    private static float trail = Float.NaN;
+   private static float trailV;                 // drain velocity (iOS default spring)
    private static int lastHealth = -1;
    private static float drainFrom;
    private static long holdUntil;
@@ -36,7 +37,9 @@ public final class HealthTrail {
          drainFrom = Math.max(drainFrom, trail);
       }
       lastHealth = health;
-      if (now >= holdUntil) trail += (health - trail) * (1F - (float) Math.exp(-dt / DRAIN_TAU));
+      // drains on the iOS default spring (1.0 / 0.5) once the hold is over
+      if (now >= holdUntil) { float[] xv = com.seagull.liquidglass.client.animation.Ios.follow(trail, trailV, health, com.seagull.liquidglass.client.animation.Ios.DEFAULT, dt); trail = xv[0]; trailV = xv[1]; }
+      else trailV = 0F;
       if (trail - health < 0.05F) { trail = health; drainFrom = health; }
    }
 

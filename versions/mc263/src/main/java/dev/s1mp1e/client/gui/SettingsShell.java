@@ -1,5 +1,6 @@
 package dev.s1mp1e.client.gui;
 
+import com.seagull.liquidglass.client.animation.Ios;
 import java.util.ArrayList;
 import java.util.IdentityHashMap;
 import java.util.List;
@@ -154,9 +155,9 @@ public final class SettingsShell {
         int h = ROW_H;
         boolean groupStart;
         int gy;                                              // top in content space
-        final Fade hover = new Fade(0.0F, 110.0F);
-        final Motion.Spring travel = new Motion.Spring(Motion.TRAVEL_S, 0.0F);
-        final Motion.Spring lift = new Motion.Spring(0.085F, 0.0F);
+        final Fade hover = new Fade(0.0F, Ios.DEFAULT);
+        final Motion.Spring travel = new Motion.Spring(Ios.SWITCH_TRAVEL, 0.0F);
+        final Motion.Spring lift = new Motion.Spring(Ios.LENS_LIFT, 0F);
         boolean placed, lifted;
         com.seagull.liquidglass.client.render.TypingAnim roll;   // cycle rows: the value rolls (old up and out, new in)
 
@@ -212,7 +213,7 @@ public final class SettingsShell {
     /** {@link Fade#to} restarts from the old target; retarget from the live value so nothing pops. */
     private static float fade(Fade f, float target) {
         if (f.target() != target) {
-            f.snap(f.value());
+            // (the iOS spring retargets from the live value and velocity: no snap)
             f.to(target);
         }
         return f.value();
@@ -466,6 +467,9 @@ public final class SettingsShell {
 
     private static State rootState(Screen root) {
         if (root == null) return null;
+        // 新的選項畫面（iPad 分欄，VanillaOptionsScreen）背後藏著的原版選項：舊外殼不畫它的側邊欄，也不去建它——
+        // 以前在這裡把它的元件換成舊外殼的，回到新畫面時分類按鈕就不見了（側邊欄只剩「一般」）
+        if (VanillaOptionsScreen.hides(root)) return null;
         State st = ((Host) root).s1mp1e$shell();
         if (st == null || st.categories.isEmpty()) {
             // opened without the options screen ever being shown (another mod's shortcut): build it once, off screen
@@ -484,7 +488,7 @@ public final class SettingsShell {
     //  frame
     // ============================================================================================================
 
-    private static final Motion.Spring TAB_SLIDE = new Motion.Spring(Motion.TRAVEL_S, 0.0F);
+    private static final Motion.Spring TAB_SLIDE = new Motion.Spring(Ios.TAB_SELECT, 0.0F);   // iOS tab-bar selection
     private static Object tabRoot;
     /** The row whose widget is being extracted right now: its own picture is suppressed (the shell drew the row). */
     private static AbstractWidget suppressed;
@@ -527,7 +531,7 @@ public final class SettingsShell {
         }
         st.scrollTarget = clamp(st.scrollTarget, 0.0F, st.maxScroll);
         if (st.scroll != st.scrollTarget) {
-            st.scroll += (st.scrollTarget - st.scroll) * (1.0F - (float) Math.exp(-dt / 0.09F));
+            st.scroll += (st.scrollTarget - st.scroll) * (1.0F - (float) Math.exp(-dt / Ios.decelerationTau(Ios.DECELERATION_FAST)));   // iOS scroll deceleration (fast)
             if (Math.abs(st.scrollTarget - st.scroll) < 0.25F) st.scroll = st.scrollTarget;
         }
         st.scroll = clamp(st.scroll, 0.0F, st.maxScroll);
@@ -614,7 +618,7 @@ public final class SettingsShell {
             Button b = i == 0 ? null : rs.categories.get(i - 1);
             boolean enabled = b == null || b.active;
             boolean over = enabled && inSide && mx >= x0 && mx < x1 && my >= y && my < y + ROW_H;
-            Fade f = st.tabHover.computeIfAbsent(b == null ? st : b, k -> new Fade(0.0F, 110.0F));
+            Fade f = st.tabHover.computeIfAbsent(b == null ? st : b, k -> new Fade(0.0F, Ios.DEFAULT));
             float hv = fade(f, over && i != sel ? 1.0F : 0.0F);
             if (hv > 0.01F) {
                 GlassWidgets.fillRound(g, x0 + 0.5F, y + 1.5F, x1 - 0.5F, y + ROW_H - 1.5F,
@@ -718,7 +722,7 @@ public final class SettingsShell {
             st.valueCol = Math.max(st.valueCol, Math.max(34.0F, font.width(c >= 0 ? m.substring(c + 1).trim() : m)));
         }
         st.valueShown = st.valueShown <= 0.0F ? st.valueCol
-                : st.valueShown + (st.valueCol - st.valueShown) * (1.0F - (float) Math.exp(-dt / 0.08F));
+                : st.valueShown + (st.valueCol - st.valueShown) * (1.0F - (float) Math.exp(-dt / Ios.decelerationTau(Ios.DECELERATION_FAST)));
 
         boolean inView = mx >= x0 && mx < x1 && my >= st.bodyY0 && my < st.bodyY1;
         for (Row r : st.rows) {
@@ -908,12 +912,12 @@ public final class SettingsShell {
         if (s.travel.target != want) {
             s.travel.retarget(want);
             s.lifted = true;
-            s.lift.tune(0.085F, 0.0F).retarget(1.0F);
+            s.lift.ios(Ios.LENS_LIFT).retarget(1.0F);
         }
         s.travel.update(dt);
         if (s.lifted && Math.abs(s.travel.target - s.travel.x) < 0.08F) {
             s.lifted = false;
-            s.lift.tune(Motion.MORPH_OUT_S, 0.0F).retarget(0.0F);
+            s.lift.ios(Ios.LENS_UNLIFT).retarget(0.0F);
         }
         s.lift.update(dt);
 
@@ -926,7 +930,7 @@ public final class SettingsShell {
         float khh = 0.85F * h / 2.0F, khw = khh * 1.55F;
         float tx0 = x0 + 2.0F + khw, tx1 = x1 - 2.0F - khw;
         int band = HudGlass.lerpArgb(0x8C000000 | OFF_TRACK, 0xFF000000 | ON_TRACK, pos);
-        GlassWidgets.knobLens(g, tx0 + (tx1 - tx0) * pos, cy, khw, khh, morph, 1.55F, 1.65F, 0.90F, x0, x1, r,
+        GlassWidgets.knobLens(g, tx0 + (tx1 - tx0) * pos, cy, khw, khh, morph, Ios.SWITCH_KNOB_PEAK, Ios.SWITCH_KNOB_PEAK, 0.90F, x0, x1, r,
                 Float.NaN, band, band, alpha);
     }
 

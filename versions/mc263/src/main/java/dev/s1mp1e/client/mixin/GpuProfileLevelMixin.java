@@ -32,6 +32,22 @@ public abstract class GpuProfileLevelMixin {
     @Inject(method = "executeClassicTransparency", at = @At("TAIL"), require = 0)
     private void s1mp1e$transTail(CallbackInfo ci) { if (GpuProfiler.ON) GpuProfiler.mark("translucent"); }
 
+    // 半透明地形之後的那幾段分開記：地形之後的特效（粒子等）、原版的雲、天氣
+    @Inject(method = "executeClassicTransparency", at = @At(value = "INVOKE", shift = At.Shift.AFTER,
+            target = "Lnet/minecraft/client/renderer/feature/FeatureRenderDispatcher$PreparedFrame;executeTranslucentAfterTerrain(Lcom/mojang/renderpearl/api/commands/RenderPass;)V"),
+            require = 0)
+    private void s1mp1e$afterTerrainTail(CallbackInfo ci) { if (GpuProfiler.ON) GpuProfiler.mark("after-terrain feats"); }
+
+    @Inject(method = "executeClassicTransparency", at = @At(value = "INVOKE",
+            target = "Lnet/minecraft/client/renderer/WeatherEffectRenderer;render(Lnet/minecraft/client/renderer/state/level/WeatherRenderState;Lcom/mojang/renderpearl/api/commands/RenderPass;)V"),
+            require = 0)
+    private void s1mp1e$weatherHead(CallbackInfo ci) { if (GpuProfiler.ON) GpuProfiler.mark("vanilla clouds"); }
+
+    @Inject(method = "executeClassicTransparency", at = @At(value = "INVOKE", shift = At.Shift.AFTER,
+            target = "Lnet/minecraft/client/renderer/WeatherEffectRenderer;render(Lnet/minecraft/client/renderer/state/level/WeatherRenderState;Lcom/mojang/renderpearl/api/commands/RenderPass;)V"),
+            require = 0)
+    private void s1mp1e$weatherTail(CallbackInfo ci) { if (GpuProfiler.ON) GpuProfiler.mark("weather"); }
+
     @Inject(method = "executeSeeThrough", at = @At("HEAD"), require = 0)
     private void s1mp1e$seeHead(CallbackInfo ci) { if (GpuProfiler.ON) GpuProfiler.mark("~seeThrough"); }
 

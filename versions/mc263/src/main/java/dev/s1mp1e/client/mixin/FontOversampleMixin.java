@@ -24,6 +24,11 @@ import org.spongepowered.asm.mixin.injection.ModifyArg;
  *
  * <p>The atlas is baked at font load, so this takes the current scale on launch and on any font/resource reload
  * (F3+T). Changing GUI scale mid-session applies after the next reload/restart. Value is clamped to [1, 8].
+ *
+ * <p>The JSON {@code oversample} picks a multiple of that scale: {@code default.json}'s 2 means the GUI scale itself,
+ * and the name-tag fonts ({@code assets/s1mp1e/font/nametag_x2|x4|x8.json}, oversample 4 / 8 / 16) bake 2, 4 and 8
+ * times as many texels, for name tags drawn that much bigger than GUI text ({@link dev.s1mp1e.client.gui.NameTagGlass}).
+ * Those tiers are clamped to 18 instead, so a tall glyph (about 1.3 em) still fits a 256×256 atlas page.
  */
 @Mixin(TrueTypeGlyphProviderDefinition.class)
 public class FontOversampleMixin {
@@ -43,7 +48,9 @@ public class FontOversampleMixin {
                 if (gs >= 1) os = gs;
             }
         } catch (Throwable ignored) {}
-        int cap = dev.s1mp1e.client.film.Film.isActive() ? 12 : 8;   // film macro shots run past gui 9
-        return os < 1 ? 1f : (os > cap ? (float) cap : (float) os);
+        float tier = original > 2.0f ? original / 2.0f : 1.0f;      // default.json 2 -> x1; name-tag fonts 4/8/16 -> x2/x4/x8
+        float cap = tier > 1.0f ? 18f : (dev.s1mp1e.client.film.Film.isActive() ? 12f : 8f);   // film macro shots run past gui 9
+        float v = os * tier;
+        return v < 1f ? 1f : (v > cap ? cap : v);
     }
 }

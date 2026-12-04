@@ -25,10 +25,10 @@ public abstract class RecipeButtonGlassMixin {
          String p = sprite.getPath();
          boolean lifted = p.contains("craftable") && !p.contains("uncraftable") || p.contains("tab_selected");
          int col = -65536 | (lifted ? '\ud800' : '\uff00') | 0xFF;
-         TextureSetup ts = TextureSetup.singleTexture(GlassPipeline.backdropView(), GlassPipeline.sampler());
+         TextureSetup ts = com.seagull.liquidglass.client.render.IosMaterial.TOOLBAR_BUTTON.textureSetup();
          ((GuiGraphicsExtractorAccessor)g)
             .liquidglass$guiRenderState()
-            .addGuiElement(new GlassRectRenderState(GlassPipeline.glass(), ts, g.pose(), x, y, x + w, y + h, 6, col, null));
+            .addGuiElement(new GlassRectRenderState(GlassPipeline.glass(), ts, g.pose(), x, y, x + w, y + h, 6, com.seagull.liquidglass.client.render.IosMaterial.TOOLBAR_BUTTON.apply(col), null));
       } else {
          g.blitSprite(pipeline, sprite, x, y, w, h);
       }

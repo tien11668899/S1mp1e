@@ -44,6 +44,12 @@ final class MinimapColors {
         MapColor colour;
         /** Lowest y whose change can alter this column's texel (for block-update filtering). */
         int relevantY;
+        /**
+         * 3D 小地圖：柱子的高度和頂面的顏色。走得過去的植物（草叢、花、作物，地圖色 PLANT）不算高度、也不當頂面
+         * （平原才不會滿地一格高的小柱子）；雪層、地毯之類照樣用它們的顏色，只是高度用底下的方塊。
+         */
+        int height3d;
+        MapColor colour3d;
     }
 
     /**
@@ -81,6 +87,23 @@ final class MinimapColors {
         // A change at or above the shading surface always matters; under a fluid, so does everything down to the
         // block that ends the depth count. Blocks without a map colour above the surface are covered by "at or above".
         out.relevantY = depth > 0 ? w - depth - 1 : w;
+
+        // 3D：最上面會擋路的方塊（或液體）就是柱子的頂（高度圖查表，O(1)）
+        out.height3d = w;
+        out.colour3d = out.colour;
+        if (depth == 0 && w > minY) {
+            int mb = chunk.getHeight(Heightmap.Types.MOTION_BLOCKING, wx & 15, wz & 15);
+            if (mb < w) {
+                out.height3d = Math.max(minY, mb);
+                if (out.colour == MapColor.PLANT) {
+                    pos.set(wx, out.height3d, wz);
+                    MapColor below = chunk.getBlockState(pos).getMapColor(level, pos);
+                    if (below != MapColor.NONE) out.colour3d = below;
+                }
+                pos.set(wx, w, wz);
+            }
+        }
+        out.relevantY = Math.min(out.relevantY, out.height3d);   // 植物底下那一格變了，3D 的柱子也要重算
     }
 
     /** {@code MapItem.getCorrectStateForFluidBlock}: a waterlogged non-sturdy block shows as its fluid. */
@@ -154,6 +177,33 @@ final class MinimapColors {
         int rgb = dh >= 0.0F ? lerpRgb(base, 0xFFFFFF, dh * 0.05F * k)
                              : lerpRgb(base, 0x000000, -dh * 0.075F * k);
         return abgr(rgb);
+    }
+
+    /**
+     * 3D 小地圖用的原色（0xRRGGBB，沒有坡度明暗：立體時的光影由方塊柱的面來算）；0 = 沒有顏色。水照深度由淺到深，
+     * 和平面地圖一樣看得出水深。
+     */
+    static int baseRgb(Column c) {
+        MapColor colour = c.colour3d;
+        if (colour == null || colour == MapColor.NONE) return 0;
+        if (apple) {
+            if (colour == MapColor.WATER) {
+                if (c.depth <= 1) return WATER_SHORE;
+                float t = Math.min(1.0F, (c.depth - 1) / 10.0F);
+                t = t * t * (3.0F - 2.0F * t);
+                return lerpRgb(WATER_SHALLOW, WATER_DEEP, t);
+            }
+            int base = APPLE_RGB[colour.id];
+            return base != 0 ? base : lerpRgb(colour.col & 0xFFFFFF, 0xF4F2EE, 0.5F);
+        }
+        MapColor.Brightness b = MapColor.Brightness.NORMAL;
+        if (colour == MapColor.WATER) b = c.depth <= 2 ? MapColor.Brightness.HIGH : (c.depth > 6 ? MapColor.Brightness.LOW : MapColor.Brightness.NORMAL);
+        return colour.calculateARGBColor(b) & 0xFFFFFF;
+    }
+
+    /** 這一格的頂面是水（3D 小地圖：水面低一點、反光不同）。 */
+    static boolean isWater(Column c) {
+        return c.colour3d == MapColor.WATER;
     }
 
     /**

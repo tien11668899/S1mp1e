@@ -141,7 +141,7 @@ public final class DevShot {
                              P_TOOLTIPS = 26, P_EFFECTS = 27, P_COMBAT = 28, P_TRANS = 29, P_INGAME = 30, P_LISTS = 31,
                              P_LOOPPREV = 32, P_AUDIT = 34, P_GLASSHUD = 35, P_ESSENTIAL = 36, P_OPTCLICK = 37, P_SLIDERDRAG = 38,
                              P_NAMETAGS = 39, P_KEYGUARD = 40,
-                             P_KNIFE = 41, P_LOCKER = 42, P_KANIM = 43, P_KHOLD = 44, P_LOCKANIM = 45, P_CSARM = 46, P_SEEDS = 47, P_CSROLL = 48, P_XHAIR = 49, P_MINIMAP = 50, P_WINGS = 51, P_SENS = 52, P_CMDS = 53;
+                             P_KNIFE = 41, P_LOCKER = 42, P_KANIM = 43, P_KHOLD = 44, P_LOCKANIM = 45, P_CSARM = 46, P_SEEDS = 47, P_CSROLL = 48, P_XHAIR = 49, P_MINIMAP = 50, P_WINGS = 51, P_SENS = 52, P_CMDS = 53, P_MBLUR = 54, P_TTF = 55, P_TNT = 56, P_CAPE = 57, P_CARD = 58, P_HOTBAR = 59, P_PULLDOWN = 60, P_SODIUM = 61, P_SHADER = 62, P_SHADERPROF = 63;
 
     /** Per-screen shot timing for the {@code screens} sweep. */
     private static final int SCREEN_SETTLE = 45;   // frames rendered before the capture request
@@ -220,7 +220,9 @@ public final class DevShot {
     private static boolean kholdMode, khSetup, khShot;
     private static boolean csarmMode, csSetup, csShot; private static long csT0; private static int csStage;
     private static boolean xhairMode; private static int xhIdx; private static long xhT0;
-    private static boolean minimapMode; private static int mmStage; private static long mmT0;
+    /** {@code S1MP1E_SHOT_MODE=hotbar}: the selection lens through four kinds of slot change, see {@link #stepHotbar}. */
+    private static boolean hotbarMode; private static boolean hbSetup; private static int hbStage, hbShot, hbNext; private static long hbT0;
+    private static boolean minimapMode, mm3dMode; private static int mmStage; private static long mmT0;
     private static boolean wingsMode; private static int wgStage; private static long wgT0;
     /** {@code S1MP1E_SHOT_MODE=sensprobe}: mouse-sensitivity probe, see {@link #stepSens}. */
     private static boolean sensMode; private static long snT0, snLast;
@@ -258,6 +260,9 @@ public final class DevShot {
     /** {@code S1MP1E_SHOT_MODE=sliderdrag}: hold the left button (via {@code activeButton}) and drag a vanilla
      * option slider, so the knob's liquid-glass lens can be verified headlessly. */
     private static boolean sliderDragMode;
+    private static boolean pullDownMode, sodiumMode, vanillaOptionsMode;
+    /** options 模式：第一頁時的畫面（新的選項畫面）；之後的頁面如果不是它，就是那一項打開了別的畫面。 */
+    private static Screen soRoot;
     /** {@code S1MP1E_SHOT_MODE=intro}: capture the real boot {@code LoadingOverlay} frame by frame (the brand intro,
      *  held up ~3.9 s by {@link com.seagull.liquidglass.client.mixin.LoadingOverlayIntroMixin}) into {@code intro_NNN.png},
      *  time-sampled ~33 fps, then quit. Lets the ported intro shader be compared against the prototype. */
@@ -335,19 +340,32 @@ public final class DevShot {
                     csarmMode = mode != null && mode.trim().equalsIgnoreCase("csarm");
                     seedsMode = mode != null && mode.trim().equalsIgnoreCase("seeds");
                     xhairMode = mode != null && mode.trim().equalsIgnoreCase("xhair");
-                    minimapMode = mode != null && mode.trim().equalsIgnoreCase("minimap");
+                    mm3dMode = mode != null && mode.trim().equalsIgnoreCase("minimap3d");
+                    minimapMode = mode != null && (mode.trim().equalsIgnoreCase("minimap") || mm3dMode);
                     wingsMode = mode != null && mode.trim().equalsIgnoreCase("wings");
                     sensMode = mode != null && mode.trim().equalsIgnoreCase("sensprobe");
                     cmdsMode = mode != null && mode.trim().equalsIgnoreCase("commands");
                     csrollMode = mode != null && mode.trim().equalsIgnoreCase("csroll");
                     lockanimMode = mode != null && mode.trim().equalsIgnoreCase("lockanim");
                     combatMode = mode != null && mode.trim().equalsIgnoreCase("combat");
+                    mblurMode = mode != null && mode.trim().equalsIgnoreCase("mblur");
+                    shaderMode = mode != null && mode.trim().equalsIgnoreCase("shader");
+                    shaderProfMode = mode != null && mode.trim().equalsIgnoreCase("shaderprof");
+                    ttfMode = mode != null && mode.trim().equalsIgnoreCase("ttf");
+                    tntMode = mode != null && mode.trim().equalsIgnoreCase("tnt");
+                    capeMode = mode != null && mode.trim().equalsIgnoreCase("cape");
+                    cardMode = mode != null && mode.trim().equalsIgnoreCase("card");
+                    hotbarMode = mode != null && mode.trim().equalsIgnoreCase("hotbar");
                     transMode = mode != null && mode.trim().equalsIgnoreCase("trans");
                     ingameMode = mode != null && mode.trim().equalsIgnoreCase("ingame");
                     listsMode = mode != null && mode.trim().equalsIgnoreCase("lists");
                     essentialMode = mode != null && mode.trim().equalsIgnoreCase("essential");
                     optClickMode = mode != null && mode.trim().equalsIgnoreCase("optclick");
                     sliderDragMode = mode != null && mode.trim().equalsIgnoreCase("sliderdrag");
+                    pullDownMode = mode != null && mode.trim().equalsIgnoreCase("pulldown");
+                    sodiumMode = mode != null && (mode.trim().equalsIgnoreCase("sodium") || mode.trim().equalsIgnoreCase("options"));
+                    // "options"：同一套逐頁截圖，打開的是原版的選項（換成新的分欄介面，VanillaOptionsScreen）
+                    vanillaOptionsMode = mode != null && mode.trim().equalsIgnoreCase("options");
                     introMode = mode != null && mode.trim().equalsIgnoreCase("intro");
                     try {   // S1MP1E_SHOT_INGAME_FROM=<stage>: start the ingame sweep at that stage (e.g. 7 = typing only)
                         String from = System.getenv("S1MP1E_SHOT_INGAME_FROM");
@@ -397,8 +415,9 @@ public final class DevShot {
         }
 
         // Global watchdog — never hang.
-        if (phase != P_DONE && startMs > 0 && System.currentTimeMillis() - startMs > WATCHDOG_MS) {
-            System.out.println("[S1mp1e][DevShot] watchdog fired (" + (WATCHDOG_MS / 1000)
+        final long watchdogMs = (shaderMode || shaderProfMode) ? 560_000L : WATCHDOG_MS;
+        if (phase != P_DONE && startMs > 0 && System.currentTimeMillis() - startMs > watchdogMs) {
+            System.out.println("[S1mp1e][DevShot] watchdog fired (" + (watchdogMs / 1000)
                     + "s) at phase " + phase + " — quitting.");
             quit(client);
             phase = P_DONE;
@@ -432,6 +451,8 @@ public final class DevShot {
                 case P_ESSENTIAL:    stepEssential(client);                break;
                 case P_OPTCLICK:     stepOptClick(client);                 break;
                 case P_SLIDERDRAG:   stepSliderDrag(client);               break;
+                case P_PULLDOWN:     stepPullDown(client);                 break;
+                case P_SODIUM:       stepSodium(client);                   break;
                 case P_VERIFY:       stepVerify(client);                   break;
                 case P_HUD:          stepHud(client);                      break;
                 case P_MODULES:      stepModules(client);                  break;
@@ -454,6 +475,14 @@ public final class DevShot {
                 case P_XHAIR:        stepXhair(client);                    break;
                 case P_MINIMAP:      stepMinimap(client);                  break;
                 case P_WINGS:        stepWings(client);                    break;
+                case P_MBLUR:        stepMblur(client);                    break;
+                case P_SHADER:       stepShader(client);                   break;
+                case P_SHADERPROF:   stepShaderProf(client);               break;
+                case P_TTF:          stepTtf(client);                      break;
+                case P_TNT:          stepTnt(client);                      break;
+                case P_CAPE:         stepCape(client);                     break;
+                case P_CARD:         stepCard(client);                     break;
+                case P_HOTBAR:       stepHotbar(client);                   break;
                 case P_SENS:         stepSens(client);                     break;
                 case P_CMDS:         stepCmds(client);                     break;
                 case P_LOCKANIM:     stepLockanim(client);                 break;
@@ -487,7 +516,24 @@ public final class DevShot {
      * client area (this box's desktop is large enough — it already produced the 1.20.1 reference at that size)
      * gives a 1280x720 shot. Self-heals after any stray GLFW resize; a cheap no-op once the size already matches.
      */
+    /** 光影測試固定的視窗大小（S1MP1E_SHADER_WINDOW，stepShader 第一幀設定；0 = 沿用玩家的視窗）。 */
+    private static int shForcedW, shForcedH;
+
     private static void forceSize(Minecraft client) {
+        if (shaderMode || shaderProfMode) {
+            // 光影測試：只在設定了固定大小時保持那個大小（系統把視窗縮回去時自己修回來）
+            if (shForcedW <= 0) return;
+            try {
+                Window win = client.getWindow();
+                if (win != null && (win.getWidth() != shForcedW || win.getHeight() != shForcedH)) {
+                    win.setWindowed(shForcedW, shForcedH);
+                    client.framebufferSizeChanged();
+                }
+            } catch (Throwable t) {
+                skip("shader size " + shForcedW + "x" + shForcedH, t);
+            }
+            return;
+        }
         try {
             Window win = client.getWindow();
             if (win == null) return;
@@ -575,7 +621,7 @@ public final class DevShot {
 
     private static void stepInit(Minecraft client) {
         try {
-            client.getWindow().setWindowed(SHOT_W, SHOT_H);
+            if (!shaderMode && !shaderProfMode) client.getWindow().setWindowed(SHOT_W, SHOT_H);
             client.options.guiScale().set(forcedScale);
             // Only pay the resource-reload cost when the language actually differs.
             if (!"zh_tw".equals(client.getLanguageManager().getSelected())) {
@@ -621,7 +667,9 @@ public final class DevShot {
             if (essentialMode) { frames = 0; phase = P_ESSENTIAL; return; }   // menus only, no world
             if (optClickMode) { frames = 0; phase = P_OPTCLICK; return; }   // menus only, no world
             if (sliderDragMode) { frames = 0; phase = P_SLIDERDRAG; return; }   // menus only, no world
-            if (glassHudMode || auditMode || screensMode || hudMode || modulesMode || flickerMode || tabsMode || scrollMode || clicksMode || glideMode || tooltipsMode || effectsMode || combatMode || ingameMode || nameTagsMode || keyGuardMode || knifeMode || lockerMode || kanimMode || kholdMode || lockanimMode || csarmMode || seedsMode || csrollMode || xhairMode || minimapMode || wingsMode || sensMode || cmdsMode) {
+            if (pullDownMode) { frames = 0; phase = P_PULLDOWN; return; }       // menus only, no world
+            if (sodiumMode) { frames = 0; phase = P_SODIUM; return; }           // menus only, no world
+            if (glassHudMode || auditMode || screensMode || hudMode || modulesMode || flickerMode || tabsMode || scrollMode || clicksMode || glideMode || tooltipsMode || effectsMode || combatMode || ingameMode || nameTagsMode || keyGuardMode || knifeMode || lockerMode || kanimMode || kholdMode || lockanimMode || csarmMode || seedsMode || csrollMode || xhairMode || minimapMode || wingsMode || sensMode || cmdsMode || mblurMode || shaderMode || shaderProfMode || ttfMode || hotbarMode) {
                 // Screens / HUD / modules / flicker / tabs / scroll / clicks / effects sweep: skip the title/config baseline shots and head straight for the world.
                 if (createWorld(client)) {
                     frames = 0; phase = P_WAIT_WORLD;
@@ -668,6 +716,13 @@ public final class DevShot {
     private static int rlIdx;
 
     private static void stepWaitWorld(Minecraft client) {
+        // A test window that is not in front when the world opens (the user clicked elsewhere) gets vanilla's pause menu,
+        // and the run used to wait on it until the frame cap and quit without a shot: never pause on lost focus, and
+        // close a pause menu that already opened.
+        try { client.options.pauseOnLostFocus = false; } catch (Throwable ignored) {}
+        if (client.level != null && client.player != null && currentScreen(client) instanceof PauseScreen) {
+            try { client.gui.setScreen(null); } catch (Throwable ignored) {}
+        }
         // the real world-load screen (chunk grid + liquid loader): a time-spaced strip while it is up
         if (introWorld && currentScreen(client) instanceof net.minecraft.client.gui.screens.LevelLoadingScreen) {
             long ms = System.currentTimeMillis();   // world-entry loop: ~20 fps strip for as long as it is up
@@ -698,7 +753,7 @@ public final class DevShot {
         frames = 0; phase = glassHudMode ? P_GLASSHUD : auditMode ? P_AUDIT : transMode ? P_TRANS : verifyMode ? P_VERIFY : screensMode ? P_SCREENS : hudMode ? P_HUD
                 : modulesMode ? P_MODULES : flickerMode ? P_FLICKER : tabsMode ? P_TABS
                 : scrollMode ? P_SCROLL : clicksMode ? P_CLICKS : glideMode ? P_GLIDE : tooltipsMode ? P_TOOLTIPS
-                : effectsMode ? P_EFFECTS : combatMode ? P_COMBAT : ingameMode ? P_INGAME : nameTagsMode ? P_NAMETAGS : keyGuardMode ? P_KEYGUARD : knifeMode ? P_KNIFE : lockerMode ? P_LOCKER : kanimMode ? P_KANIM : kholdMode ? P_KHOLD : lockanimMode ? P_LOCKANIM : csarmMode ? P_CSARM : seedsMode ? P_SEEDS : csrollMode ? P_CSROLL : xhairMode ? P_XHAIR : minimapMode ? P_MINIMAP : wingsMode ? P_WINGS : sensMode ? P_SENS : cmdsMode ? P_CMDS : P_WORLD;
+                : effectsMode ? P_EFFECTS : combatMode ? P_COMBAT : ingameMode ? P_INGAME : nameTagsMode ? P_NAMETAGS : keyGuardMode ? P_KEYGUARD : knifeMode ? P_KNIFE : lockerMode ? P_LOCKER : kanimMode ? P_KANIM : kholdMode ? P_KHOLD : lockanimMode ? P_LOCKANIM : csarmMode ? P_CSARM : seedsMode ? P_SEEDS : csrollMode ? P_CSROLL : xhairMode ? P_XHAIR : minimapMode ? P_MINIMAP : wingsMode ? P_WINGS : sensMode ? P_SENS : cmdsMode ? P_CMDS : mblurMode ? P_MBLUR : shaderMode ? P_SHADER : shaderProfMode ? P_SHADERPROF : ttfMode ? P_TTF : tntMode ? P_TNT : capeMode ? P_CAPE : cardMode ? P_CARD : hotbarMode ? P_HOTBAR : P_WORLD;
     }
 
     private static void stepWorld(Minecraft client) {
@@ -2384,13 +2439,433 @@ public final class DevShot {
         if (frames >= 280) { frames = 0; phase = P_DRAIN; }
     }
 
+    // ---- pulldown: the iOS button -> menu morph of a MODE setting in the config screen (frame by frame) ----
+    private static dev.s1mp1e.client.gui.widget.PullDownWidget pdWidget;
+    private static int pdOpenAt = -1, pdCloseAt = -1;
+
+    private static void stepPullDown(Minecraft client) {
+        frames++;
+        if (frames == 60) {
+            dev.s1mp1e.client.Module target = null;
+            for (dev.s1mp1e.client.Module m : dev.s1mp1e.client.ModuleManager.all()) {
+                for (dev.s1mp1e.client.Setting st : m.settings)
+                    if (!st.hidden && st.type == dev.s1mp1e.client.Setting.Type.MODE && !st.isKey) { target = m; break; }
+                if (target != null) break;
+            }
+            pdOpenAt = -1; pdCloseAt = -1;
+            // slow motion so ~128 ms captures follow the 0.3-0.5 s morph (S1MP1E_PD_SLOW, default 0.12; 1 = real time)
+            float slow = 0.12f;
+            try { String e = System.getenv("S1MP1E_PD_SLOW"); if (e != null && !e.isBlank()) slow = Float.parseFloat(e.trim()); } catch (Throwable ignored) {}
+            dev.s1mp1e.client.gui.ios.MorphPopover.devTimeScale = slow;
+            ocLog("pulldown time scale " + slow);
+            ocLog("pulldown target module " + (target == null ? "none" : target.name));
+            open(client, new dev.s1mp1e.client.gui.S1mp1eConfigScreen(target), "pulldown config");
+            return;
+        }
+        if (frames == 130) {
+            capture(client, "pd-00-screen.png");
+            pdWidget = null;
+            try {
+                Object list = pdObj(currentScreen(client), "widgets");
+                if (list instanceof java.util.List<?> l)
+                    for (Object w : l) if (w instanceof dev.s1mp1e.client.gui.widget.PullDownWidget pw) { pdWidget = pw; break; }
+            } catch (Throwable t) { ocLog("pulldown: " + t); }
+            if (pdWidget == null) { ocLog("pulldown: no PullDownWidget"); frames = 0; phase = P_DRAIN; return; }
+            return;
+        }
+        if (frames == 132) {
+            float[] b = pdWidget.triggerBox();
+            double cx = (b[0] + b[2]) / 2.0, cy = (b[1] + b[3]) / 2.0;
+            ocLog("pulldown trigger box " + b[0] + "," + b[1] + " " + b[2] + "," + b[3] + " value " + pdWidget.valueText());
+            net.minecraft.client.input.MouseButtonInfo left = new net.minecraft.client.input.MouseButtonInfo(
+                    com.mojang.blaze3d.platform.InputConstants.MOUSE_BUTTON_LEFT, 0);
+            currentScreen(client).mouseClicked(new net.minecraft.client.input.MouseButtonEvent(cx, cy, left), false);
+            pdOpenAt = frames;
+            return;
+        }
+        if (pdOpenAt > 0 && frames > pdOpenAt && frames <= pdOpenAt + 45) {
+            capture(client, String.format(java.util.Locale.ROOT, "pd-open-%02d.png", frames - pdOpenAt));
+            if (frames == pdOpenAt + 45) ocLog("pulldown morph glass drawn=" + com.seagull.liquidglass.client.render.MorphGlass.lastDrawn
+                    + " fromOverlay=" + com.seagull.liquidglass.client.render.MorphGlass.lastFromOverlay
+                    + " failed=" + com.seagull.liquidglass.client.render.MorphGlass.failed());
+            return;
+        }
+        if (pdOpenAt > 0 && frames == pdOpenAt + 90) {
+            capture(client, "pd-open-settled.png");
+            return;
+        }
+        if (pdOpenAt > 0 && frames == pdOpenAt + 92) {
+            Screen s = currentScreen(client);
+            net.minecraft.client.input.MouseButtonInfo left = new net.minecraft.client.input.MouseButtonInfo(
+                    com.mojang.blaze3d.platform.InputConstants.MOUSE_BUTTON_LEFT, 0);
+            s.mouseClicked(new net.minecraft.client.input.MouseButtonEvent(s.width - 6.0, s.height - 6.0, left), false);
+            pdCloseAt = frames;
+            return;
+        }
+        if (pdCloseAt > 0 && frames > pdCloseAt && frames <= pdCloseAt + 45) {
+            capture(client, String.format(java.util.Locale.ROOT, "pd-close-%02d.png", frames - pdCloseAt));
+            return;
+        }
+        if (pdCloseAt > 0 && frames == pdCloseAt + 80) {
+            capture(client, "pd-closed.png");
+            return;
+        }
+        // ---- the rest of the screen (2026-11-28 round): section expand / collapse, search, pick, scroll, the switch's
+        //      press -> lens -> release, the slider pulled past its end, reopening where it was left, the colour picker ----
+        if (pdCloseAt <= 0) return;
+        int f = frames - pdCloseAt;
+        Screen s = currentScreen(client);
+        if (f == 95) {
+            dev.s1mp1e.client.gui.ios.MorphPopover.devTimeScale = 1f;
+            dev.s1mp1e.client.gui.Motion.devTimeScale = 0.15f;
+            ocLog("ui block " + pdField(s, "bx0") + "," + pdField(s, "by0") + " .. " + pdField(s, "bx1") + "," + pdField(s, "by1")
+                    + " screen " + s.width + "x" + s.height + " search " + pdField(s, "searchX0") + ".." + pdField(s, "searchX1"));
+            pdClick(s, (pdField(s, "searchX0") + pdField(s, "searchX1")) / 2.0, pdField(s, "listY0") + 13);   // the first section header
+            return;
+        }
+        if (f >= 96 && f <= 110) { capture(client, String.format(java.util.Locale.ROOT, "ex-a-%02d.png", f - 96)); return; }
+        if (f == 125) { capture(client, "ex-a-end.png"); return; }
+        if (f == 127) { pdClick(s, (pdField(s, "searchX0") + pdField(s, "searchX1")) / 2.0, pdField(s, "listY0") + 13); return; }
+        if (f >= 128 && f <= 142) { capture(client, String.format(java.util.Locale.ROOT, "ex-b-%02d.png", f - 128)); return; }
+        if (f == 157) { capture(client, "ex-b-end.png"); return; }
+        if (f == 159) {
+            dev.s1mp1e.client.gui.Motion.devTimeScale = 1f;
+            pdClick(s, (pdField(s, "searchX0") + pdField(s, "searchX1")) / 2.0, (pdField(s, "searchY0") + pdField(s, "searchY1")) / 2.0);
+            s.charTyped(new net.minecraft.client.input.CharacterEvent(0x5149));   // 光
+            return;
+        }
+        if (f == 192) { capture(client, "ui-02-search.png"); return; }
+        if (f == 194) {
+            s.keyPressed(new net.minecraft.client.input.KeyEvent(com.mojang.blaze3d.platform.InputConstants.KEY_BACKSPACE, 0, 0));
+            s.keyPressed(new net.minecraft.client.input.KeyEvent(com.mojang.blaze3d.platform.InputConstants.KEY_ESCAPE, 0, 0));   // leave the field
+            return;
+        }
+        if (f == 202) {   // the second module row of the first section (header 40.67 pt, rows 39 pt)
+            pdClick(s, (pdField(s, "searchX0") + pdField(s, "searchX1")) / 2.0, pdField(s, "listY0") + (40.67 + 39 * 1.5) * 9 / 14.0);
+            return;
+        }
+        if (f == 242) { capture(client, "ui-03-select.png"); return; }
+        if (f == 244) { s.mouseScrolled(s.width * 0.6, s.height * 0.6, 0, -3); return; }
+        if (f == 277) { capture(client, "ui-04-scroll.png"); s.mouseScrolled(s.width * 0.6, s.height * 0.6, 0, 6); return; }
+        // the module's enable switch: finger down, a few frames, finger up (slow motion: 0.15)
+        if (f == 300) {
+            dev.s1mp1e.client.gui.Motion.devTimeScale = 0.15f;
+            Object t = pdObj(s, "enableToggle");
+            if (t instanceof dev.s1mp1e.client.gui.widget.Widget w) {
+                pdSw = new double[] { (w.x0 + w.x1) / 2.0, (w.y0 + w.y1) / 2.0 };
+                ocLog("switch at " + w.x0 + "," + w.y0 + " .. " + w.x1 + "," + w.y1);
+                pdPress(s, pdSw[0], pdSw[1]);
+            } else ocLog("switch: none");
+            return;
+        }
+        if (f >= 301 && f <= 304) { capture(client, String.format(java.util.Locale.ROOT, "sw-%02d.png", f - 301)); return; }
+        if (f == 305 && pdSw != null) { pdRelease(s, pdSw[0], pdSw[1]); return; }
+        if (f >= 306 && f <= 336) { capture(client, String.format(java.util.Locale.ROOT, "sw-%02d.png", f - 302)); return; }
+        if (f == 350) { capture(client, "sw-end.png"); if (pdSw != null) { pdPress(s, pdSw[0], pdSw[1]); pdRelease(s, pdSw[0], pdSw[1]); } return; }
+        // reopening: the screen comes back on the module and sections it was left with
+        if (f == 455) { dev.s1mp1e.client.gui.Motion.devTimeScale = 1f; close(client); return; }
+        if (f == 465) { open(client, new dev.s1mp1e.client.gui.S1mp1eConfigScreen(), "reopen config"); return; }
+        if (f == 535) { capture(client, "mem-reopen.png"); return; }
+        // the colour well's picker: the morph out of the well, and back
+        if (f == 540) {
+            dev.s1mp1e.client.Module cm = null;
+            for (dev.s1mp1e.client.Module m : dev.s1mp1e.client.ModuleManager.all()) {
+                for (dev.s1mp1e.client.Setting st : m.settings) if (!st.hidden && st.type == dev.s1mp1e.client.Setting.Type.COLOR) { cm = m; break; }
+                if (cm != null) break;
+            }
+            ocLog("colour module " + (cm == null ? "none" : cm.name));
+            if (cm != null) { close(client); open(client, new dev.s1mp1e.client.gui.S1mp1eConfigScreen(cm), "colour config"); }
+            return;
+        }
+        if (f == 610) {
+            capture(client, "cw-00.png");
+            pdCw = null;
+            Object o = pdObj(s, "widgets");
+            if (o instanceof java.util.List<?> l) for (Object w : l) if (w instanceof dev.s1mp1e.client.gui.widget.ColorWidget cw) { pdCw = cw; break; }
+            if (pdCw == null) { ocLog("colour: no ColorWidget"); return; }
+            dev.s1mp1e.client.gui.ios.MorphPopover.devTimeScale = 0.12f;
+            float d = pdCw.y1 - pdCw.y0;
+            pdClick(s, pdCw.x1 - d / 2.0, (pdCw.y0 + pdCw.y1) / 2.0);
+            return;
+        }
+        if (pdCw != null && f >= 611 && f <= 645) { capture(client, String.format(java.util.Locale.ROOT, "cw-open-%02d.png", f - 611)); return; }
+        if (pdCw != null && f == 680) { capture(client, "cw-settled.png"); return; }
+        if (pdCw != null && f == 682) { pdClick(s, s.width - 6.0, s.height - 6.0); return; }
+        if (pdCw != null && f >= 683 && f <= 715) { capture(client, String.format(java.util.Locale.ROOT, "cw-close-%02d.png", f - 683)); return; }
+        if (f == 730) {
+            capture(client, "cw-closed.png");
+            dev.s1mp1e.client.gui.ios.MorphPopover.devTimeScale = 1f;
+            return;
+        }
+        // a slider pulled past its right end, held, let go
+        if (f == 745) {
+            dev.s1mp1e.client.gui.Motion.devTimeScale = 0.15f;
+            pdSl = sdFindConfigSlider(s);
+            if (pdSl == null) { ocLog("slider: none"); return; }
+            ocLog("slider at " + pdSl.x0 + "," + pdSl.y0 + " .. " + pdSl.x1 + "," + pdSl.y1);
+            pdPress(s, pdSl.x0 + 30, (pdSl.y0 + pdSl.y1) / 2.0);
+            return;
+        }
+        if (pdSl != null && f >= 746 && f <= 765) {
+            double x = pdSl.x0 + 30 + (pdSl.x1 + 50 - pdSl.x0 - 30) * (f - 745) / 20.0;
+            pdDrag(s, x, (pdSl.y0 + pdSl.y1) / 2.0);
+            capture(client, String.format(java.util.Locale.ROOT, "sl-%02d.png", f - 746));
+            return;
+        }
+        if (pdSl != null && f >= 766 && f <= 773) { pdDrag(s, pdSl.x1 + 50, (pdSl.y0 + pdSl.y1) / 2.0); capture(client, String.format(java.util.Locale.ROOT, "sl-%02d.png", f - 746)); return; }
+        if (pdSl != null && f == 774) { pdRelease(s, pdSl.x1 + 50, (pdSl.y0 + pdSl.y1) / 2.0); return; }
+        if (pdSl != null && f >= 775 && f <= 805) { capture(client, String.format(java.util.Locale.ROOT, "sl-%02d.png", f - 747)); return; }
+        if (f == 810) { dev.s1mp1e.client.gui.Motion.devTimeScale = 1f; capture(client, "sl-end.png"); return; }
+        if (f >= 815) { frames = 0; phase = P_DRAIN; }
+    }
+
+    private static double[] pdSw;
+    private static dev.s1mp1e.client.gui.widget.SliderWidget pdSl;
+    private static dev.s1mp1e.client.gui.widget.ColorWidget pdCw;
+
+    private static net.minecraft.client.input.MouseButtonInfo pdLeft() {
+        return new net.minecraft.client.input.MouseButtonInfo(com.mojang.blaze3d.platform.InputConstants.MOUSE_BUTTON_LEFT, 0);
+    }
+    private static void pdPress(Screen s, double x, double y) { s.mouseClicked(new net.minecraft.client.input.MouseButtonEvent(x, y, pdLeft()), false); }
+    private static void pdDrag(Screen s, double x, double y) { s.mouseDragged(new net.minecraft.client.input.MouseButtonEvent(x, y, pdLeft()), 0, 0); }
+    private static void pdRelease(Screen s, double x, double y) { s.mouseReleased(new net.minecraft.client.input.MouseButtonEvent(x, y, pdLeft())); }
+
+    /** A declared field of {@code c} or one of its superclasses, made accessible. */
+    private static java.lang.reflect.Field dsField(Class<?> c, String name) throws NoSuchFieldException {
+        for (Class<?> k = c; k != null; k = k.getSuperclass()) {
+            try { java.lang.reflect.Field f = k.getDeclaredField(name); f.setAccessible(true); return f; } catch (NoSuchFieldException ignored) {}
+        }
+        throw new NoSuchFieldException(name);
+    }
+
+    // ---- sodium: the Sodium video settings as the iPad split view (opened the way the game opens them) ----
+    private static int soPage;
+    private static java.util.List<double[]> soRows(Screen s) {
+        java.util.List<double[]> out = new java.util.ArrayList<double[]>();
+        Object rows = pdObj(s, "sideRows");
+        if (rows instanceof java.util.List<?> l) for (Object r : l) {
+            try {
+                java.lang.reflect.Field fi = dsField(r.getClass(), "item"), f0 = dsField(r.getClass(), "y0"), f1 = dsField(r.getClass(), "y1");
+                out.add(new double[] { fi.get(r) == null ? 0 : 1, f0.getFloat(r), f1.getFloat(r) });
+            } catch (Throwable t) { ocLog("soRows: " + t); }
+        }
+        return out;
+    }
+
+    private static int soLangStage, soStable, soClicked = -1;
+
+    /** options 模式最後：按鍵綁定那一頁點第一個值（等按鍵）→ Esc 取消（畫面要還在）；語言換成英文再換回繁中（等載入完各拍一張）。 */
+    private static void stepOptionsExtra(Minecraft client, Screen s, int f) {
+        if (f == 1) {
+            ocLog("options cats " + dev.s1mp1e.client.gui.VanillaOptionsScreen.testCats(s));
+            ocLog("options select keys " + dev.s1mp1e.client.gui.VanillaOptionsScreen.testSelect(s, "controls.keybinds"));
+            return;
+        }
+        if (f == 40) { capture(client, "so-keys.png"); return; }
+        if (f == 42) { ocLog("options click key " + dev.s1mp1e.client.gui.VanillaOptionsScreen.testClickFirstKey(s)); return; }
+        if (f == 52) { capture(client, "so-key-listen.png"); return; }
+        if (f == 54) { s.keyPressed(new net.minecraft.client.input.KeyEvent(com.mojang.blaze3d.platform.InputConstants.KEY_ESCAPE, 0, 0)); return; }
+        if (f == 62) {
+            Screen now = currentScreen(client);
+            ocLog("options after esc: screen " + (now == null ? "null" : now.getClass().getSimpleName())
+                    + " listening " + dev.s1mp1e.client.gui.VanillaOptionsScreen.testListening(now));
+            capture(client, "so-key-cancel.png");
+            return;
+        }
+        if (f == 64) { ocLog("options select language " + dev.s1mp1e.client.gui.VanillaOptionsScreen.testSelect(s, "options.language")); return; }
+        if (f == 104) { capture(client, "so-lang.png"); return; }
+        if (f == 106) {
+            soLangStage = 1;
+            soStable = 0;
+            dev.s1mp1e.client.gui.VanillaOptionsScreen.testPickLanguage("en_us");
+            ocLog("options language -> en_us");
+            return;
+        }
+        if (soLangStage == 1 || soLangStage == 2) {
+            // 等載入完（沒有載入的覆蓋層）再過 40 幀
+            if (client.gui.overlay() != null) { soStable = 0; return; }
+            if (++soStable < 40) return;
+            Screen now = currentScreen(client);
+            if (soLangStage == 1) {
+                capture(client, "so-lang-en.png");
+                ocLog("options cats (en) " + dev.s1mp1e.client.gui.VanillaOptionsScreen.testCats(now));
+                dev.s1mp1e.client.gui.VanillaOptionsScreen.testPickLanguage("zh_tw");
+                ocLog("options language -> zh_tw");
+                soLangStage = 2;
+                soStable = 0;
+                return;
+            }
+            capture(client, "so-lang-zh.png");
+            ocLog("options cats (zh) " + dev.s1mp1e.client.gui.VanillaOptionsScreen.testCats(now));
+            soLangStage = 3;
+            frames = 0;
+            phase = P_DRAIN;
+            return;
+        }
+        if (f > 3000) { ocLog("options extra: timeout"); frames = 0; phase = P_DRAIN; }
+    }
+
+    private static void stepSodium(Minecraft client) {
+        frames++;
+        Screen s = currentScreen(client);
+        if (frames == 60) {
+            if (vanillaOptionsMode) {   // 原版的選項（標題畫面上按「選項…」一樣的建法）
+                try {
+                    Screen os = new net.minecraft.client.gui.screens.options.OptionsScreen(s, client.options);
+                    open(client, os, "vanilla options");
+                } catch (Throwable t) { skip("vanilla options", t); frames = 0; phase = P_DRAIN; }
+                return;
+            }
+            try {
+                Class<?> c = Class.forName("net.caffeinemc.mods.sodium.client.gui.VideoSettingsScreen");
+                Screen vs = (Screen) c.getMethod("createScreen", Screen.class).invoke(null, (Object) null);
+                ocLog("sodium created " + vs.getClass().getName());
+                open(client, vs, "sodium settings");
+            } catch (Throwable t) { skip("sodium settings", t); frames = 0; phase = P_DRAIN; }
+            return;
+        }
+        if (frames == 64) { ocLog("sodium screen now " + (s == null ? "null" : s.getClass().getName())); return; }
+        if (frames == 130) {
+            capture(client, "so-00.png");
+            try {
+                Object mods = pdObj(s, "mods");
+                if (mods instanceof java.util.List<?> l) for (Object m : l) ocLog("sodium mod " + m.getClass().getMethod("name").invoke(m) + " / " + m.getClass().getMethod("configId").invoke(m));
+            } catch (Throwable t) { ocLog("sodium mods: " + t); }
+            return;
+        }
+        // open every section (headers whose next row is another header or the end are collapsed)
+        if (frames == 132) {
+            java.util.List<double[]> rows = soRows(s);
+            for (int i = 0; i < rows.size(); i++) {
+                boolean header = rows.get(i)[0] == 0, nextHeaderOrEnd = i + 1 >= rows.size() || rows.get(i + 1)[0] == 0;
+                if (header && nextHeaderOrEnd) pdClick(s, (pdField(s, "searchX0") + pdField(s, "searchX1")) / 2.0, (rows.get(i)[1] + rows.get(i)[2]) / 2.0);
+            }
+            return;
+        }
+        if (frames == 170) { capture(client, "so-01-sidebar.png"); soPage = 0; return; }
+        // every page in turn
+        if (frames >= 180 && frames < 180 + 30 * (vanillaOptionsMode ? 16 : 12)) {
+            int k = frames - 180;
+            int page = k / 30;
+            // options 模式：這一頁打開了另一個畫面（語言、資源包…）——不管它有沒有側邊欄，到了拍照的那一幀先拍、照它自己的方式關掉
+            if (vanillaOptionsMode && soRoot != null && s != soRoot) {
+                if (k % 30 == 24) {
+                    capture(client, String.format(java.util.Locale.ROOT, "so-page-%02d.png", page));
+                    ocLog("options link page " + page + " opened " + (s == null ? "null" : s.getClass().getName()));
+                    if (s != null) s.onClose();
+                }
+                return;
+            }
+            java.util.List<double[]> rows = soRows(s);
+            java.util.List<double[]> items = new java.util.ArrayList<double[]>();
+            for (double[] r : rows) if (r[0] == 1) items.add(r);
+            if (page >= items.size()) { if (k % 30 == 0) ocLog("sodium pages: " + items.size()); return; }
+            // 點這一頁的那一項；它在側邊欄看得到的範圍外就先捲過去，第 10 幀再點一次
+            if (k % 30 == 0 || (k % 30 == 10 && soClicked != page)) {
+                if (vanillaOptionsMode && soRoot == null) soRoot = s;   // 第一頁之前：記住新的選項畫面
+                double[] r = items.get(page);
+                double y = (r[1] + r[2]) / 2.0;
+                float ly0 = pdField(s, "listY0"), ly1 = pdField(s, "listY1");
+                if (y < ly0 || y > ly1) {   // 滑鼠要在側邊欄裡面捲（在它外面捲的是右邊的內容）
+                    s.mouseScrolled(pdField(s, "sx0") + 20, (ly0 + ly1) / 2.0, 0, y > ly1 ? -2 : 2);
+                    return;
+                }
+                pdClick(s, (pdField(s, "searchX0") + pdField(s, "searchX1")) / 2.0, y);
+                soClicked = page;
+            }
+            if (k % 30 == 24) {
+                capture(client, String.format(java.util.Locale.ROOT, "so-page-%02d.png", page));
+                if (page == 0) soRoot = s;
+                if (vanillaOptionsMode ? s != soRoot : !(s instanceof dev.s1mp1e.client.gui.ios.IosSplitScreen)) {
+                    // 這一項打開的是另一個畫面（按鍵綁定、語言、資源包…）：拍完照它自己的方式關掉，應該回到分欄畫面
+                    ocLog("options link page " + page + " opened " + (s == null ? "null" : s.getClass().getName()));
+                    if (s != null) s.onClose();
+                    return;
+                }
+                Object w = pdObj(s, "widgets");
+                ocLog("sodium page " + page + " title " + pdObj(s, "selected") + " widgets " + (w instanceof java.util.List<?> l ? l.size() : -1));
+            }
+            return;
+        }
+        if (vanillaOptionsMode) {   // 原版選項：每一頁拍完，再試按鍵綁定（等按鍵、Esc 取消）和換語言（換過去再換回來）
+            if (frames >= 180 + 30 * 16) stepOptionsExtra(client, s, frames - (180 + 30 * 16));
+            return;
+        }
+        int f = frames - (180 + 30 * 12);
+        if (f == 5) {   // the second page, the tooltip of its first row
+            java.util.List<double[]> rows = soRows(s);
+            int seen = 0;   // the second page (畫質): it has switches, menus and sliders
+            for (double[] r : rows) if (r[0] == 1 && seen++ == 1) { pdClick(s, (pdField(s, "searchX0") + pdField(s, "searchX1")) / 2.0, (r[1] + r[2]) / 2.0); break; }
+            return;
+        }
+        if (f == 40) {
+            Object o = pdObj(s, "widgets");
+            soW = null;
+            if (o instanceof java.util.List<?> l) for (Object w : l) if (w instanceof dev.s1mp1e.client.gui.widget.Widget ww) { soW = ww; break; }
+            if (soW != null) sodPark(client, (pdField(s, "cellX0") + 30), (soW.y0 + soW.y1) / 2.0);
+            return;
+        }
+        if (f == 115) { capture(client, "so-tooltip.png"); return; }
+        if (f == 117) {   // a pull-down menu
+            Object o = pdObj(s, "widgets");
+            soPd = null;
+            if (o instanceof java.util.List<?> l) for (Object w : l) if (w instanceof dev.s1mp1e.client.gui.widget.PullDownWidget pw) { soPd = pw; break; }
+            if (soPd == null) { ocLog("sodium: no pull-down on this page"); return; }
+            float[] b = soPd.triggerBox();
+            sodPark(client, 2, 2);
+            pdPress(s, (b[0] + b[2]) / 2.0, (b[1] + b[3]) / 2.0);
+            pdRelease(s, (b[0] + b[2]) / 2.0, (b[1] + b[3]) / 2.0);
+            return;
+        }
+        if (f == 155) { capture(client, "so-menu.png"); return; }
+        if (f == 157) { pdClick(s, s.width - 6.0, s.height - 6.0); return; }   // dismiss
+        if (f == 190) {   // a switch: flip, look, flip back
+            Object o = pdObj(s, "widgets");
+            soSw = null;
+            if (o instanceof java.util.List<?> l) for (Object w : l) if (w instanceof dev.s1mp1e.client.gui.widget.ToggleWidget tw) { soSw = tw; break; }
+            if (soSw == null) { ocLog("sodium: no switch on this page"); return; }
+            pdClick(s, (soSw.x0 + soSw.x1) / 2.0, (soSw.y0 + soSw.y1) / 2.0);
+            return;
+        }
+        if (f == 230) { capture(client, "so-switch.png"); if (soSw != null) pdClick(s, (soSw.x0 + soSw.x1) / 2.0, (soSw.y0 + soSw.y1) / 2.0); return; }
+        if (f == 270) { capture(client, "so-switch-back.png"); return; }
+        if (f == 272) { s.keyPressed(new net.minecraft.client.input.KeyEvent(com.mojang.blaze3d.platform.InputConstants.KEY_ESCAPE, 0, 0)); return; }
+        if (f == 320) { ocLog("sodium after close: " + (s == null ? "null" : s.getClass().getName())); capture(client, "so-closed.png"); return; }
+        if (f >= 330) { frames = 0; phase = P_DRAIN; }
+    }
+    private static dev.s1mp1e.client.gui.widget.Widget soW;
+    private static dev.s1mp1e.client.gui.widget.PullDownWidget soPd;
+    private static dev.s1mp1e.client.gui.widget.ToggleWidget soSw;
+
+    /** A field of the config screen, by reflection. */
+    private static Object pdObj(Screen s, String name) {
+        try {
+            java.lang.reflect.Field fl = dsField(s.getClass(), name);
+            return fl.get(s);
+        } catch (Throwable t) { ocLog("pdObj " + name + ": " + t); return null; }
+    }
+
+    private static void pdClick(Screen s, double x, double y) {
+        net.minecraft.client.input.MouseButtonInfo left = new net.minecraft.client.input.MouseButtonInfo(
+                com.mojang.blaze3d.platform.InputConstants.MOUSE_BUTTON_LEFT, 0);
+        s.mouseClicked(new net.minecraft.client.input.MouseButtonEvent(x, y, left), false);
+        s.mouseReleased(new net.minecraft.client.input.MouseButtonEvent(x, y, left));
+        ocLog("pulldown ui click " + Math.round(x) + "," + Math.round(y));
+    }
+
+    /** A float field of the config screen (its layout), by reflection. */
+    private static float pdField(Screen s, String name) {
+        try {
+            java.lang.reflect.Field f = dsField(s.getClass(), name);
+            return f.getFloat(s);
+        } catch (Throwable t) { ocLog("pdField " + name + ": " + t); return 0f; }
+    }
+
     /** First {@link dev.s1mp1e.client.gui.widget.SliderWidget} in an {@link dev.s1mp1e.client.gui.S1mp1eConfigScreen}'s
      *  {@code settingWidgets} (reflection — it's private), or null. */
     private static dev.s1mp1e.client.gui.widget.SliderWidget sdFindConfigSlider(Screen s) {
         try {
-            java.lang.reflect.Field f = dev.s1mp1e.client.gui.S1mp1eConfigScreen.class.getDeclaredField("settingWidgets");
-            f.setAccessible(true);
-            Object list = f.get(s);
+            Object list = pdObj(s, "widgets");
             if (list instanceof java.util.List<?> l) {
                 for (Object w : l) if (w instanceof dev.s1mp1e.client.gui.widget.SliderWidget sw) return sw;
             }
@@ -4830,10 +5305,10 @@ public final class DevShot {
                     new LevelSettings.DifficultySettings(minimapMode ? Difficulty.EASY : Difficulty.PEACEFUL, false, false),   // minimap: hostiles for the radar
                     true /* allowCommands / cheats */, WorldDataConfiguration.DEFAULT);
             // The minimap check needs real terrain (slopes, water, trees); every other sweep keeps the flat plain.
-            WorldOptions opts = new WorldOptions(minimapMode ? 20261003L : 12345L, false /* structures */, false /* bonus chest */);
+            WorldOptions opts = new WorldOptions(minimapMode || shaderMode || shaderProfMode ? 20261003L : 12345L, false /* structures */, false /* bonus chest */);
             Function<HolderLookup.Provider, WorldDimensions> dims = provider ->
                     provider.lookupOrThrow(Registries.WORLD_PRESET)
-                            .getOrThrow(minimapMode ? WorldPresets.NORMAL : WorldPresets.FLAT).value().createWorldDimensions();
+                            .getOrThrow(minimapMode || shaderMode || shaderProfMode ? WorldPresets.NORMAL : WorldPresets.FLAT).value().createWorldDimensions();
             WorldOpenFlows flows = client.createWorldOpenFlows();
             flows.createFreshLevel("devshot", settings, opts, dims, new TitleScreen());
             return true;
@@ -5021,6 +5496,8 @@ public final class DevShot {
 
     private static void skip(String step, Throwable t) {
         System.out.println("[S1mp1e] DevShot skipped " + step + ": " + t);
+        StackTraceElement[] st = t.getStackTrace();
+        for (int i = 0; i < Math.min(14, st.length); i++) System.out.println("[S1mp1e] DevShot   at " + st[i]);
     }
 
     private static void deleteRecursively(File f) {
@@ -5253,6 +5730,65 @@ public final class DevShot {
         { "circle", "Circle", 3.5, 0.0, 1.5, 4.0,  0.0, 0.0, 0.5, true },
     };
 
+    // ---- S1MP1E_SHOT_MODE=hotbar: the selection lens (iOS 26 tab-bar lens springs) through four kinds of change ----
+    private static final String[] HB_NAMES = { "one", "scroll", "jump", "wrap" };
+    /** Slots selected per stage, at the matching HB_TIMES (s after the stage starts). */
+    private static final int[][] HB_SLOTS = { { 1 }, { 2, 3, 4 }, { 8 }, { 0 } };
+    private static final double[][] HB_TIMES = { { 0.0 }, { 0.0, 0.06, 0.12 }, { 0.0 }, { 0.0 } };
+    /** Shot times per stage (s after the stage starts). */
+    private static final double[][] HB_SHOTS = {
+        { 0.016, 0.05, 0.10, 0.15, 0.20, 0.25, 0.30, 0.40, 0.50, 0.65, 0.80, 1.00 },
+        { 0.03, 0.09, 0.15, 0.20, 0.30, 0.45, 0.60, 0.80, 1.00 },
+        { 0.03, 0.08, 0.15, 0.25, 0.35, 0.50, 0.70, 1.00 },
+        { 0.03, 0.08, 0.15, 0.25, 0.35, 0.50, 0.70, 1.00 },
+    };
+
+    /**
+     * Gives the hotbar nine different items, lets the lens rest, then: one slot (0 -> 1), a quick scroll (1 -> 2 -> 3 -> 4,
+     * 60 ms apart), a number-key jump (4 -> 8) and the wrap-around (8 -> 0), each with shots at fixed times. With
+     * S1MP1E_HOTBAR_TRACE=1 the hotbar logs its lens state every 8 ms while it moves.
+     */
+    private static void stepHotbar(Minecraft client) {
+        LocalPlayer player = client.player;
+        if (player == null || client.gui == null) { frames = 0; phase = P_DRAIN; return; }
+        try { client.gui.toastManager().clear(); } catch (Throwable ignored) {}
+        try { if (client.gui.screen() != null) client.gui.setScreen(null); } catch (Throwable ignored) {}
+        if (!hbSetup) {
+            hbSetup = true;
+            String[] items = { "diamond_sword", "bow 1", "golden_apple 8", "cobblestone 64", "torch 32", "ender_pearl 16",
+                    "oak_planks 48", "water_bucket 1", "compass 1" };
+            for (int i = 0; i < 9; i++) {
+                String[] p = items[i].split(" ");
+                mmCmd(client, "item replace entity @s hotbar." + i + " with minecraft:" + p[0] + (p.length > 1 ? " " + p[1] : ""));
+            }
+            player.getInventory().setSelectedSlot(0);
+            hbStage = -1; hbT0 = System.nanoTime(); hbShot = 0; hbNext = 0;
+            return;
+        }
+        double t = (System.nanoTime() - hbT0) / 1e9;
+        if (hbStage < 0) {                  // items arrive, the lens comes to rest
+            if (t > 1.5) { capture(client, "hotbar-rest.png"); hbStage = 0; hbT0 = System.nanoTime(); hbShot = 0; hbNext = 0; }
+            return;
+        }
+        if (hbStage >= HB_NAMES.length) { frames = 0; phase = P_DRAIN; return; }
+        while (hbNext < HB_TIMES[hbStage].length && t >= HB_TIMES[hbStage][hbNext]) {
+            player.getInventory().setSelectedSlot(HB_SLOTS[hbStage][hbNext]);
+            System.out.println("[S1mp1e][DevShot] hotbar " + HB_NAMES[hbStage] + ": slot " + HB_SLOTS[hbStage][hbNext]
+                    + " at " + String.format(java.util.Locale.ROOT, "%.3f", t));
+            hbNext++;
+        }
+        double[] shots = HB_SHOTS[hbStage];
+        if (hbShot < shots.length && t >= shots[hbShot]) {
+            capture(client, String.format(java.util.Locale.ROOT, "hotbar-%s-%04d.png", HB_NAMES[hbStage], Math.round(shots[hbShot] * 1000)));
+            System.out.println("[S1mp1e][DevShot] hotbar shot " + HB_NAMES[hbStage] + " planned " + shots[hbShot]
+                    + " taken " + String.format(java.util.Locale.ROOT, "%.3f", t));
+            hbShot++;
+        }
+        if (hbShot >= shots.length && t > shots[shots.length - 1] + 0.6) {
+            hbStage++; hbT0 = System.nanoTime(); hbShot = 0; hbNext = 0;
+        }
+    }
+
     private static void stepXhair(Minecraft client) {
         if (client.player == null || client.gui == null) { frames = 0; phase = P_DRAIN; return; }
         try { client.gui.toastManager().clear(); } catch (Throwable ignored) {}
@@ -5305,10 +5841,191 @@ public final class DevShot {
      * RemotePlayers, one inside and one far outside the map), a 640-block teleport (ring window shift: no wrapped
      * terrain), the Nether placeholder, and module-off releasing the texture. Each shot waits for the work queue to drain.
      */
+    /**
+     * 3D 小地圖（S1MP1E_SHOT_MODE=minimap3d）：大一點的小地圖（160），一般地形的世界；跟著朝向／北方朝上、近／遠、
+     * 方形、跑到地底（應該壓平成 2D）、再切回 2D 對照。地圖都先等工作佇列清空才拍。
+     */
+    private static void stepMinimap3d(Minecraft client, dev.s1mp1e.client.module.MinimapModule m) {
+        long now = System.nanoTime();
+        if (frames++ == 0) {
+            mmStage = 0;
+            mmT0 = now;
+            try { client.options.pauseOnLostFocus = false; } catch (Throwable ignored) {}
+            m.setEnabled(true);
+            m.view.modeValue = dev.s1mp1e.client.module.MinimapModule.VIEW_3D;
+            m.shape.modeValue = dev.s1mp1e.client.module.MinimapModule.ROUND;
+            m.orientation.modeValue = dev.s1mp1e.client.module.MinimapModule.FOLLOW;
+            m.zoom.modeValue = dev.s1mp1e.client.module.MinimapModule.MEDIUM;
+            m.size.intValue = 160;
+            m.names.boolValue = false;
+            m.chunkGrid.boolValue = false;
+            mmCmd(client, "gamemode creative");
+            mmCmd(client, "tp @s ~ ~ ~ -90 30");   // face east
+            mmCmd(client, "fill ~6 ~ ~-1 ~8 ~12 ~1 minecraft:red_wool");     // a red tower to the east
+            mmCmd(client, "fill ~-1 ~ ~-8 ~1 ~8 ~-6 minecraft:blue_wool");   // a blue tower to the north
+            // 一座石頭金字塔（西北）和幾棵樹：看得出立體
+            for (int i = 0; i < 5; i++)
+                mmCmd(client, "fill ~" + (-16 + i) + " ~" + i + " ~" + (-16 + i) + " ~" + (-6 - i) + " ~" + i + " ~" + (-6 - i) + " minecraft:stone");
+            mmCmd(client, "setblock ~-11 ~5 ~-11 minecraft:gold_block");
+            mmCmd(client, "place feature minecraft:oak ~10 ~ ~-6");
+            mmCmd(client, "place feature minecraft:oak ~-6 ~ ~8");
+            mmCmd(client, "place feature minecraft:birch ~5 ~ ~12");
+            mmCmd(client, "place feature minecraft:fancy_oak ~14 ~ ~6");
+            return;
+        }
+        double secs = (now - mmT0) / 1e9;
+        boolean settled = dev.s1mp1e.client.minimap.MinimapData.pendingWork() == 0;
+        switch (mmStage) {
+            case 0 -> { if (secs > 5.0 && settled || secs > 25.0) { capture(client, "m3-01-follow-east.png"); mmNext(now, 1);
+                        dev.s1mp1e.client.module.MinimapModule.stepZoom(m, -1);
+                        dev.s1mp1e.client.module.MinimapModule.stepZoom(m, -1); } }   // 快捷鍵的路：中 → 近 → 較近
+            case 1 -> { if (secs > 1.5) { capture(client, "m3-02-zoom-closer.png"); mmNext(now, 2);
+                        m.chunkGrid.boolValue = true; } }
+            case 2 -> { if (secs > 1.0) { capture(client, "m3-03-grid.png"); mmNext(now, 3);
+                        m.chunkGrid.boolValue = false;
+                        m.orientation.modeValue = dev.s1mp1e.client.module.MinimapModule.NORTH_UP; } }
+            case 3 -> { if (secs > 1.0) { capture(client, "m3-04-north-up.png"); mmNext(now, 4);
+                        dev.s1mp1e.client.module.MinimapModule.devEnlarge = true; } }
+            case 4 -> { if (secs > 1.2) { capture(client, "m3-05-enlarged.png"); mmNext(now, 5);
+                        dev.s1mp1e.client.module.MinimapModule.devEnlarge = false;
+                        m.shape.modeValue = dev.s1mp1e.client.module.MinimapModule.SQUARE;
+                        m.orientation.modeValue = dev.s1mp1e.client.module.MinimapModule.FOLLOW;
+                        m.tilt.doubleValue = 40.0;
+                        mmCmd(client, "tp @s ~ ~ ~ 135 30"); } }   // face north-west
+            case 5 -> { if (secs > 1.5) { capture(client, "m3-06-square-nw-tilt40.png"); mmNext(now, 6);
+                        m.shape.modeValue = dev.s1mp1e.client.module.MinimapModule.ROUND;
+                        m.tilt.doubleValue = 52.0;
+                        mmCmd(client, "tp @s ~ ~-14 ~");
+                        mmCmd(client, "fill ~-1 ~ ~-1 ~1 ~2 ~1 minecraft:air"); } }   // a pocket underground
+            case 6 -> { if (secs > 2.5) { capture(client, "m3-07-underground-flat.png"); mmNext(now, 7);
+                        mmCmd(client, "tp @s ~ ~14 ~"); } }
+            case 7 -> { if (secs > 2.5) { capture(client, "m3-08-back-up-3d.png"); mmNext(now, 8);
+                        m.view.modeValue = dev.s1mp1e.client.module.MinimapModule.VIEW_2D;
+                        m.chunkGrid.boolValue = true; } }
+            case 8 -> { if (secs > 1.0) { capture(client, "m3-09-2d-grid.png"); mmNext(now, 9);
+                        System.out.println("[S1mp1e][DevShot] minimap3d pipeline usable=" + com.seagull.liquidglass.client.render.GlassPipeline.minimap3dUsable());
+                        m.view.modeValue = dev.s1mp1e.client.module.MinimapModule.VIEW_3D;
+                        m.chunkGrid.boolValue = false;
+                        m.zoom.modeValue = dev.s1mp1e.client.module.MinimapModule.CLOSE;
+                        // 路徑點：家（西南）、礦坑（東北）、很遠的村莊（貼外框）、準星指著的臨時點
+                        LocalPlayer pl = client.player;
+                        int bx = pl.getBlockX(), by = pl.getBlockY(), bz = pl.getBlockZ();
+                        dev.s1mp1e.client.waypoint.Waypoints.setHome(bx - 20, by, bz + 10);
+                        // 圖示（WaypointIcons）：礦坑用十字鎬、村莊用旗子；家沒選，預設是房子
+                        var mine = dev.s1mp1e.client.waypoint.Waypoints.add("礦坑", bx + 25, by, bz - 15, dev.s1mp1e.client.waypoint.Waypoint.Kind.NORMAL);
+                        if (mine != null) mine.icon = "pickaxe";
+                        var village = dev.s1mp1e.client.waypoint.Waypoints.add("遠方的村莊", bx + 300, by, bz + 200, dev.s1mp1e.client.waypoint.Waypoint.Kind.NORMAL);
+                        if (village != null) village.icon = "flag";
+                        mmCmd(client, "tp @s ~ ~ ~ -90 35"); } }   // 看東邊地上
+            case 9 -> { if (secs > 0.8 && mmStage == 9) {
+                        var t = dev.s1mp1e.client.waypoint.Waypoints.addTemp(client);
+                        System.out.println("[S1mp1e][DevShot] waypoints: temp at " + (t == null ? "null" : t.x + "," + t.y + "," + t.z));
+                        mmNext(now, 10); } }
+            case 10 -> { if (secs > 1.5) { capture(client, "m3-10-waypoints-map.png"); mmNext(now, 11);
+                        mmCmd(client, "tp @s ~ ~ ~ -121 2"); } }   // 面向礦坑
+            case 11 -> { if (secs > 1.2) { capture(client, "m3-11-waypoints-in-world.png"); mmNext(now, 12);
+                        client.gui.setScreen(new dev.s1mp1e.client.gui.MinimapScreen()); } }
+            case 12 -> { if (secs > 1.5) { capture(client, "m3-12-fullscreen-waypoints.png"); mmNext(now, 13);
+                        if (client.gui.screen() instanceof dev.s1mp1e.client.gui.MinimapScreen ms) ms.onClose(); } }
+            case 13 -> { if (secs > 0.6) { mmNext(now, 14);
+                        // 打開礦坑那一點：右邊有「圖示」的格子（十字鎬選中）
+                        dev.s1mp1e.client.waypoint.Waypoint focus = dev.s1mp1e.client.waypoint.Waypoints.home();
+                        for (var w : dev.s1mp1e.client.waypoint.Waypoints.all()) if ("礦坑".equals(w.name)) focus = w;
+                        client.gui.setScreen(new dev.s1mp1e.client.gui.WaypointScreen(null, focus)); } }
+            case 14 -> { if (secs > 1.5) { capture(client, "m3-13-waypoint-screen.png"); mmNext(now, 15);
+                        client.gui.setScreen(null);
+                        mmCmd(client, "kill @s"); } }
+            case 15 -> { if (secs > 1.5) { mmNext(now, 16);
+                        try { client.player.respawn(); } catch (Throwable t) { System.out.println("[S1mp1e][DevShot] respawn: " + t); }
+                        client.gui.setScreen(null); } }
+            case 16 -> { if (secs > 3.0) { capture(client, "m3-14-after-death.png"); mmNext(now, 17);
+                        dev.s1mp1e.client.waypoint.Waypoint temp = null;
+                        for (var w : dev.s1mp1e.client.waypoint.Waypoints.all()) {
+                            System.out.println("[S1mp1e][DevShot] waypoint: " + w.kind + " '" + w.name + "' " + w.x + "," + w.y + "," + w.z + " " + w.dim);
+                            if (w.kind == dev.s1mp1e.client.waypoint.Waypoint.Kind.TEMP) temp = w;
+                        }
+                        if (temp != null) mmCmd(client, "tp @s " + temp.x + " " + (temp.y + 1) + " " + temp.z); } }
+            case 17 -> { if (secs > 1.5) {
+                        int temps = 0;
+                        for (var w : dev.s1mp1e.client.waypoint.Waypoints.all()) if (w.kind == dev.s1mp1e.client.waypoint.Waypoint.Kind.TEMP) temps++;
+                        System.out.println("[S1mp1e][DevShot] waypoints after reaching the temp one: temps=" + temps + " total=" + dev.s1mp1e.client.waypoint.Waypoints.all().size());
+                        m.zoom.modeValue = dev.s1mp1e.client.module.MinimapModule.MEDIUM;
+                        // 全螢幕地圖：2D 打開
+                        m.worldMapView.modeValue = dev.s1mp1e.client.module.MinimapModule.VIEW_2D;
+                        client.gui.setScreen(new dev.s1mp1e.client.gui.MinimapScreen());
+                        mmNext(now, 18); } }
+            case 18 -> { if (secs > 2.0) { capture(client, "m3-15-worldmap-2d.png"); mmFps(client, "2d"); mmNext(now, 19);
+                        if (client.gui.screen() instanceof dev.s1mp1e.client.gui.MinimapScreen ms)
+                            ms.mouseScrolled(client.getWindow().getGuiScaledWidth() / 2.0, client.getWindow().getGuiScaledHeight() / 2.0, 0, -12); } }
+            case 19 -> { if (secs > 2.5) { capture(client, "m3-16-worldmap-2d-far.png"); mmFps(client, "2d far"); mmNext(now, 20);
+                        dev.s1mp1e.client.gui.MinimapScreen.devView(true, 200.0, 50.0, 220.0); } }
+            case 20 -> { if (secs > 2.5) { capture(client, "m3-17-worldmap-3d.png"); mmFps(client, "3d"); System.out.println("[S1mp1e][DevShot] land 3d: " + dev.s1mp1e.client.minimap.LandRenderer.debug()); if (client.player != null) { System.out.println("[S1mp1e][DevShot] focus tiles: " + dev.s1mp1e.client.minimap.LandRenderer.focus(client.player.getX(), client.player.getZ())); System.out.println("[S1mp1e][DevShot] raw: " + dev.s1mp1e.client.minimap.LandRenderer.raw(client.player.getX(), client.player.getZ())); } mmNext(now, 21);
+                        dev.s1mp1e.client.gui.MinimapScreen.devView(true, 35.0, 36.0, 110.0); } }
+            case 21 -> { if (secs > 2.0) { capture(client, "m3-18-worldmap-3d-close.png"); mmFps(client, "3d close"); System.out.println("[S1mp1e][DevShot] land close: " + dev.s1mp1e.client.minimap.LandRenderer.debug()); if (client.player != null) { System.out.println("[S1mp1e][DevShot] focus tiles: " + dev.s1mp1e.client.minimap.LandRenderer.focus(client.player.getX(), client.player.getZ())); System.out.println("[S1mp1e][DevShot] raw: " + dev.s1mp1e.client.minimap.LandRenderer.raw(client.player.getX(), client.player.getZ())); } mmNext(now, 22);
+                        if (client.gui.screen() instanceof dev.s1mp1e.client.gui.MinimapScreen ms) ms.devContextMenu(); } }
+            case 22 -> { if (secs > 0.8) { capture(client, "m3-19-context-menu.png"); mmNext(now, 23);
+                        if (client.gui.screen() instanceof dev.s1mp1e.client.gui.MinimapScreen ms) {
+                            ms.keyPressed(new net.minecraft.client.input.KeyEvent(com.mojang.blaze3d.platform.InputConstants.KEY_ESCAPE, 0, 0));
+                        } } }
+            case 23 -> { if (secs > 0.6) { mmNext(now, 24);
+                        if (client.gui.screen() instanceof dev.s1mp1e.client.gui.MinimapScreen ms) ms.devViewMenu(); } }
+            case 24 -> { if (secs > 0.8) { capture(client, "m3-20-view-menu.png"); mmNext(now, 25);
+                        if (client.gui.screen() instanceof dev.s1mp1e.client.gui.MinimapScreen ms) ms.keyPressed(new net.minecraft.client.input.KeyEvent(com.mojang.blaze3d.platform.InputConstants.KEY_ESCAPE, 0, 0)); } }
+            // ---- real mouse events (SDL ids, the path the player uses) ----
+            case 25 -> { if (secs > 0.6) {
+                        if (client.gui.screen() instanceof dev.s1mp1e.client.gui.MinimapScreen ms) {
+                            double[] c = ms.devCapsuleCenter();
+                            ms.devClick(com.mojang.blaze3d.platform.InputConstants.MOUSE_BUTTON_LEFT, c[0], c[1]);
+                            System.out.println("[S1mp1e][DevShot] real left click on the capsule -> view menu open=" + ms.devViewMenuOpen() + " ctx=" + ms.devCtxOpen());
+                        }
+                        mmNext(now, 26); } }
+            case 26 -> { if (secs > 0.8) {
+                        capture(client, "m3-21-real-click-menu.png");
+                        if (client.gui.screen() instanceof dev.s1mp1e.client.gui.MinimapScreen ms) {
+                            double[] r = ms.devViewRow(0);
+                            if (r != null) ms.devClick(com.mojang.blaze3d.platform.InputConstants.MOUSE_BUTTON_LEFT, r[0], r[1]);
+                            System.out.println("[S1mp1e][DevShot] real click on 平面 2D -> is3d=" + ms.devIs3d() + (ms.devIs3d() ? "  FAILED" : "  ok"));
+                        }
+                        mmNext(now, 27); } }
+            case 27 -> { if (secs > 1.2) {
+                        capture(client, "m3-22-after-2d.png");
+                        if (client.gui.screen() instanceof dev.s1mp1e.client.gui.MinimapScreen ms) {
+                            double[] c = ms.devCapsuleCenter();
+                            ms.devClick(com.mojang.blaze3d.platform.InputConstants.MOUSE_BUTTON_LEFT, c[0], c[1]);
+                        }
+                        mmNext(now, 28); } }
+            case 28 -> { if (secs > 0.8) {
+                        if (client.gui.screen() instanceof dev.s1mp1e.client.gui.MinimapScreen ms) {
+                            double[] r = ms.devViewRow(1);
+                            if (r != null) ms.devClick(com.mojang.blaze3d.platform.InputConstants.MOUSE_BUTTON_LEFT, r[0], r[1]);
+                            System.out.println("[S1mp1e][DevShot] real click on 立體 3D -> is3d=" + ms.devIs3d() + (ms.devIs3d() ? "  ok" : "  FAILED"));
+                            double y0 = ms.devYaw(), p0 = ms.devPitch();
+                            ms.devDrag(com.mojang.blaze3d.platform.InputConstants.MOUSE_BUTTON_LEFT, 300, 200, 60, 25);
+                            System.out.println("[S1mp1e][DevShot] left drag 60,25 -> yaw " + (ms.devYaw() - y0) + " pitch " + (ms.devPitch() - p0) + (ms.devYaw() != y0 ? "  ok" : "  FAILED"));
+                            ms.devClick(com.mojang.blaze3d.platform.InputConstants.MOUSE_BUTTON_RIGHT, 400, 250);
+                            System.out.println("[S1mp1e][DevShot] real right click -> ctx menu open=" + ms.devCtxOpen());
+                        }
+                        mmNext(now, 29); } }
+            case 29 -> { if (secs > 0.8) { capture(client, "m3-23-real-context-menu.png");
+                        if (client.gui.screen() instanceof dev.s1mp1e.client.gui.MinimapScreen ms) ms.onClose();
+                        mmNext(now, 30); } }
+            case 30 -> { if (secs > 1.0) {
+                        System.out.println("[S1mp1e][DevShot] world map closed: screen=" + client.gui.screen());
+                        frames = 0; phase = P_DRAIN; } }
+            default -> { frames = 0; phase = P_DRAIN; }
+        }
+    }
+
     private static void stepMinimap(Minecraft client) {
         final LocalPlayer player = client.player;
         dev.s1mp1e.client.module.MinimapModule m = (dev.s1mp1e.client.module.MinimapModule) ModuleManager.byName("Minimap");
         if (player == null || client.gui == null || m == null) { frames = 0; phase = P_DRAIN; return; }
+        if (mm3dMode) {
+            try { client.gui.toastManager().clear(); } catch (Throwable ignored) {}
+            try { if (client.gui.screen() instanceof net.minecraft.client.gui.screens.PauseScreen) client.gui.setScreen(null); } catch (Throwable ignored) {}
+            stepMinimap3d(client, m);
+            return;
+        }
         try { client.gui.toastManager().clear(); } catch (Throwable ignored) {}
         try { if (client.gui.screen() instanceof net.minecraft.client.gui.screens.PauseScreen) client.gui.setScreen(null); } catch (Throwable ignored) {}
         long now = System.nanoTime();
@@ -5387,6 +6104,10 @@ public final class DevShot {
     }
 
     private static void mmNext(long now, int stage) { mmStage = stage; mmT0 = now; }
+
+    private static void mmFps(Minecraft client, String what) {
+        System.out.println("[S1mp1e][DevShot] world map fps (" + what + "): " + client.getFps());
+    }
 
     // ---- wings sweep (S1MP1E_SHOT_MODE=wings): the DragonWings cosmetic in each movement state ----
 
@@ -5498,6 +6219,1642 @@ public final class DevShot {
     }
 
     private static void wgNext(long now, int stage) { wgStage = stage; wgT0 = now; }
+
+    // ---- motion blur (S1MP1E_SHOT_MODE=mblur): MotionBlur off / on while the camera turns, settle, teleport, cost ----
+    private static boolean mblurMode;
+    private static int mbStage;
+    private static long mbT0, mbLastNs, mbSumNs;
+    private static int mbCount;
+    private static float mbYaw;
+    private static double mbOffMs;
+    private static Integer mbOldFps;
+    private static Boolean mbOldVsync;
+
+    /**
+     * Shots: still / turning with the blur off, turning at strength 0.5 and 0.9 (the HUD must stay sharp), still again
+     * at 0.9 (must match the still-off shot: no trail left behind), and two frames after a 40-block teleport (no smear).
+     * Then the cost: mean frame time while turning, blur off vs on, with the frame cap and vsync lifted (both restored).
+     */
+    private static void stepMblur(Minecraft client) {
+        final LocalPlayer player = client.player;
+        Module m = ModuleManager.byName("MotionBlur");
+        Setting strength = m == null ? null : m.setting("Blur strength");
+        if (player == null || client.gui == null || m == null || strength == null) { frames = 0; phase = P_DRAIN; return; }
+        try { client.gui.toastManager().clear(); } catch (Throwable ignored) {}
+        try { if (client.gui.screen() instanceof net.minecraft.client.gui.screens.PauseScreen) client.gui.setScreen(null); } catch (Throwable ignored) {}
+        long now = System.nanoTime();
+        if (frames++ == 0) {
+            mbStage = 0;
+            mbT0 = now;
+            mbYaw = 0.0F;
+            try { client.options.pauseOnLostFocus = false; } catch (Throwable ignored) {}
+            m.setEnabled(false);
+            strength.doubleValue = 0.5D;
+            mmCmd(client, "gamemode creative");
+            mmCmd(client, "time set noon");
+            mmCmd(client, "tp @s ~ ~ ~ 0 10");
+            return;
+        }
+        boolean turning = mbStage == 1 || mbStage == 2 || mbStage == 3 || mbStage == 6 || mbStage == 7;
+        if (turning) {
+            mbYaw += 4.0F;   // per frame: a fast flick at any frame rate
+            player.setYRot(mbYaw);
+            player.yRotO = mbYaw;
+        }
+        if (mbStage == 6 || mbStage == 7) {   // cost: frame time after a 0.5 s warm-up
+            if ((now - mbT0) > 500_000_000L && mbLastNs != 0L) { mbSumNs += now - mbLastNs; mbCount++; }
+            mbLastNs = now;
+        }
+        double secs = (now - mbT0) / 1e9;
+        switch (mbStage) {
+            case 0 -> { if (secs > 3.0) { capture(client, "mb-01-still-off.png"); mbNext(now, 1); } }
+            case 1 -> { if (secs > 0.5) { capture(client, "mb-02-turn-off.png"); mbNext(now, 2); m.setEnabled(true); } }
+            case 2 -> { if (secs > 0.5) { capture(client, "mb-03-turn-on-50.png"); mbNext(now, 3); strength.doubleValue = 0.9D; } }
+            case 3 -> { if (secs > 0.5) { capture(client, "mb-04-turn-on-90.png"); mbNext(now, 4); } }
+            case 4 -> { if (secs > 1.5) { capture(client, "mb-05-still-on-90.png"); mbNext(now, 5); mmCmd(client, "tp @s ~40 ~ ~"); } }
+            case 5 -> { if (secs > 0.12) { capture(client, "mb-06-after-teleport.png"); mbNext(now, 6);
+                        strength.doubleValue = 0.5D; m.setEnabled(false);
+                        try {
+                            mbOldFps = client.options.framerateLimit().get();
+                            mbOldVsync = client.options.enableVsync().get();
+                            client.options.framerateLimit().set(260);   // 260 = unlimited
+                            client.options.enableVsync().set(false);
+                        } catch (Throwable t) { skip("mblur frame cap", t); } } }
+            case 6 -> { if (secs > 3.5) { mbOffMs = mbCount == 0 ? 0.0D : mbSumNs / 1e6 / mbCount; mbNext(now, 7); m.setEnabled(true); } }
+            case 7 -> { if (secs > 3.5) {
+                        double onMs = mbCount == 0 ? 0.0D : mbSumNs / 1e6 / mbCount;
+                        System.out.println(String.format(java.util.Locale.ROOT,
+                                "[S1mp1e][DevShot] mblur frame ms off=%.3f on=%.3f (fps %.0f -> %.0f, cost %.3f ms)",
+                                mbOffMs, onMs, mbOffMs > 0 ? 1000.0 / mbOffMs : 0.0, onMs > 0 ? 1000.0 / onMs : 0.0, onMs - mbOffMs));
+                        m.setEnabled(false);
+                        try {
+                            if (mbOldFps != null) client.options.framerateLimit().set(mbOldFps);
+                            if (mbOldVsync != null) client.options.enableVsync().set(mbOldVsync);
+                        } catch (Throwable t) { skip("mblur frame cap restore", t); }
+                        mbNext(now, 8); } }
+            default -> { if (secs > 0.5) { frames = 0; phase = P_DRAIN; } }
+        }
+    }
+
+    private static void mbNext(long now, int stage) { mbStage = stage; mbT0 = now; mbLastNs = 0L; mbSumNs = 0L; mbCount = 0; }
+
+    // ---- shader profiling (S1MP1E_SHOT_MODE=shaderprof): frame times of pack variants, switched in one session ----
+    private static boolean shaderProfMode;
+    private static String[] spPacks;
+    private static int spIdx;
+
+    /** Iris internals (reflection): load the named pack from shaderpacks/ and rebuild the pipeline. */
+    private static void irisUsePack(String name) {
+        try {
+            Class<?> iris = Class.forName("net.irisshaders.iris.Iris");
+            Object cfg = iris.getMethod("getIrisConfig").invoke(null);
+            cfg.getClass().getMethod("setShaderPackName", String.class).invoke(cfg, name);
+            cfg.getClass().getMethod("setShadersEnabled", boolean.class).invoke(cfg, true);
+            cfg.getClass().getMethod("save").invoke(cfg);   // reload() re-reads iris.properties (the run script restores it)
+            iris.getMethod("reload").invoke(null);
+            System.out.println("[S1mp1e][DevShot] iris pack -> " + iris.getMethod("getCurrentPackName").invoke(null) + ", in use " + irisInUse());
+        } catch (Throwable t) { skip("iris pack " + name, t); }
+    }
+
+    /**
+     * 剖析清單的一個項目：「包名」、「包名@視距」，或「-」（關掉光影，量原版）。視距變了地形會整個重載，
+     * 之後的穩定等待會等它建完。
+     */
+    private static void spApply(Minecraft client, String entry) {
+        String name = entry.trim();
+        int at = name.indexOf('@');
+        if (at >= 0) {
+            try {
+                int rd = Integer.parseInt(name.substring(at + 1).trim());
+                if (client.options.renderDistance().get() != rd) { client.options.renderDistance().set(rd); client.options.broadcastOptions(); }
+                System.out.println("[S1mp1e][DevShot] shaderprof: render distance " + client.options.renderDistance().get());
+            } catch (Throwable t) { skip("render distance " + entry, t); }
+            name = name.substring(0, at).trim();
+        }
+        if (name.equals("-")) irisSetEnabled(false); else irisUsePack(name);
+    }
+
+    /** Sodium has rebuilt every chunk mesh (after a pack reload it rebuilds them all). */
+    private static boolean sodiumTerrainDone() {
+        try {
+            Class<?> c = Class.forName("net.caffeinemc.mods.sodium.client.render.SodiumWorldRenderer");
+            Object r = c.getMethod("instanceNullable").invoke(null);
+            return r != null && (Boolean) c.getMethod("isTerrainRenderComplete").invoke(r);
+        } catch (Throwable t) { return true; }
+    }
+
+    /**
+     * For each pack named in {@code S1MP1E_SHADER_PACKS} (comma list, folders in shaderpacks/): load it, let it settle
+     * 4 s, then record 7 s of frame times along the same camera pan (noon, clear, 14 blocks over the spawn, HUD on).
+     */
+    private static void stepShaderProf(Minecraft client) {
+        final LocalPlayer player = client.player;
+        if (player == null || client.gui == null || client.level == null) { frames = 0; phase = P_DRAIN; return; }
+        try { client.gui.toastManager().clear(); } catch (Throwable ignored) {}
+        try { if (client.gui.screen() instanceof net.minecraft.client.gui.screens.PauseScreen) client.gui.setScreen(null); } catch (Throwable ignored) {}
+        try { if (player.getAbilities().mayfly && !player.getAbilities().flying) { player.getAbilities().flying = true; player.onUpdateAbilities(); } } catch (Throwable ignored) {}
+        long now = System.nanoTime();
+        if (frames++ == 0) {
+            try { client.options.pauseOnLostFocus = false; } catch (Throwable ignored) {}
+            try { client.options.inactivityFpsLimit().set(net.minecraft.client.InactivityFpsLimit.MINIMIZED); } catch (Throwable t) { skip("inactivity limit", t); }
+            try { System.out.println("[S1mp1e][DevShot] shaderprof: window " + client.getWindow().getWidth() + "x" + client.getWindow().getHeight()
+                    + ", backend " + client.options.preferredGraphicsBackend().get() + ", render distance " + client.options.renderDistance().get()); } catch (Throwable ignored) {}
+            String list = System.getenv("S1MP1E_SHADER_PACKS");
+            spPacks = list == null ? new String[0] : list.split(",");
+            spIdx = 0;
+            mmCmd(client, "gamemode creative");
+            mmCmd(client, "weather clear");
+            for (String r : new String[] { "advance_time", "advance_weather" }) mmCmd(client, "gamerule " + r + " false");
+            mmCmd(client, "time set 6000");
+            shBaseX = player.getBlockX(); shBaseZ = player.getBlockZ();
+            shViewY = shGround(client, shBaseX, shBaseZ) + 14;
+            shYaw0 = 0.0F;
+            shGo(client, shBaseX + 0.5, shViewY, shBaseZ + 0.5, 0.0F, 12.0F);
+            shStableSince = now; shLastChunks = -1;
+            shNext(now, 0);
+            return;
+        }
+        double secs = (now - shT0) / 1e9;
+        switch (shStage) {
+            case 0 -> {
+                int chunks = -1;
+                try { chunks = client.getSingleplayerServer().overworld().getChunkSource().getLoadedChunksCount(); } catch (Throwable ignored) {}
+                if (chunks != shLastChunks) { shLastChunks = chunks; shStableSince = now; }
+                boolean stable = (now - shStableSince) / 1e9 > 5.0;
+                if ((secs > 15.0 && stable && sodiumTerrainDone()) || secs > 200.0) {
+                    System.out.println("[S1mp1e][DevShot] shaderprof: start after " + Math.round(secs) + " s, loaded chunks " + chunks);
+                    if (spPacks.length == 0) { shNext(now, 9); break; }
+                    spApply(client, spPacks[0]);
+                    shNext(now, 1);
+                }
+            }
+            case 1 -> {   // after a reload: wait for the chunk rebuild, then 2 s more
+                if (shLastNs == 0L && sodiumTerrainDone() && secs > 1.0) shLastNs = now;
+                if ((shLastNs != 0L && (now - shLastNs) / 1e9 > 2.0) || secs > 45.0) {
+                    System.out.println("[S1mp1e][DevShot] shaderprof: settled after " + String.format(java.util.Locale.ROOT, "%.1f", secs) + " s");
+                    shNext(now, 2);
+                }
+            }
+            case 2 -> {
+                float yaw = shYaw0 + (float) (secs * shPanRate);
+                player.setYRot(yaw); player.yRotO = yaw;
+                if (secs > 0.5 && shLastNs != 0L && shFrames < shFrameNs.length) shFrameNs[shFrames++] = now - shLastNs;
+                shLastNs = now;
+                if (secs > 7.5) {
+                    System.out.println("[S1mp1e][DevShot] shaderprof " + shStats(spPacks[spIdx].trim() + (irisInUse() ? "" : " [NOT IN USE]")));
+                    spIdx++;
+                    if (spIdx < spPacks.length) { spApply(client, spPacks[spIdx]); shNext(now, 1); }
+                    else shNext(now, 9);
+                }
+            }
+            default -> { if (secs > 0.5) { frames = 0; phase = P_DRAIN; } }
+        }
+    }
+
+    // ---- shader pack (S1MP1E_SHOT_MODE=shader): the S1mp1e Real pack under Iris on real terrain ----
+    private static boolean shaderMode;
+    private static int shStage;
+    private static long shT0, shLastNs, shStableSince;
+    private static int shBaseX, shBaseZ, shViewY, shPoolX, shPoolZ, shPoolY, shLastChunks = -1;
+    private static float shYaw0;
+    private static final long[] shFrameNs = new long[60000];
+    private static int shFrames;
+    private static final java.util.List<String> shResults = new java.util.ArrayList<>();
+
+    /** Iris API (reflection: Iris is not a compile dependency). */
+    private static boolean irisInUse() {
+        try {
+            Class<?> api = Class.forName("net.irisshaders.iris.api.v0.IrisApi");
+            Object inst = api.getMethod("getInstance").invoke(null);
+            return (Boolean) api.getMethod("isShaderPackInUse").invoke(inst);
+        } catch (Throwable t) { return false; }
+    }
+    private static void irisSetEnabled(boolean on) {
+        try {
+            Class<?> api = Class.forName("net.irisshaders.iris.api.v0.IrisApi");
+            Object inst = api.getMethod("getInstance").invoke(null);
+            Object cfg = api.getMethod("getConfig").invoke(inst);
+            Class.forName("net.irisshaders.iris.api.v0.IrisApiConfig").getMethod("setShadersEnabledAndApply", boolean.class).invoke(cfg, on);
+            System.out.println("[S1mp1e][DevShot] iris shaders " + (on ? "on" : "off") + " -> in use " + irisInUse());
+        } catch (Throwable t) { skip("iris toggle", t); }
+    }
+
+    private static int shGround(Minecraft client, int x, int z) {
+        try { return client.level.getHeight(net.minecraft.world.level.levelgen.Heightmap.Types.MOTION_BLOCKING_NO_LEAVES, x, z); }
+        catch (Throwable t) { return 70; }
+    }
+    private static void shGo(Minecraft client, double x, double y, double z, float yaw, float pitch) {
+        mmCmd(client, String.format(java.util.Locale.ROOT, "tp @s %.1f %.1f %.1f %.1f %.1f", x, y, z, yaw, pitch));
+    }
+    /** 站在 (x, y, z) 對著世界方向 d 看（原版的偏航：0 = 南 +z、90 = 西 −x；俯仰正的是往下）。 */
+    private static void shLook(Minecraft client, double x, double y, double z, float[] d) {
+        float yaw = (float) Math.toDegrees(Math.atan2(-d[0], d[2]));
+        float pitch = (float) -Math.toDegrees(Math.asin(Math.max(-1.0F, Math.min(1.0F, d[1]))));
+        shGo(client, x, y, z, yaw, pitch);
+    }
+    private static long shStageNs, shMotionNs;
+    private static double shSpin, shFly;
+    /** 連拍（#burst: / #fburst:）拍到第幾幀。 */
+    private static int shBurst;
+    /** 走路測試：不強制飛行（站在地上、有走路的晃動）；shWalkKey = 按住前進。 */
+    private static boolean shWalk, shWalkKey;
+    /** 快速連拍讀回的畫面（縮成 1/4 的 ARGB）。 */
+    private static final java.util.List<int[]> SH_FAST = new java.util.ArrayList<>();
+    private static int shFastW, shFastH;
+
+    private static void captureSmall(Minecraft client) {
+        try {
+            RenderTarget target = client.gameRenderer.mainRenderTarget();
+            Screenshot.takeScreenshot(target, image -> {
+                try (NativeImage img = image) {
+                    int w = img.getWidth() / 4, h = img.getHeight() / 4;
+                    int[] px = new int[w * h];
+                    for (int y = 0; y < h; y++) for (int x = 0; x < w; x++) px[y * w + x] = img.getPixel(x * 4 + 2, y * 4 + 2);
+                    synchronized (SH_FAST) { shFastW = w; shFastH = h; SH_FAST.add(px); }
+                } catch (Throwable t) {
+                    System.out.println("[S1mp1e][DevShot] fast capture failed: " + t);
+                }
+            });
+        } catch (Throwable t) {
+            System.out.println("[S1mp1e][DevShot] fast capture failed: " + t);
+        }
+    }
+
+    private static void writeSmall(String prefix) {
+        synchronized (SH_FAST) {
+            try {
+                for (int i = 0; i < SH_FAST.size(); i++) {
+                    java.awt.image.BufferedImage bi = new java.awt.image.BufferedImage(shFastW, shFastH, java.awt.image.BufferedImage.TYPE_INT_RGB);
+                    bi.setRGB(0, 0, shFastW, shFastH, SH_FAST.get(i), 0, shFastW);
+                    javax.imageio.ImageIO.write(bi, "png", new File(outDir, String.format("%s-%02d.png", prefix, i)));
+                }
+                System.out.println("[S1mp1e][DevShot] wrote " + SH_FAST.size() + " fast frames " + prefix + " (" + shFastW + "x" + shFastH + ")");
+            } catch (Throwable t) {
+                System.out.println("[S1mp1e][DevShot] fast frames write failed: " + t);
+            }
+            SH_FAST.clear();
+        }
+    }
+    private static void shNext(long now, int stage) {
+        shStage = stage; shT0 = now; shStageNs = now; shFrames = 0; shLastNs = 0L;
+        shPresented0 = dev.s1mp1e.client.perf.FastSync.totalPresented;
+        shSkipped0 = dev.s1mp1e.client.perf.FastSync.totalSkipped;
+    }
+    // 這一段開始時 FastSync 的累計：量完印出有多少幀真的送到螢幕（視窗模式下合成器跟不上時，FastSync 會畫了不呈現）
+    private static long shPresented0, shSkipped0;
+    private static void shHud(Minecraft client, boolean hidden) {
+        try { if (client.gui.hud.isHidden() != hidden) client.gui.hud.toggle(); } catch (Throwable t) { skip("hud toggle", t); }
+    }
+
+    /** Frame-time statistics of the frames recorded in the current stage. */
+    private static String shStats(String label) {
+        int n = shFrames;
+        if (n < 10) return label + ": too few frames (" + n + ")";
+        long[] a = java.util.Arrays.copyOf(shFrameNs, n);
+        java.util.Arrays.sort(a);
+        double sum = 0; int over = 0;
+        for (long v : a) { sum += v; if (v > 4_166_667L) over++; }
+        double mean = sum / n / 1e6;
+        java.util.function.IntFunction<Double> pct = p -> a[Math.min(n - 1, (int) Math.floor(n * p / 1000.0))] / 1e6;
+        long pres = dev.s1mp1e.client.perf.FastSync.totalPresented - shPresented0;
+        long skip = dev.s1mp1e.client.perf.FastSync.totalSkipped - shSkipped0;
+        String shown = pres + skip > 0 ? String.format(java.util.Locale.ROOT, "; presented %.0f%% (%.0f fps to the display)",
+                pres * 100.0 / (pres + skip), 1000.0 / mean * pres / (pres + skip)) : "";
+        return String.format(java.util.Locale.ROOT,
+                "%s: %d frames, mean %.3f ms (%.0f fps), p50 %.3f, p95 %.3f, p99 %.3f, p99.9 %.3f, max %.3f ms; %.2f%% over 4.167 ms (1%% low %.0f fps)%s",
+                label, n, mean, 1000.0 / mean, pct.apply(500), pct.apply(950), pct.apply(990), pct.apply(999), a[n - 1] / 1e6,
+                over * 100.0 / n, 1000.0 / pct.apply(990), shown);
+    }
+
+    private static final java.util.List<Object[]> shShots = new java.util.ArrayList<>();
+    private static int shIdx;
+    private static boolean shEntered;
+    private static long shNullSince;
+    private static java.util.Set<String> shSections;   // null = 全部區段
+    private static boolean shMeasureFps = true, shAb, shFpsYawSet;
+    /** A/B 模式量了幾段 B（輪替 S1MP1E_REAL_AB_SETS 的組）。 */
+    private static int shAbBRuns;
+
+    /** A/B 模式一共量幾段（S1MP1E_SHADER_AB_RUNS，預設 6 = A、B 各三次；好幾組探測時設成組數的兩倍以上）。 */
+    private static int shAbRuns() {
+        try {
+            String r = System.getenv("S1MP1E_SHADER_AB_RUNS");
+            return r == null || r.isBlank() ? 6 : Math.max(2, Integer.parseInt(r.trim()));
+        } catch (Throwable t) {
+            return 6;
+        }
+    }
+    private static double shPanMove, shPanX, shPanY, shPanZ, shPanRate = 40.0;
+
+    /** 加一個鏡頭：{等待秒數, 檔名（空字串 = 只執行不截圖）, 進入這個鏡頭時要做的事}。區段沒被選到就略過（"always" 一定執行）。 */
+    private static void shShot(String section, double wait, String name, Runnable setup) {
+        if (!section.equals("always") && shSections != null && !shSections.contains(section)) return;
+        shShots.add(new Object[] { wait, name, setup });
+    }
+
+    /** 鏡頭表。每個區段的第一個鏡頭自己設定時間與天氣，所以區段可以單獨拍。 */
+    private static double shFarLog = -10.0;
+
+    private static void shBuildShots(Minecraft client) {
+        shShots.clear();
+        final int bx = shBaseX, bz = shBaseZ, vy = shViewY, X = shPoolX, Z = shPoolZ;
+        final int g = shPoolY = shGround(client, X, Z);
+        final int bg = shGround(client, bx, bz);
+        final double cx = bx + 0.5, cz = bz + 0.5;
+        // ---- 測試場景：石磚水池（沙底、金柱、海磷石、火把、燈籠、營火），白地板加紅綠牆（反彈光），染色玻璃棚，一間開窗的小屋
+        shShot("always", 2.0, "", () -> {
+            mmCmd(client, "weather clear");
+            mmCmd(client, "time set 6000");
+            mmCmd(client, String.format("fill %d %d %d %d %d %d minecraft:air", X - 10, g - 1, Z - 10, X + 10, g + 10, Z + 10));
+            mmCmd(client, String.format("fill %d %d %d %d %d %d minecraft:stone_bricks", X - 8, g - 9, Z - 8, X + 8, g - 1, Z + 8));
+            mmCmd(client, String.format("fill %d %d %d %d %d %d minecraft:sand", X - 7, g - 9, Z - 7, X + 7, g - 9, Z + 7));
+            mmCmd(client, String.format("fill %d %d %d %d %d %d minecraft:water", X - 7, g - 8, Z - 7, X + 7, g - 1, Z + 7));
+            mmCmd(client, String.format("fill %d %d %d %d %d %d minecraft:gold_block", X - 4, g - 8, Z - 3, X - 4, g - 3, Z - 3));
+            mmCmd(client, String.format("fill %d %d %d %d %d %d minecraft:prismarine", X + 2, g - 8, Z + 1, X + 4, g - 7, Z + 3));
+            mmCmd(client, String.format("setblock %d %d %d minecraft:torch", X - 8, g, Z - 8));
+            mmCmd(client, String.format("setblock %d %d %d minecraft:torch", X - 8, g, Z + 8));
+            mmCmd(client, String.format("setblock %d %d %d minecraft:lantern", X + 8, g, Z - 8));
+            mmCmd(client, String.format("setblock %d %d %d minecraft:campfire", X + 8, g, Z + 8));
+            mmCmd(client, String.format("setblock %d %d %d minecraft:glowstone", X - 8, g - 1, Z));
+            mmCmd(client, String.format("fill %d %d %d %d %d %d minecraft:air", X - 7, g, Z - 27, X + 19, g + 12, Z - 12));
+            mmCmd(client, String.format("fill %d %d %d %d %d %d minecraft:white_concrete", X - 7, g - 1, Z - 26, X + 19, g - 1, Z - 12));
+            mmCmd(client, String.format("fill %d %d %d %d %d %d minecraft:red_concrete", X - 6, g, Z - 24, X - 6, g + 3, Z - 14));
+            mmCmd(client, String.format("fill %d %d %d %d %d %d minecraft:lime_concrete", X + 6, g, Z - 24, X + 6, g + 3, Z - 14));
+            mmCmd(client, String.format("fill %d %d %d %d %d %d minecraft:red_stained_glass", X + 10, g + 3, Z - 24, X + 12, g + 3, Z - 16));
+            mmCmd(client, String.format("fill %d %d %d %d %d %d minecraft:blue_stained_glass", X + 13, g + 3, Z - 24, X + 15, g + 3, Z - 16));
+            mmCmd(client, String.format("fill %d %d %d %d %d %d minecraft:yellow_stained_glass", X + 16, g + 3, Z - 24, X + 18, g + 3, Z - 16));
+            // 小屋：白牆白天花板、橘色羊毛地板，東牆開一扇窗——陽光照在地板上，反彈的橘光應該染到牆和天花板
+            mmCmd(client, String.format("fill %d %d %d %d %d %d minecraft:air", X - 8, g, Z + 12, X + 2, g + 8, Z + 22));
+            mmCmd(client, String.format("fill %d %d %d %d %d %d minecraft:white_concrete hollow", X - 7, g - 1, Z + 13, X + 1, g + 5, Z + 21));
+            mmCmd(client, String.format("fill %d %d %d %d %d %d minecraft:orange_wool", X - 6, g - 1, Z + 14, X, g - 1, Z + 20));
+            mmCmd(client, String.format("fill %d %d %d %d %d %d minecraft:air", X + 1, g + 1, Z + 15, X + 1, g + 3, Z + 19));
+        });
+        // ---- 遠景地形（RealFar）：鏡頭拉高，等遠景資料算好，四個方向平視；再放低一點看地平線
+        shShot("far", 3.0, "", () -> { mmCmd(client, "weather clear"); mmCmd(client, "time set 6000"); shGo(client, cx, bg + 70, cz, -90.0F, 6.0F); });
+        shShot("far", 2.0, "#far", () -> { shFarLog = -10.0; });
+        shShot("far", 4, "sh-f1-far-east.png", () -> shGo(client, cx, bg + 70, cz, -90.0F, 6.0F));
+        shShot("far", 3, "sh-f2-far-south.png", () -> shGo(client, cx, bg + 70, cz, 0.0F, 6.0F));
+        shShot("far", 3, "sh-f3-far-west.png", () -> shGo(client, cx, bg + 70, cz, 90.0F, 6.0F));
+        shShot("far", 3, "sh-f4-far-north.png", () -> shGo(client, cx, bg + 70, cz, 180.0F, 6.0F));
+        shShot("far", 3, "sh-f5-far-high.png", () -> shGo(client, cx, bg + 180, cz, -90.0F, 22.0F));
+        shShot("far", 3, "sh-f6-far-ground.png", () -> shGo(client, cx, bg + 8, cz, -90.0F, 2.0F));
+        shShot("far", 5, "sh-f7-far-low-east.png", () -> { mmCmd(client, "time set 11200"); shGo(client, cx, bg + 40, cz, -90.0F, 4.0F); });
+        shShot("far", 3, "sh-f8-far-low-north.png", () -> shGo(client, cx, bg + 40, cz, 180.0F, 4.0F));
+        shShot("far", 3, "sh-f9-far-low-west.png", () -> shGo(client, cx, bg + 40, cz, 90.0F, 4.0F));
+        shShot("far", 5, "sh-f10-far-dawn-east.png", () -> { mmCmd(client, "time set 300"); shGo(client, cx, bg + 40, cz, -90.0F, 4.0F); });
+        shShot("far", 3, "sh-f11-far-dawn-south.png", () -> shGo(client, cx, bg + 40, cz, 0.0F, 4.0F));
+        // ---- 遠景裡的建築：在載入範圍裡蓋一座塔，等小地圖記下來，再飛到 900 格外回頭看（地圖資料併進遠景）
+        shShot("farbuild", 4.0, "", () -> {
+            try { Module mm = ModuleManager.byName("Minimap"); if (mm != null) mm.setEnabled(true); } catch (Throwable t) { skip("minimap on", t); }
+            mmCmd(client, "weather clear");
+            mmCmd(client, "time set 6000");
+            shGo(client, cx + 120, bg + 60, cz, -90.0F, 10.0F);
+        });
+        shShot("farbuild", 4.0, "", () -> {
+            for (int k = 0; k < 5; k++)
+                mmCmd(client, String.format("fill %d %d %d %d %d %d minecraft:red_concrete", (int) cx + 170, bg + 2 + k * 10, (int) cz - 10, (int) cx + 190, bg + 11 + k * 10, (int) cz + 10));
+            mmCmd(client, String.format("fill %d %d %d %d %d %d minecraft:yellow_concrete", (int) cx + 170, bg + 2, (int) cz + 30, (int) cx + 186, bg + 30, (int) cz + 46));
+            shGo(client, cx + 120, bg + 60, cz, -90.0F, 10.0F);
+        });
+        shShot("farbuild", 20, "sh-fb0-near.png", () -> shGo(client, cx + 100, bg + 60, cz, -90.0F, 10.0F));
+        shShot("farbuild", 5.0, "", () -> { mmCmd(client, "tp @s " + (cx - 760) + " " + (bg + 80) + " " + cz + " -90 4"); });
+        shShot("farbuild", 2.0, "#far", () -> { shFarLog = -10.0; });
+        shShot("farbuild", 6, "sh-fb1-far-building.png", () -> {
+            shGo(client, cx - 760, bg + 80, cz, -90.0F, 4.0F);
+            System.out.println("[S1mp1e][DevShot] farbuild map at tower: " + dev.s1mp1e.client.minimap.FarMap.debug((int) cx + 180, (int) cz));
+            System.out.println("[S1mp1e][DevShot] farbuild tile: " + dev.s1mp1e.client.real.RealFar.debugAt(cx + 180, cz));
+        });
+        shShot("farbuild", 5, "sh-fb2-high.png", () -> shGo(client, cx - 560, bg + 300, cz, -84.0F, 20.0F));
+        shShot("farbuild", 5, "sh-fb3-mid.png", () -> shGo(client, cx - 360, bg + 200, cz, -84.0F, 14.0F));
+        shShot("farbuild", 5, "sh-fb4-low.png", () -> shGo(client, cx - 240, bg + 70, cz, -84.0F, 5.0F));
+        // ---- 表面凹凸（近處）：一排不同的方塊當牆，早上斜射的光，鏡頭貼近
+        shShot("relief", 5.0, "sh-r1-relief-wall.png", () -> {
+            mmCmd(client, "weather clear");
+            mmCmd(client, "time set 1200");
+            int wx = X - 30, wz = Z - 3;
+            String[] blocks = {"stone_bricks", "cobblestone", "oak_planks", "bricks", "mossy_cobblestone", "deepslate_tiles", "andesite", "iron_block", "gravel", "red_sandstone", "sandstone", "dark_oak_planks"};
+            mmCmd(client, String.format("fill %d %d %d %d %d %d minecraft:air", wx - 2, g, wz - 2, wx + 15, g + 8, wz + 9));
+            mmCmd(client, String.format("fill %d %d %d %d %d %d minecraft:stone", wx - 2, g - 1, wz - 2, wx + 15, g - 1, wz + 9));
+            for (int i = 0; i < blocks.length; i++)
+                mmCmd(client, String.format("fill %d %d %d %d %d %d minecraft:%s", wx + i, g, wz, wx + i, g + 2, wz, blocks[i]));
+            shGo(client, wx + 5.5, g + 1.2, wz + 4.0, 180.0F, 4.0F);
+        });
+        shShot("relief", 3, "sh-r2-relief-close.png", () -> shGo(client, X - 30 + 3.5, g + 1.4, Z - 3 + 2.0, 180.0F, 6.0F));
+        shShot("relief", 3, "sh-r3-relief-floor.png", () -> { mmCmd(client, "time set 1200"); shGo(client, X - 30 + 6.5, g + 1.6, Z - 3 + 3.0, 150.0F, 40.0F); });
+        // 晚上：牆前地上兩支火把（方塊光照在貼圖的凹凸上）
+        shShot("relief", 6, "sh-r4-relief-torch.png", () -> {
+            mmCmd(client, "time set 18000");
+            mmCmd(client, String.format("setblock %d %d %d minecraft:torch", X - 30 + 3, g, Z - 3 + 2));
+            mmCmd(client, String.format("setblock %d %d %d minecraft:torch", X - 30 + 9, g, Z - 3 + 3));
+            shGo(client, X - 30 + 5.5, g + 1.2, Z - 3 + 4.0, 180.0F, 4.0F);
+        });
+        shShot("relief", 3, "sh-r5-relief-torch-close.png", () -> shGo(client, X - 30 + 3.5, g + 1.4, Z - 3 + 2.6, 180.0F, 6.0F));
+        // ---- 遠方的光束：太陽在雲後面、低低的太陽在山後面
+        shShot("rays", 8, "sh-y1-rays-12deg.png", () -> { mmCmd(client, "weather clear"); mmCmd(client, "time set 900"); shGo(client, cx, bg + 40, cz, -90.0F, -2.0F); });
+        shShot("rays", 6, "sh-y2-rays-25deg.png", () -> { mmCmd(client, "time set 1800"); shGo(client, cx, bg + 60, cz, -90.0F, -4.0F); });
+        shShot("rays", 6, "sh-y3-rays-high.png", () -> { mmCmd(client, "time set 1800"); shGo(client, cx, bg + 150, cz, -80.0F, 8.0F); });
+        shShot("rays", 6, "sh-y4-rays-west.png", () -> { mmCmd(client, "time set 10400"); shGo(client, cx, bg + 60, cz, 90.0F, -4.0F); });
+        shShot("rays", 6, "sh-y5-rays-low.png", () -> { mmCmd(client, "time set 11800"); shGo(client, cx, bg + 60, cz, 90.0F, 0.0F); });
+        // ---- 樹林裡（最吃力的情況：樹葉、草叢一層疊一層）：水池東邊的空中一塊 80 x 80 的草地，種一百多棵樹、鋪滿草
+        shShot("forest", 5, "", () -> {
+            mmCmd(client, "weather clear"); mmCmd(client, "time set 3000");
+            shGo(client, X + 85.5, g + 48.0, Z + 0.5, -90.0F, 0.0F);
+        });
+        shShot("forest", 8, "", () -> {
+            int fy = g + 44;
+            mmCmd(client, String.format("fill %d %d %d %d %d %d minecraft:dirt", X + 45, fy - 2, Z - 40, X + 125, fy - 1, Z + 40));
+            mmCmd(client, String.format("fill %d %d %d %d %d %d minecraft:grass_block", X + 45, fy, Z - 40, X + 125, fy, Z + 40));
+            java.util.Random rnd = new java.util.Random(7);
+            for (int tx = 0; tx < 14; tx++) for (int tz = 0; tz < 14; tz++) {
+                int px = X + 49 + tx * 5 + rnd.nextInt(4), pz = Z - 36 + tz * 5 + rnd.nextInt(4);
+                if (Math.abs(px - (X + 85)) < 2 && Math.abs(pz - Z) < 2) continue;
+                mmCmd(client, "place feature minecraft:" + (rnd.nextInt(4) == 0 ? "birch" : rnd.nextInt(5) == 0 ? "fancy_oak" : "oak") + " " + px + " " + (fy + 1) + " " + pz);
+            }
+            for (int i = 0; i < 14; i++) {
+                int px = X + 46 + rnd.nextInt(74), pz = Z - 39 + rnd.nextInt(74);
+                mmCmd(client, String.format("fill %d %d %d %d %d %d minecraft:short_grass keep", px, fy + 1, pz, px + 5 + rnd.nextInt(12), fy + 1, pz + 5 + rnd.nextInt(12)));
+            }
+        });
+        shShot("forest", 6, "sh-g1-forest-in.png", () -> shGo(client, X + 85.5, g + 45.0, Z + 0.5, -90.0F, 2.0F));
+        shShot("forest", 4, "sh-g2-forest-up.png", () -> shGo(client, X + 85.5, g + 45.0, Z + 0.5, -60.0F, -35.0F));
+        shShot("forest", 4, "sh-g3-forest-edge.png", () -> shGo(client, X + 48.5, g + 46.0, Z + 0.5, -90.0F, 4.0F));
+        shShot("forest", 4, "sh-g4-forest-top.png", () -> shGo(client, X + 40.5, g + 66.0, Z + 0.5, -90.0F, 20.0F));
+        shShot("forest", 3, "", () -> shGo(client, X + 85.5, g + 45.0, Z + 0.5, -90.0F, 2.0F));
+        // ---- 動的時候（鏡頭轉動 / 往前飛的途中拍）：雲、霧、倒影的重投影有沒有拖影
+        shShot("motion", 8, "", () -> { mmCmd(client, "weather clear"); mmCmd(client, "time set 6000"); shGo(client, cx, vy, cz, -90.0F, -14.0F); });
+        shShot("motion", 3, "sh-m1-spin.png", () -> { shGo(client, cx, vy, cz, -150.0F, -14.0F); shSpin = 60.0; });
+        shShot("motion", 2, "sh-m2-spin-fast.png", () -> { shGo(client, cx, vy, cz, -150.0F, -14.0F); shSpin = 220.0; });
+        shShot("motion", 3, "sh-m3-fly.png", () -> { shSpin = 0.0; shGo(client, cx, bg + 150, cz, -90.0F, -8.0F); shFly = 40.0; });
+        shShot("motion", 3, "sh-m4-fly-up.png", () -> { shGo(client, cx, bg + 150, cz, 0.0F, -40.0F); shFly = 40.0; });
+        shShot("motion", 1, "", () -> { shSpin = 0.0; shFly = 0.0; });
+        // ---- 流動的水：一面 10 格高的石壁，三道瀑布；旁邊一條一階一階往下流的溪
+        shShot("falls", 6, "", () -> {
+            mmCmd(client, "weather clear"); mmCmd(client, "time set 4200");
+            int fx = X - 44, fz = Z - 10;
+            mmCmd(client, String.format("fill %d %d %d %d %d %d minecraft:air", fx - 4, g, fz - 4, fx + 22, g + 14, fz + 28));
+            mmCmd(client, String.format("fill %d %d %d %d %d %d minecraft:grass_block", fx - 4, g - 1, fz - 4, fx + 22, g - 1, fz + 28));
+            mmCmd(client, String.format("fill %d %d %d %d %d %d minecraft:stone", fx - 3, g, fz, fx, g + 9, fz + 14));
+            mmCmd(client, String.format("fill %d %d %d %d %d %d minecraft:mossy_cobblestone", fx, g, fz, fx, g + 9, fz + 14));
+            // 頂上三個水源，前緣缺一格往東流下來
+            for (int k = 0; k < 3; k++) {
+                int wz = fz + 3 + k * 4;
+                mmCmd(client, String.format("fill %d %d %d %d %d %d minecraft:air", fx - 1, g + 9, wz, fx, g + 9, wz + k));
+                mmCmd(client, String.format("fill %d %d %d %d %d %d minecraft:water", fx - 1, g + 9, wz, fx - 1, g + 9, wz + k));
+            }
+            // 溪：往東每 3 格降一階
+            for (int k = 0; k < 6; k++) {
+                int sx = fx + k * 3;
+                mmCmd(client, String.format("fill %d %d %d %d %d %d minecraft:stone", sx, g, fz + 18, sx + 2, g + 6 - k, fz + 24));
+                mmCmd(client, String.format("fill %d %d %d %d %d %d minecraft:air", sx, g + 6 - k, fz + 20, sx + 2, g + 6 - k, fz + 22));
+            }
+            mmCmd(client, String.format("fill %d %d %d %d %d %d minecraft:stone", fx - 1, g, fz + 18, fx - 1, g + 7, fz + 24));
+            mmCmd(client, String.format("fill %d %d %d %d %d %d minecraft:water", fx, g + 6, fz + 20, fx, g + 6, fz + 22));
+            shGo(client, fx + 14.5, g + 3.0, fz + 7.5, 90.0F, 0.0F);
+        });
+        shShot("falls", 12, "sh-w1-falls.png", () -> shGo(client, X - 44 + 14.5, g + 3.0, Z - 10 + 7.5, 90.0F, 2.0F));
+        shShot("falls", 3, "sh-w2-falls-close.png", () -> shGo(client, X - 44 + 5.5, g + 2.0, Z - 10 + 12.5, 70.0F, -10.0F));
+        shShot("falls", 3, "sh-w3-stream.png", () -> shGo(client, X - 44 + 20.5, g + 4.5, Z - 10 + 21.5, 90.0F, 12.0F));
+        shShot("falls", 3, "sh-w4-stream-side.png", () -> shGo(client, X - 44 + 9.5, g + 8.0, Z - 10 + 28.5, 180.0F, 40.0F));
+        shShot("falls", 4, "sh-w5-falls-dusk.png", () -> { mmCmd(client, "time set 12000"); shGo(client, X - 44 + 14.5, g + 3.0, Z - 10 + 7.5, 90.0F, 2.0F); });
+        // ---- 小落差（使用者的情況）：A 一格高落到乾地上、B 一格高直接倒進水池（中間沒有往下落的水柱）、C 兩格高落進水池；
+        //      從側面低角度、從正前方各拍一張
+        shShot("smallfalls", 8, "", () -> {
+            mmCmd(client, "weather clear"); mmCmd(client, "time set 4200");
+            int sx = X - 70, sz = Z - 10;
+            mmCmd(client, String.format("fill %d %d %d %d %d %d minecraft:air", sx - 8, g, sz - 6, sx + 10, g + 8, sz + 22));
+            mmCmd(client, String.format("fill %d %d %d %d %d %d minecraft:stone", sx - 8, g - 2, sz - 6, sx + 10, g - 1, sz + 22));
+            for (int k = 0; k < 3; k++) {
+                int z0 = sz + k * 8, h = k == 2 ? 2 : 1;   // 平台高度
+                boolean pond = k > 0;
+                // 上面的平台（x sx-5..sx）與兩側擋水的牆
+                mmCmd(client, String.format("fill %d %d %d %d %d %d minecraft:stone", sx - 5, g, z0 - 2, sx, g + h - 1, z0 + 2));
+                mmCmd(client, String.format("fill %d %d %d %d %d %d minecraft:stone", sx - 5, g + h, z0 - 2, sx, g + h, z0 - 2));
+                mmCmd(client, String.format("fill %d %d %d %d %d %d minecraft:stone", sx - 5, g + h, z0 + 2, sx, g + h, z0 + 2));
+                if (pond) {
+                    // 水池：y = g 這一層，四周一圈石頭
+                    mmCmd(client, String.format("fill %d %d %d %d %d %d minecraft:stone", sx + 1, g, z0 - 3, sx + 7, g, z0 + 3));
+                    mmCmd(client, String.format("fill %d %d %d %d %d %d minecraft:water", sx + 1, g, z0 - 2, sx + 6, g, z0 + 2));
+                }
+                mmCmd(client, String.format("setblock %d %d %d minecraft:water", sx - 4, g + h, z0));
+            }
+            shGo(client, X - 70 + 1.5, g + 1.4, Z - 10 - 4.5, 180.0F, 8.0F);
+        });
+        shShot("smallfalls", 6, "sh-sf1-dry-side.png", () -> shGo(client, X - 70 + 1.6, g + 1.3, Z - 10 - 4.0, 180.0F, 6.0F));
+        shShot("smallfalls", 3, "sh-sf2-dry-front.png", () -> shGo(client, X - 70 + 5.5, g + 1.8, Z - 10 + 0.5, 90.0F, 14.0F));
+        shShot("smallfalls", 3, "sh-sf3-pond-side.png", () -> shGo(client, X - 70 + 1.6, g + 1.5, Z - 10 + 8 - 3.6, 180.0F, 8.0F));
+        shShot("smallfalls", 3, "sh-sf4-pond-front.png", () -> shGo(client, X - 70 + 5.5, g + 2.0, Z - 10 + 8 + 0.5, 90.0F, 16.0F));
+        shShot("smallfalls", 3, "sh-sf5-pond2-side.png", () -> shGo(client, X - 70 + 1.6, g + 1.8, Z - 10 + 16 - 3.6, 180.0F, 4.0F));
+        shShot("smallfalls", 3, "sh-sf6-pond2-front.png", () -> shGo(client, X - 70 + 5.5, g + 2.4, Z - 10 + 16 + 0.5, 90.0F, 16.0F));
+        // ---- 粒子：營火的煙、一團煙霧（一半在影子裡）、火焰；中午和晚上
+        shShot("particles", 4, "", () -> {
+            mmCmd(client, "weather clear"); mmCmd(client, "time set 6000");
+            // 玩家的粒子設定是「最少」：這一段改成全部（options.txt 由測試腳本還原）
+            try { client.options.particles().set(net.minecraft.server.level.ParticleStatus.ALL); } catch (Throwable t) { skip("particles all", t); }
+            dev.s1mp1e.client.module.ParticlesModule.devKeepAll = true;
+            int px = X - 20, pz = Z + 18;
+            mmCmd(client, String.format("fill %d %d %d %d %d %d minecraft:air", px - 6, g, pz - 6, px + 6, g + 8, pz + 6));
+            mmCmd(client, String.format("fill %d %d %d %d %d %d minecraft:stone", px + 2, g, pz - 3, px + 2, g + 6, pz + 3));
+            mmCmd(client, String.format("setblock %d %d %d minecraft:campfire", px, g, pz));
+            mmCmd(client, String.format("setblock %d %d %d minecraft:campfire", px - 3, g, pz + 2));
+            shGo(client, px - 8.5, g + 2.5, pz + 0.5, -90.0F, 5.0F);
+        });
+        shShot("particles", 3, "sh-p1-smoke-noon.png", () -> {
+            int px = X - 20, pz = Z + 18;
+            mmCmd(client, String.format("particle minecraft:large_smoke %d %d %d 1.5 1 1.5 0.01 120 force", px + 1, g + 2, pz));
+            mmCmd(client, String.format("particle minecraft:flame %d %d %d 0.6 0.4 0.6 0.01 60 force", px - 2, g + 1, pz - 2));
+            shGo(client, px - 8.5, g + 2.5, pz + 0.5, -90.0F, 5.0F);
+        });
+        shShot("particles", 6, "", () -> mmCmd(client, "time set 18000"));
+        shShot("particles", 2, "sh-p2-smoke-night.png", () -> {
+            int px = X - 20, pz = Z + 18;
+            mmCmd(client, String.format("particle minecraft:large_smoke %d %d %d 1.5 1 1.5 0.01 120 force", px + 1, g + 2, pz));
+            mmCmd(client, String.format("particle minecraft:flame %d %d %d 0.6 0.4 0.6 0.01 60 force", px - 2, g + 1, pz - 2));
+            shGo(client, px - 8.5, g + 2.5, pz + 0.5, -90.0F, 5.0F);
+        });
+        // 近看：營火的火焰、一團火焰粒子（晚上）；水裡的氣泡
+        // （火焰、氣泡只活半秒到兩秒：先站好位置，噴出來後 0.35 秒就拍）
+        shShot("particles", 1.5, "", () -> shGo(client, X - 20 - 4.5, g + 1.2, Z + 18 - 1.0, -90.0F, 8.0F));
+        shShot("particles", 0.35, "sh-p3-flame-close.png", () -> {
+            int px = X - 20, pz = Z + 18;
+            mmCmd(client, String.format("particle minecraft:flame %d %d %d 0.3 0.3 0.3 0.005 40 force", px - 2, g + 1, pz - 2));
+            mmCmd(client, String.format("particle minecraft:soul_fire_flame %d %d %d 0.3 0.3 0.3 0.005 30 force", px - 2, g + 1, pz));
+        });
+        shShot("particles", 2.0, "", () -> { mmCmd(client, "time set 6000"); shGo(client, X - 5.5, g - 4.5, Z + 0.5, -90.0F, 0.0F); });
+        shShot("particles", 0.35, "sh-p4-bubbles.png", () ->
+                mmCmd(client, String.format("particle minecraft:bubble %d %d %d 0.6 0.6 0.6 0.05 160 force", X - 3, g - 5, Z)));
+        // ---- 中午：四個方向的地景、抬頭看雲
+        // 實際玩的情況（使用者 2026-12-03：「整片天空會一直上下跳」）：站在地上、HUD 和手開著，站著、往前走（走路的晃動）、
+        // 轉頭各快速連拍 48 幀（1/4 解析度，連續的幀）
+        shShot("walkjit", 6, "", () -> { mmCmd(client, "weather clear"); mmCmd(client, "time set 6000"); shHud(client, false);
+            shWalk = true; shWalkKey = false; shGo(client, cx, bg + 1.5, cz, 90.0F, -8.0F); });
+        shShot("walkjit", 0.5, "#fburst:48:sh-wj1-stand", () -> { });
+        shShot("walkjit", 1.0, "#fburst:48:sh-wj2-walk", () -> shWalkKey = true);
+        shShot("walkjit", 0.5, "#fburst:48:sh-wj3-turn", () -> { shWalkKey = false; shSpin = 40.0; });
+        shShot("walkjit", 0.5, "", () -> { shSpin = 0.0; shWalk = false; shWalkKey = false; client.options.keyUp.setDown(false); shHud(client, true); });
+        // 天空在畫面上跳動（使用者 2026-12-03：「整片天空會一直上下跳」）：鏡頭不動連拍 16 幀、慢慢轉頭再 16 幀、抬頭看天 16 幀
+        // 天空靜止連拍（2026-12-04「天空真的還是會抖」）：同一個鏡頭、不動，隔 0.3 秒拍六張；SHOTS_AB 時 B 組再拍六張。
+        // 兩兩相減看天空每幀跳多少（雲本身 0.3 秒只飄零點幾格）
+        shShot("skystill", 6, "sh-ss0.png", () -> { mmCmd(client, "weather clear"); mmCmd(client, "time set 6000"); shGo(client, cx, vy, cz, 90.0F, -25.0F); });
+        for (int i = 1; i < 6; i++) shShot("skystill", 0.3, "sh-ss" + i + ".png", () -> { });
+        shShot("skyjit", 8, "#burst:16:sh-sj1-still", () -> { mmCmd(client, "weather clear"); mmCmd(client, "time set 6000"); shGo(client, cx, vy, cz, 90.0F, 2.0F); });
+        shShot("skyjit", 2, "#burst:16:sh-sj2-pan", () -> { shGo(client, cx, vy, cz, 90.0F, 2.0F); shSpin = 20.0; });
+        shShot("skyjit", 3, "#burst:16:sh-sj3-up", () -> { shSpin = 0.0; shGo(client, cx, vy, cz, 90.0F, -30.0F); });
+        shShot("noon", 11, "sh-01-noon-east.png", () -> { mmCmd(client, "weather clear"); mmCmd(client, "time set 6000"); shGo(client, cx, vy, cz, -90.0F, 12.0F); });
+        shShot("noon", 3, "sh-02-noon-south.png", () -> shGo(client, cx, vy, cz, 0.0F, 12.0F));
+        shShot("noon", 3, "sh-03-noon-west.png", () -> shGo(client, cx, vy, cz, 90.0F, 12.0F));
+        shShot("noon", 3, "sh-04-noon-north.png", () -> shGo(client, cx, vy, cz, 180.0F, 12.0F));
+        shShot("noon", 6, "sh-05-noon-clouds.png", () -> shGo(client, cx, vy, cz, 0.0F, -35.0F));
+        // ---- 多場景基準（S1MP1E_GPUPROF=1 時順便印出每個 pass 的 GPU 時間）：各區段的場景搭好後，鏡頭橫搖量 10 秒
+        shShot("noonbench", 1.5, "", () -> { mmCmd(client, "weather clear"); mmCmd(client, "time set 6000"); shGo(client, cx, vy, cz, 0.0F, 6.0F); });
+        shShot("noonbench", 12, "#fps:noon", () -> { });
+        // 一邊飛一邊量（真的在玩時的樣子）：鏡頭橫搖的同時往前飛 12 格／秒（一圈約 57 格），光場、遠景、LOD 排程都會跟著更新——
+        // 原地轉頭的基準量不到這些週期性的尖峰。SECTIONS=flybench
+        shShot("flybench", 1.5, "", () -> { mmCmd(client, "weather clear"); mmCmd(client, "time set 6000"); shGo(client, cx, vy, cz, 0.0F, 6.0F); shFly = 12.0; });
+        shShot("flybench", 12, "#fps:fly", () -> { });
+        shShot("flybench", 0.5, "", () -> shFly = 0.0);
+        // 晴朗的半夜：星星、銀河、月亮、夜空的天體都畫（天空 pass 最貴的時候）；鏡頭稍微仰起來，天空佔畫面一半多
+        shShot("nightbench", 9, "", () -> { mmCmd(client, "weather clear"); mmCmd(client, "time set 18000"); shGo(client, cx, vy, cz, 0.0F, -12.0F); });
+        shShot("nightbench", 12, "#fps:clear-night-sky", () -> { });
+        // 只佈置晴天正午的場景（不量）：之後的 A/B 量測就在這裡跑（地形、遠景）。SECTIONS=noonab 單獨用
+        shShot("noonab", 9, "", () -> { mmCmd(client, "weather clear"); mmCmd(client, "time set 6000"); shGo(client, cx, vy, cz, 0.0F, 6.0F); });
+        // 只佈置晴夜的場景（不量）：之後的 A/B 量測（S1MP1E_SHADER_AB）就在這裡跑
+        shShot("nightab", 9, "", () -> { mmCmd(client, "weather clear"); mmCmd(client, "time set 18000"); shGo(client, cx, vy, cz, 0.0F, -12.0F); });
+        shShot("stormbench", 9, "", () -> { mmCmd(client, "weather thunder"); mmCmd(client, "time set 18000"); shGo(client, X - 16.5, g + 3.0, Z - 6.5, -60.0F, 10.0F); });
+        shShot("stormbench", 12, "#fps:storm-night-torches", () -> { });
+        // 實體很多的場景（村莊、農場、PvP）：白地板上 66 隻不動的村民、牛、羊（實體的影子圖、實體著色、CPU 的實體提取），中午
+        shShot("entitybench", 3, "", () -> {
+            mmCmd(client, "weather clear");
+            mmCmd(client, "time set 6000");
+            String[] kinds = {"villager", "cow", "sheep"};
+            for (int i = 0; i < 66; i++) {
+                int ex = X - 5 + (i % 11), ez = Z - 24 + (i / 11) * 2;
+                mmCmd(client, String.format("summon minecraft:%s %d %d %d {NoAI:1b,Silent:1b}", kinds[i % 3], ex, g, ez));
+            }
+            shGo(client, X + 0.5, g + 3.0, Z - 9.5, 180.0F, 15.0F);
+        });
+        shShot("entitybench", 12, "#fps:entities", () -> { });
+        // 只佈置實體很多的場景（不量）：之後的 A/B 量測就在這裡跑
+        shShot("entityab", 3, "", () -> {
+            mmCmd(client, "weather clear");
+            mmCmd(client, "time set 6000");
+            String[] kinds = {"villager", "cow", "sheep"};
+            for (int i = 0; i < 66; i++) {
+                int ex = X - 5 + (i % 11), ez = Z - 24 + (i / 11) * 2;
+                mmCmd(client, String.format("summon minecraft:%s %d %d %d {NoAI:1b,Silent:1b}", kinds[i % 3], ex, g, ez));
+            }
+            shGo(client, X + 0.5, g + 3.0, Z - 9.5, 180.0F, 15.0F);
+        });
+        // 只佈置雷雨夜的場景（不量）：之後的 A/B 量測（S1MP1E_SHADER_AB）就在這裡跑
+        shShot("stormab", 9, "", () -> { mmCmd(client, "weather thunder"); mmCmd(client, "time set 18000"); shGo(client, X - 16.5, g + 3.0, Z - 6.5, -60.0F, 10.0F); });
+        // 雷雨夜的截圖（A/B 的 B 組另外拍一次）：池邊的火把映在濕石磚、水面上（方塊光的高光），然後回到量測的鏡頭
+        shShot("stormab", 3, "sh-s1-storm-pool.png", () -> { });
+        shShot("stormab", 3, "sh-s2-storm-torch.png", () -> shGo(client, X - 12.5, g + 1.8, Z - 11.5, -45.0F, 25.0F));
+        shShot("stormab", 3, "sh-s3-storm-lantern.png", () -> shGo(client, X + 12.5, g + 1.8, Z - 11.5, 45.0F, 25.0F));
+        shShot("stormab", 2, "", () -> shGo(client, X - 16.5, g + 3.0, Z - 6.5, -60.0F, 10.0F));
+        // 水面倒影（不量；之後的 A/B 量測就在最後一個鏡頭跑，配 S1MP1E_SHADER_PAN_RATE=0 鏡頭不轉）：水池東邊一道 16 格高的崖、
+        // 崖頂往池子上伸出一塊岩棚、西北角一片樹冠——倒影的上半段在畫面外（螢幕空間反射找不到），要靠高度圖知道那個方向被擋住。
+        // 崖和樹冠留在世界裡（之後的區段也看得到）
+        shShot("reflab", 3, "", () -> {
+            mmCmd(client, "weather clear");
+            mmCmd(client, "time set 6000");
+            mmCmd(client, String.format("fill %d %d %d %d %d %d minecraft:stone", X + 9, g - 1, Z - 10, X + 13, g + 14, Z + 10));
+            mmCmd(client, String.format("fill %d %d %d %d %d %d minecraft:stone", X + 3, g + 10, Z - 8, X + 8, g + 12, Z + 8));
+            mmCmd(client, String.format("fill %d %d %d %d %d %d minecraft:oak_leaves[persistent=true]", X - 8, g + 6, Z - 9, X + 1, g + 7, Z - 2));
+            mmCmd(client, String.format("fill %d %d %d %d %d %d minecraft:oak_log", X - 8, g, Z - 9, X - 8, g + 5, Z - 9));
+            shGo(client, X - 22.5, g + 2.5, Z + 0.5, -90.0F, 6.0F);
+        });
+        shShot("reflab", 5, "sh-r1-refl-cliff.png", () -> { });
+        shShot("reflab", 3, "sh-r2-refl-canopy.png", () -> shGo(client, X - 3.5, g + 1.2, Z + 4.5, 180.0F, 20.0F));
+        shShot("reflab", 3, "sh-r3-refl-ledge.png", () -> shGo(client, X - 3.5, g + 1.5, Z + 0.5, -90.0F, 12.0F));
+        shShot("reflab", 3, "", () -> shGo(client, X - 9.5, g + 2.0, Z + 0.5, -90.0F, 18.0F));
+        shShot("stormbench", 6, "", () -> { mmCmd(client, "weather clear"); mmCmd(client, "time set 6000"); shGo(client, X - 5.5, g - 4.5, Z + 0.5, -90.0F, 0.0F); });
+        shShot("stormbench", 12, "#fps:underwater", () -> { });
+        // 只佈置水下的場景（不量）：之後的 A/B 量測就在這裡跑（水面的全反射、水下的著色率）。SECTIONS=uwab 單獨用
+        shShot("uwab", 6, "", () -> { mmCmd(client, "weather clear"); mmCmd(client, "time set 6000"); shGo(client, X - 5.5, g - 4.5, Z + 0.5, -90.0F, 0.0F); });
+        // ---- 水池
+        shShot("scene", 6, "sh-06-pool-grazing.png", () -> { mmCmd(client, "weather clear"); mmCmd(client, "time set 6000"); shGo(client, X - 24.5, g + 3.0, Z + 0.5, -90.0F, 8.0F); });
+        shShot("scene", 3, "sh-07-pool-above.png", () -> shGo(client, X - 11.5, g + 7.0, Z + 0.5, -90.0F, 42.0F));
+        shShot("scene", 5, "sh-08-underwater.png", () -> shGo(client, X - 5.5, g - 4.5, Z + 0.5, -90.0F, 0.0F));
+        shShot("scene", 3, "sh-09-underwater-up.png", () -> shGo(client, X - 5.5, g - 6.5, Z + 0.5, -90.0F, -65.0F));
+        // 上午九點：太陽從東邊斜照。紅牆（面向東）被直射；小屋裡陽光穿過東窗照在橘色地板上
+        shShot("scene", 7, "sh-10-bounce-walls.png", () -> { mmCmd(client, "time set 3000"); shGo(client, X + 0.5, g + 2.4, Z - 11.0, 180.0F, 16.0F); });
+        shShot("scene", 3, "sh-11-stained-glass.png", () -> shGo(client, X + 14.5, g + 1.4, Z - 12.5, 180.0F, 22.0F));
+        shShot("scene", 5, "sh-12-room-bounce.png", () -> shGo(client, X - 5.3, g + 1.9, Z + 17.5, -90.0F, 8.0F));
+        // ---- 生物（S1mp1e Real 的實體光照）：白地板上一排（不動），上午的斜陽下有受光面、背光面和牆的影子
+        shShot("entities", 7, "sh-12b-entities.png", () -> {
+            mmCmd(client, "time set 3000");
+            mmCmd(client, String.format("summon minecraft:cow %d %d %d {NoAI:1b,Silent:1b,Rotation:[90f,0f]}", X - 3, g, Z - 19));
+            mmCmd(client, String.format("summon minecraft:villager %d %d %d {NoAI:1b,Silent:1b,Rotation:[0f,0f]}", X, g, Z - 18));
+            mmCmd(client, String.format("summon minecraft:pig %d %d %d {NoAI:1b,Silent:1b,Rotation:[45f,0f]}", X + 3, g, Z - 20));
+            mmCmd(client, String.format("summon minecraft:armor_stand %d %d %d {ShowArms:1b,Rotation:[0f,0f]}", X - 5, g, Z - 16));
+            mmCmd(client, "item replace entity @e[type=minecraft:armor_stand,limit=1,sort=nearest] armor.head with minecraft:diamond_helmet");
+            mmCmd(client, "item replace entity @e[type=minecraft:armor_stand,limit=1,sort=nearest] armor.chest with minecraft:golden_chestplate");
+            mmCmd(client, "item replace entity @e[type=minecraft:armor_stand,limit=1,sort=nearest] weapon.mainhand with minecraft:netherite_sword");
+            mmCmd(client, String.format("summon minecraft:item %d.5 %d %d.5 {Item:{id:\"minecraft:diamond_sword\",count:1},PickupDelay:32767,Age:-32768}", X - 2, g + 1, Z - 15));
+            mmCmd(client, String.format("summon minecraft:item %d.5 %d %d.5 {Item:{id:\"minecraft:golden_apple\",count:1},PickupDelay:32767,Age:-32768}", X, g + 1, Z - 15));
+            mmCmd(client, String.format("summon minecraft:item %d.5 %d %d.5 {Item:{id:\"minecraft:oak_log\",count:3},PickupDelay:32767,Age:-32768}", X + 2, g + 1, Z - 15));
+            shGo(client, X + 0.5, g + 2.4, Z - 11.0, 180.0F, 18.0F);
+        });
+        // ---- 彩色的方塊光（RealLightVolume）：水池東邊地底下一間白色的房間（沒有天光），各種光源排在地上：
+        //      火把、靈魂火把、紅石火把、海燈籠、螢石、紫水晶、燈籠、靈魂燈籠、岩漿塊、銅火把
+        shShot("lights", 9, "sh-12c-lights-room.png", () -> {
+            int x0 = X + 26, y0 = g - 14, z0 = Z - 9;
+            mmCmd(client, String.format("fill %d %d %d %d %d %d minecraft:white_concrete", x0, y0, z0, x0 + 18, y0 + 9, z0 + 18));
+            mmCmd(client, String.format("fill %d %d %d %d %d %d minecraft:air", x0 + 1, y0 + 1, z0 + 1, x0 + 17, y0 + 8, z0 + 17));
+            int fy = y0 + 1;
+            mmCmd(client, String.format("setblock %d %d %d minecraft:torch", x0 + 4, fy, z0 + 3));
+            mmCmd(client, String.format("setblock %d %d %d minecraft:soul_torch", x0 + 8, fy, z0 + 3));
+            mmCmd(client, String.format("setblock %d %d %d minecraft:redstone_torch", x0 + 12, fy, z0 + 3));
+            mmCmd(client, String.format("setblock %d %d %d minecraft:sea_lantern", x0 + 16, fy, z0 + 3));
+            mmCmd(client, String.format("setblock %d %d %d minecraft:glowstone", x0 + 16, fy, z0 + 9));
+            mmCmd(client, String.format("setblock %d %d %d minecraft:amethyst_cluster", x0 + 16, fy, z0 + 15));
+            mmCmd(client, String.format("setblock %d %d %d minecraft:lantern", x0 + 12, fy, z0 + 15));
+            mmCmd(client, String.format("setblock %d %d %d minecraft:soul_lantern", x0 + 8, fy, z0 + 15));
+            mmCmd(client, String.format("setblock %d %d %d minecraft:magma_block", x0 + 10, y0, z0 + 9));
+            mmCmd(client, String.format("setblock %d %d %d minecraft:copper_torch", x0 + 4, fy, z0 + 15));
+            shGo(client, x0 + 1.5, fy + 3.0, z0 + 9.5, -90.0F, 22.0F);
+        });
+        shShot("lights", 3, "sh-12d-lights-corner.png", () -> shGo(client, X + 26 + 6.5, g - 14 + 1 + 2.5, Z - 9 + 9.5, -150.0F, 30.0F));
+        // ---- 光影的「動物園」（找光影錯誤用）：容易讓光影出錯的東西排在一起——非整格方塊、方塊實體、特殊效果（信標光束、
+        //      終界折躍門、地獄門）、半透明方塊、營火、實體；中午、黃昏、晚上各拍一張全景和一張近景（水池西邊的空地）
+        final int zx = X - 46, zz = Z - 12;
+        shShot("zoo", 5, "", () -> {
+            mmCmd(client, "weather clear");
+            mmCmd(client, "time set 6000");
+            mmCmd(client, String.format("fill %d %d %d %d %d %d minecraft:air", zx, g, zz, zx + 27, g + 10, zz + 19));
+            mmCmd(client, String.format("fill %d %d %d %d %d %d minecraft:smooth_stone", zx, g - 1, zz, zx + 27, g - 1, zz + 19));
+            String[] r1 = {"oak_slab", "oak_stairs[facing=south]", "oak_fence", "cobblestone_wall", "glass_pane", "red_stained_glass_pane",
+                    "iron_bars", "snow[layers=4]", "red_carpet", "potted_poppy", "lantern", "chain"};
+            for (int i = 0; i < r1.length; i++) mmCmd(client, String.format("setblock %d %d %d minecraft:%s", zx + 2 + i * 2, g, zz + 3, r1[i]));
+            String[] r2 = {"chest[facing=south]", "shulker_box", "enchanting_table", "brewing_stand", "water_cauldron[level=3]", "lava_cauldron",
+                    "lectern[facing=south]", "white_banner", "oak_sign[rotation=8]", "player_head", "decorated_pot"};
+            for (int i = 0; i < r2.length; i++) mmCmd(client, String.format("setblock %d %d %d minecraft:%s", zx + 2 + i * 2, g, zz + 7, r2[i]));
+            mmCmd(client, String.format("setblock %d %d %d minecraft:red_bed[facing=east,part=foot]", zx + 24, g, zz + 7));
+            mmCmd(client, String.format("setblock %d %d %d minecraft:red_bed[facing=east,part=head]", zx + 25, g, zz + 7));
+            // 第三排：信標（鐵塊底座）、終界折躍門、地獄門、半透明與發光的方塊
+            mmCmd(client, String.format("fill %d %d %d %d %d %d minecraft:iron_block", zx + 1, g - 1, zz + 10, zx + 3, g - 1, zz + 12));
+            mmCmd(client, String.format("setblock %d %d %d minecraft:beacon", zx + 2, g, zz + 11));
+            mmCmd(client, String.format("setblock %d %d %d minecraft:end_gateway", zx + 5, g + 1, zz + 11));
+            mmCmd(client, String.format("fill %d %d %d %d %d %d minecraft:obsidian", zx + 7, g, zz + 11, zx + 10, g + 4, zz + 11));
+            mmCmd(client, String.format("fill %d %d %d %d %d %d minecraft:nether_portal[axis=x]", zx + 8, g + 1, zz + 11, zx + 9, g + 3, zz + 11));
+            String[] r3 = {"honey_block", "slime_block", "ice", "blue_ice", "tinted_glass", "yellow_stained_glass", "sea_lantern", "magma_block"};
+            for (int i = 0; i < r3.length; i++) mmCmd(client, String.format("setblock %d %d %d minecraft:%s", zx + 12 + i * 2, g, zz + 11, r3[i]));
+            mmCmd(client, String.format("setblock %d %d %d minecraft:end_rod", zx + 24, g, zz + 15));
+            mmCmd(client, String.format("setblock %d %d %d minecraft:amethyst_cluster", zx + 26, g, zz + 15));
+            // 第四排：營火、火、蜘蛛網、鷹架、細雪、一池水（睡蓮）、一小片岩漿、盔甲座
+            mmCmd(client, String.format("setblock %d %d %d minecraft:campfire", zx + 2, g, zz + 15));
+            mmCmd(client, String.format("setblock %d %d %d minecraft:soul_campfire", zx + 4, g, zz + 15));
+            mmCmd(client, String.format("setblock %d %d %d minecraft:netherrack", zx + 6, g, zz + 15));
+            mmCmd(client, String.format("setblock %d %d %d minecraft:fire", zx + 6, g + 1, zz + 15));
+            mmCmd(client, String.format("setblock %d %d %d minecraft:cobweb", zx + 8, g, zz + 15));
+            mmCmd(client, String.format("setblock %d %d %d minecraft:scaffolding", zx + 10, g, zz + 15));
+            mmCmd(client, String.format("setblock %d %d %d minecraft:powder_snow", zx + 12, g, zz + 15));
+            mmCmd(client, String.format("fill %d %d %d %d %d %d minecraft:water", zx + 14, g - 1, zz + 14, zx + 16, g - 1, zz + 16));
+            mmCmd(client, String.format("setblock %d %d %d minecraft:lily_pad", zx + 15, g, zz + 15));
+            mmCmd(client, String.format("fill %d %d %d %d %d %d minecraft:lava", zx + 18, g - 1, zz + 14, zx + 19, g - 1, zz + 15));
+            mmCmd(client, String.format(java.util.Locale.ROOT, "summon minecraft:armor_stand %d.5 %d %d.5 {Rotation:[180f,0f]}", zx + 22, g, zz + 15));
+            mmCmd(client, "item replace entity @e[type=minecraft:armor_stand,limit=1,sort=nearest] armor.head with minecraft:diamond_helmet");
+            mmCmd(client, "item replace entity @e[type=minecraft:armor_stand,limit=1,sort=nearest] armor.chest with minecraft:iron_chestplate");
+            mmCmd(client, String.format("setblock %d %d %d minecraft:torch", zx + 26, g, zz + 1));
+            mmCmd(client, String.format("setblock %d %d %d minecraft:torch", zx + 1, g, zz + 18));
+            shGo(client, zx + 14.5, g + 8.0, zz + 25.5, 180.0F, 30.0F);
+        });
+        shShot("zoo", 3, "sh-z1-zoo-noon.png", () -> shGo(client, zx + 14.5, g + 8.0, zz + 25.5, 180.0F, 30.0F));
+        shShot("zoo", 2, "sh-z2-zoo-noon-close.png", () -> shGo(client, zx + 6.5, g + 2.6, zz + 13.5, 150.0F, 22.0F));
+        shShot("zoo", 3, "sh-z3-zoo-sunset.png", () -> { mmCmd(client, "time set 12600"); shGo(client, zx + 14.5, g + 8.0, zz + 25.5, 180.0F, 30.0F); });
+        shShot("zoo", 4, "sh-z4-zoo-night.png", () -> { mmCmd(client, "time set 18000"); shGo(client, zx + 14.5, g + 8.0, zz + 25.5, 180.0F, 30.0F); });
+        shShot("zoo", 2, "sh-z5-zoo-night-close.png", () -> shGo(client, zx + 6.5, g + 2.6, zz + 13.5, 150.0F, 22.0F));
+        shShot("zoo", 2, "sh-z6-zoo-night-portal.png", () -> shGo(client, zx + 9.0, g + 2.2, zz + 16.5, 180.0F, 8.0F));
+        // ---- 方塊光陰影（gtao.fsh 的 blockShadow）：地底一間暗的石磚房間（彩色光房間的南邊），正中央地上一支火把，
+        //      周圍四根三格高的柱子——地上、牆上應該有從火把往外放射的影子；角落一盞燈籠
+        shShot("blocksh", 9, "sh-13a-block-shadow.png", () -> {
+            int x0 = X + 26, y0 = g - 14, z0 = Z + 14;
+            mmCmd(client, String.format("fill %d %d %d %d %d %d minecraft:stone_bricks", x0, y0, z0, x0 + 16, y0 + 8, z0 + 16));
+            mmCmd(client, String.format("fill %d %d %d %d %d %d minecraft:air", x0 + 1, y0 + 1, z0 + 1, x0 + 15, y0 + 7, z0 + 15));
+            int fy = y0 + 1, cxm = x0 + 8, czm = z0 + 8;
+            mmCmd(client, String.format("setblock %d %d %d minecraft:torch", cxm, fy, czm));
+            int[][] pil = {{-2, -1}, {2, 2}, {-1, 3}, {3, -2}};
+            for (int[] p : pil) {
+                mmCmd(client, String.format("fill %d %d %d %d %d %d minecraft:stone_bricks", cxm + p[0], fy, czm + p[1], cxm + p[0], fy + 2, czm + p[1]));
+            }
+            mmCmd(client, String.format("setblock %d %d %d minecraft:lantern", x0 + 14, fy, z0 + 2));
+            shGo(client, x0 + 2.5, fy + 3.5, z0 + 2.5, -45.0F, 35.0F);
+        });
+        shShot("blocksh", 3, "sh-13b-block-shadow-low.png", () -> shGo(client, X + 26 + 8.5 - 5.0, g - 14 + 1 + 1.6, Z + 14 + 8.5 + 5.0, -135.0F, 12.0F));
+        // ---- 地獄：岩漿海上方（y 34，鏡頭周圍挖一個小空腔以免卡在地獄岩裡），三個方向平視、往下看岩漿
+        // 地獄：出生點附近通常是實心的地獄石，看不到霧和岩漿海——自己挖一個 93 格長、24 格高的大廳，地板是岩漿（y 31，
+        // 岩漿海的高度），鏡頭在西端、離岩漿 9 格高：看得到遠處的霧、岩漿照亮的煙霧與洞頂（每次 fill 不超過 32768 格）
+        // 先進地獄、強制載入那一片（沒載入的區塊 fill 會失敗：「該座標尚未載入」），等幾秒再挖
+        shShot("nether", 6, "", () -> {
+            mmCmd(client, "execute in minecraft:the_nether run tp @s 0.5 100 0.5 -90 4");
+            mmCmd(client, "execute in minecraft:the_nether run forceload add -16 -16 80 16");
+        });
+        shShot("nether", 16, "sh-41-nether-east.png", () -> {
+            for (int i = 0; i < 3; i++) {
+                int x0 = -15 + i * 31;
+                mmCmd(client, String.format("execute in minecraft:the_nether run fill %d 32 -15 %d 55 15 minecraft:air", x0, x0 + 30));
+                mmCmd(client, String.format("execute in minecraft:the_nether run fill %d 31 -15 %d 31 15 minecraft:lava", x0, x0 + 30));
+            }
+            mmCmd(client, "execute in minecraft:the_nether run fill -15 31 -15 -6 33 15 minecraft:netherrack");   // 西端一塊站得住的岸
+            mmCmd(client, "execute in minecraft:the_nether run tp @s -10.5 40 0.5 -90 4");
+        });
+        shShot("nether", 3, "sh-42-nether-ceiling.png", () -> mmCmd(client, "tp @s -10.5 40 0.5 -90 -40"));
+        shShot("nether", 3, "sh-43-nether-shore.png", () -> mmCmd(client, "tp @s 20.5 44 -12.5 135 25"));
+        shShot("nether", 3, "sh-44-nether-lava.png", () -> mmCmd(client, "tp @s -10.5 40 0.5 -60 35"));
+        shShot("netherbench", 1.0, "", () -> mmCmd(client, "tp @s -10.5 40 0.5 -90 12"));
+        shShot("netherbench", 12, "#fps:nether-lava-sea", () -> { });
+        shShot("nether", 9, "", () -> mmCmd(client, String.format("execute in minecraft:overworld run tp @s %d %d %d 0 12", bx, vy, bz)));
+        // ---- 日落與暮光
+        // 雲隙光（volumetric.fsh 的 farShafts）：下午太陽還有十幾度、晴天的碎積雲，迎著太陽看（光柱在雲縫之間、遠處的空氣裡）
+        shShot("shafts", 11, "sh-sh1-shafts-west.png", () -> { mmCmd(client, "weather clear"); mmCmd(client, "time set 10600"); shGo(client, cx, vy, cz, 90.0F, -10.0F); });
+        shShot("shafts", 9, "sh-sh2-shafts-low-west.png", () -> { mmCmd(client, "time set 11300"); shGo(client, cx, vy, cz, 90.0F, -6.0F); });
+        shShot("shafts", 9, "sh-sh3-shafts-side.png", () -> { mmCmd(client, "time set 10600"); shGo(client, cx, vy, cz, 45.0F, -8.0F); });
+        shShot("sunset", 9, "sh-13-sunset-west.png", () -> { mmCmd(client, "weather clear"); mmCmd(client, "time set 12000"); shGo(client, cx, vy, cz, 90.0F, -4.0F); });
+        shShot("sunset", 3, "sh-14-sunset-east.png", () -> shGo(client, cx, vy, cz, -90.0F, 4.0F));
+        shShot("sunset", 5, "sh-15-sunset-low-west.png", () -> { mmCmd(client, "time set 12600"); shGo(client, cx, vy, cz, 90.0F, -6.0F); });
+        shShot("sunset", 7, "sh-16-dusk-west.png", () -> { mmCmd(client, "time set 12900"); shGo(client, cx, vy, cz, 90.0F, -8.0F); });
+        shShot("sunset", 7, "sh-17-dusk-late-west.png", () -> { mmCmd(client, "time set 13300"); shGo(client, cx, vy, cz, 90.0F, -8.0F); });
+        // ---- 滿月夜
+        shShot("fullmoon", 11, "sh-18-fullmoon-land.png", () -> { mmCmd(client, "weather clear"); mmCmd(client, "time set 18000"); shGo(client, cx, vy, cz, 180.0F, 4.0F); });
+        shShot("fullmoon", 3, "sh-19-fullmoon-up-south.png", () -> shGo(client, cx, vy, cz, 0.0F, -55.0F));
+        shShot("fullmoon", 3, "sh-20-fullmoon-up-north.png", () -> shGo(client, cx, vy, cz, 180.0F, -55.0F));
+        shShot("fullmoon", 5, "sh-21-night-torches.png", () -> shGo(client, X - 16.5, g + 3.0, Z - 6.5, -60.0F, 14.0F));
+        // 下弦月（第 2 天的午夜）：看月相
+        shShot("fullmoon", 8, "sh-22-halfmoon-up-south.png", () -> { mmCmd(client, "time set 66000"); shGo(client, cx, vy, cz, 0.0F, -55.0F); });
+        shShot("fullmoon", 3, "sh-23-halfmoon-up-north.png", () -> shGo(client, cx, vy, cz, 180.0F, -55.0F));
+        // ---- 新月夜（第 4 天的午夜）：星空與銀河
+        shShot("newmoon", 13, "sh-24-newmoon-sky-south.png", () -> { mmCmd(client, "weather clear"); mmCmd(client, "time set 114000"); shGo(client, cx, vy, cz, 0.0F, -40.0F); });
+        shShot("newmoon", 3, "sh-25-newmoon-sky-north.png", () -> shGo(client, cx, vy, cz, 180.0F, -40.0F));
+        shShot("newmoon", 3, "sh-26-newmoon-sky-east.png", () -> shGo(client, cx, vy, cz, -90.0F, -40.0F));
+        shShot("newmoon", 3, "sh-27-newmoon-sky-west.png", () -> shGo(client, cx, vy, cz, 90.0F, -40.0F));
+        shShot("newmoon", 3, "sh-28-newmoon-zenith.png", () -> shGo(client, cx, vy, cz, 0.0F, -89.0F));
+        shShot("newmoon", 3, "sh-29-newmoon-land.png", () -> shGo(client, cx, vy, cz, 180.0F, 6.0F));
+        // ---- NASA 的月面（放大到 8 倍）與夜空的天體（帶環的行星、黑洞、紅超巨星、藍巨星）：午夜，鏡頭對著它們
+        shShot("skyobj", 8, "", () -> { mmCmd(client, "weather clear"); mmCmd(client, "time set 18000");
+            dev.s1mp1e.client.real.Real.devMoonScale = 8.0F; shGo(client, cx, vy, cz, 0.0F, -60.0F); });
+        shShot("skyobj", 3, "sh-o0-moon.png", () -> shLook(client, cx, vy, cz, dev.s1mp1e.client.real.Real.moonDirNow()));
+        shShot("skyobj", 3, "sh-o0-moon-half.png", () -> { mmCmd(client, "time set 66000"); });
+        shShot("skyobj", 0.5, "", () -> { mmCmd(client, "time set 18000"); dev.s1mp1e.client.real.Real.devMoonScale = -1.0F; });
+        String[] objNames = {"planet", "blackhole", "redgiant", "bluegiant"};
+        for (int k = 1; k <= 4; k++) {
+            final int kk = k;
+            shShot("skyobj", 1.5, "", () -> dev.s1mp1e.client.real.Real.devSkyObject = kk);
+            shShot("skyobj", k == 2 ? 4 : 3, "sh-o" + k + "-" + objNames[k - 1] + ".png",
+                    () -> shLook(client, cx, vy, cz, dev.s1mp1e.client.real.Real.skyObjectDir()));
+        }
+        // 帶環的行星：再拍一張天體不在畫面正中間的（看它和地平線、月亮的大小比例）
+        shShot("skyobj", 1.5, "", () -> dev.s1mp1e.client.real.Real.devSkyObject = 1);
+        shShot("skyobj", 3, "sh-o5-planet-land.png", () -> {
+            float[] d = dev.s1mp1e.client.real.Real.skyObjectDir();
+            shGo(client, cx, vy, cz, (float) Math.toDegrees(Math.atan2(-d[0], d[2])), -12.0F);
+        });
+        shShot("skyobj", 0.2, "", () -> dev.s1mp1e.client.real.Real.devSkyObject = -1);
+        // ---- 岩漿：一池岩漿、從 7 格高的牆上流下來的岩漿瀑布；白天、近看、晚上
+        shShot("lava", 4, "", () -> {
+            mmCmd(client, "weather clear"); mmCmd(client, "time set 5000");
+            int lx = X + 40, lz = Z - 40;
+            mmCmd(client, String.format("fill %d %d %d %d %d %d minecraft:air", lx - 6, g, lz - 6, lx + 18, g + 12, lz + 18));
+            mmCmd(client, String.format("fill %d %d %d %d %d %d minecraft:stone", lx - 6, g - 2, lz - 6, lx + 18, g - 1, lz + 18));
+            mmCmd(client, String.format("fill %d %d %d %d %d %d minecraft:blackstone", lx - 2, g, lz, lx, g + 6, lz + 12));
+            // 牆頂三個岩漿源，往東流下來
+            for (int k = 0; k < 3; k++) mmCmd(client, String.format("setblock %d %d %d minecraft:lava", lx, g + 6, lz + 2 + k * 4));
+            // 牆腳一池 9 x 13 的岩漿（挖下去一格）
+            mmCmd(client, String.format("fill %d %d %d %d %d %d minecraft:lava", lx + 1, g - 1, lz, lx + 9, g - 1, lz + 12));
+            shGo(client, lx + 16.5, g + 4.0, lz + 6.5, 90.0F, 14.0F);
+        });
+        shShot("lava", 12, "sh-l1-lava-day.png", () -> shGo(client, X + 40 + 16.5, g + 4.0, Z - 40 + 6.5, 90.0F, 14.0F));
+        shShot("lava", 3, "sh-l2-lava-close.png", () -> shGo(client, X + 40 + 11.5, g + 2.2, Z - 40 + 6.5, 90.0F, 38.0F));
+        shShot("lava", 3, "sh-l2b-lava-into.png", () -> shGo(client, X + 40 + 6.5, g + 1.6, Z - 40 + 6.5, 90.0F, 62.0F));
+        shShot("lava", 3, "sh-l3-lavafall.png", () -> shGo(client, X + 40 + 6.5, g + 3.0, Z - 40 + 14.5, 160.0F, 0.0F));
+        shShot("lava", 5, "sh-l4-lava-night.png", () -> { mmCmd(client, "time set 18000"); shGo(client, X + 40 + 16.5, g + 4.0, Z - 40 + 6.5, 90.0F, 14.0F); });
+        shShot("lavabench", 2.0, "", () -> { mmCmd(client, "time set 6000"); shGo(client, X + 40 + 11.5, g + 2.2, Z - 40 + 6.5, 90.0F, 30.0F); });
+        shShot("lavabench", 12, "#fps:lava-pool", () -> { });
+        shShot("lava", 0.5, "", () -> mmCmd(client, "time set 6000"));
+        // ---- 日出與晨霧
+        shShot("sunrise", 11, "sh-30-sunrise-east.png", () -> { mmCmd(client, "weather clear"); mmCmd(client, "time set 120200"); shGo(client, cx, vy, cz, -90.0F, 0.0F); });
+        shShot("sunrise", 5, "sh-31-morning-fog.png", () -> { mmCmd(client, "time set 121000"); shGo(client, cx, bg + 2.0, cz, -90.0F, 2.0F); });
+        // ---- 雨與水坑、雷雨夜的閃電
+        // ---- 下雪：鏡頭周圍改成雪原（生態域決定下雨還是下雪）
+        shShot("snow", 3, "", () -> {
+            int sy = (int) vy;
+            mmCmd(client, String.format("fillbiome %d %d %d %d %d %d minecraft:snowy_plains", (int) cx - 14, sy - 10, (int) cz - 14, (int) cx + 14, sy + 10, (int) cz + 14));
+            mmCmd(client, "time set 126000"); mmCmd(client, "weather rain"); shGo(client, cx, vy, cz, 0.0F, 10.0F);
+        });
+        shShot("snow", 20, "sh-s1-snow.png", () -> shGo(client, cx, vy, cz, 0.0F, 10.0F));
+        shShot("snow", 3, "sh-s2-snow-up.png", () -> shGo(client, cx, vy, cz, 0.0F, -30.0F));
+        // 夜裡下雪：雪花不能被原版提亮的光照等級染成火光的橘色
+        // （從中午直接跳到半夜：曝光和雲的時間累積要好幾秒才跟上，等 9 秒再拍）
+        shShot("snow", 9, "sh-s2n-snow-night.png", () -> { mmCmd(client, "time set 138000"); shGo(client, cx, vy, cz, 0.0F, 10.0F); });
+        shShot("snow", 0.5, "", () -> mmCmd(client, "time set 126000"));
+        shShot("snow", 3, "", () -> mmCmd(client, "weather clear"));
+        shShot("snow", 6, "sh-s3-snow-sparkle.png", () -> {
+            mmCmd(client, "time set 3000");
+            mmCmd(client, String.format("fill %d %d %d %d %d %d minecraft:snow_block", (int) cx - 6, (int) vy - 3, (int) cz + 2, (int) cx + 6, (int) vy - 3, (int) cz + 14));
+            mmCmd(client, String.format("fill %d %d %d %d %d %d minecraft:air", (int) cx - 6, (int) vy - 2, (int) cz + 2, (int) cx + 6, (int) vy + 2, (int) cz + 14));
+            shGo(client, cx, vy, cz, 0.0F, 30.0F);
+        });
+        shShot("snow", 3, "sh-s4-snow-sparkle-sun.png", () -> shGo(client, cx, vy, cz, -60.0F, 30.0F));
+        // 積雪（Real.devSnowCover 直接給滿）：一般的草原、樹林被蓋上一層白，然後恢復
+        shShot("snow", 4, "sh-s5-snow-cover.png", () -> { dev.s1mp1e.client.real.Real.devSnowCover = 1.0F; shGo(client, cx, vy, cz, 90.0F, 14.0F); });
+        shShot("snow", 3, "sh-s6-snow-cover-half.png", () -> dev.s1mp1e.client.real.Real.devSnowCover = 0.45F);
+        shShot("snow", 0.2, "", () -> dev.s1mp1e.client.real.Real.devSnowCover = -1.0F);
+        // 岸邊的濕沙（terrain.fsh shoreWetness）：水池東邊蓋一段沙灘——6 格的水（水面 g - 0.11），沙往東一層層升高到 g + 3：
+        // 貼著水的兩排是濕的、高一格的半濕、再高的乾
+        shShot("shore", 3.0, "", () -> {
+            mmCmd(client, "weather clear");
+            mmCmd(client, "time set 6000");
+            mmCmd(client, String.format("fill %d %d %d %d %d %d minecraft:air", X + 11, g - 4, Z - 9, X + 27, g + 8, Z + 9));
+            mmCmd(client, String.format("fill %d %d %d %d %d %d minecraft:stone", X + 11, g - 4, Z - 9, X + 27, g - 4, Z + 9));
+            mmCmd(client, String.format("fill %d %d %d %d %d %d minecraft:stone", X + 11, g - 3, Z - 9, X + 11, g, Z + 9));
+            mmCmd(client, String.format("fill %d %d %d %d %d %d minecraft:stone", X + 11, g - 3, Z - 9, X + 27, g + 2, Z - 9));
+            mmCmd(client, String.format("fill %d %d %d %d %d %d minecraft:stone", X + 11, g - 3, Z + 9, X + 27, g + 2, Z + 9));
+            mmCmd(client, String.format("fill %d %d %d %d %d %d minecraft:water", X + 12, g - 3, Z - 8, X + 17, g - 1, Z + 8));
+            mmCmd(client, String.format("fill %d %d %d %d %d %d minecraft:sand", X + 18, g - 3, Z - 8, X + 19, g - 1, Z + 8));
+            mmCmd(client, String.format("fill %d %d %d %d %d %d minecraft:sand", X + 20, g - 3, Z - 8, X + 21, g, Z + 8));
+            mmCmd(client, String.format("fill %d %d %d %d %d %d minecraft:sand", X + 22, g - 3, Z - 8, X + 23, g + 1, Z + 8));
+            mmCmd(client, String.format("fill %d %d %d %d %d %d minecraft:sand", X + 24, g - 3, Z - 8, X + 26, g + 2, Z + 8));
+            mmCmd(client, String.format("fill %d %d %d %d %d %d minecraft:stone", X + 27, g - 3, Z - 8, X + 27, g + 2, Z + 8));
+        });
+        shShot("shore", 5, "sh-sh1-shore.png", () -> shGo(client, X + 32.5, g + 9.0, Z + 0.5, 90.0F, 35.0F));
+        shShot("shore", 3, "sh-sh2-shore-low.png", () -> shGo(client, X + 29.5, g + 3.6, Z - 7.0, 55.0F, 16.0F));
+        // 玻璃窗的倒影（terrain.fsh：玻璃、冰的螢幕空間反射）：沙灘東邊一面 21 x 5 的玻璃牆（法線朝 ±x），相機沿著牆斜看
+        shShot("glassrefl", 3.0, "", () -> {
+            mmCmd(client, "weather clear");
+            mmCmd(client, "time set 6000");
+            int y = g + 20;
+            mmCmd(client, String.format("fill %d %d %d %d %d %d minecraft:air", X + 28, y, Z - 18, X + 40, y + 6, Z + 14));
+            mmCmd(client, String.format("fill %d %d %d %d %d %d minecraft:stone", X + 28, y - 1, Z - 18, X + 40, y - 1, Z + 14));
+            mmCmd(client, String.format("fill %d %d %d %d %d %d minecraft:glass", X + 31, y, Z - 10, X + 31, y + 4, Z + 10));
+            mmCmd(client, String.format("fill %d %d %d %d %d %d minecraft:red_wool", X + 36, y, Z + 2, X + 37, y + 4, Z + 3));
+            mmCmd(client, String.format("fill %d %d %d %d %d %d minecraft:lime_wool", X + 36, y, Z + 7, X + 37, y + 4, Z + 8));
+            mmCmd(client, String.format("fill %d %d %d %d %d %d minecraft:blue_wool", X + 38, y, Z - 4, X + 39, y + 3, Z - 3));
+        });
+        shShot("glassrefl", 4, "sh-gr1-glass-wall.png", () -> shGo(client, X + 34.5, g + 21.6, Z - 16.5, 15.0F, 3.0F));
+        shShot("glassrefl", 3, "sh-gr2-glass-wall-grazing.png", () -> shGo(client, X + 33.5, g + 21.6, Z - 17.5, 6.0F, 2.0F));
+        // 沙漠的熱浪與下蜃景（finalize.glsl heatHaze）：相機周圍改成沙漠（氣候取樣在 ±16 格；10 秒平滑，等 35 秒），中午晴天，
+        // 視線往下 1.5 度看遠方：往西是海、往東是陸地
+        shShot("desert", 35, "sh-hd1-desert-west.png", () -> { mmCmd(client, "weather clear"); mmCmd(client, "time set 6000");
+            mmCmd(client, String.format("fillbiome %d %d %d %d %d %d minecraft:desert", (int) cx - 16, vy - 8, (int) cz - 16, (int) cx + 16, vy + 8, (int) cz + 16));
+            shGo(client, cx, vy, cz, 90.0F, 1.5F); });
+        shShot("desert", 3, "sh-hd2-desert-east.png", () -> shGo(client, cx, vy, cz, -90.0F, 1.5F));
+        shShot("desert", 3, "sh-hd3-desert-south.png", () -> shGo(client, cx, vy, cz, 0.0F, 1.0F));
+        // 清晨的逆溫層霧海（fog.glsl invFogAt；Real.devFogSea 強制這個早上有）：日出前、日出後從高處往四周看谷地、海面，
+        // 再到霧裡面；最後霧散一半（七點半）
+        shShot("fogsea", 2, "", () -> { mmCmd(client, "weather clear"); mmCmd(client, "time set 23200"); dev.s1mp1e.client.real.Real.devFogSea = true; });
+        shShot("fogsea", 10, "sh-fs1-dawn-west.png", () -> shGo(client, cx, bg + 70, cz, 90.0F, 10.0F));
+        shShot("fogsea", 3, "sh-fs2-dawn-east.png", () -> shGo(client, cx, bg + 70, cz, -90.0F, 6.0F));
+        shShot("fogsea", 2, "", () -> mmCmd(client, "time set 400"));
+        shShot("fogsea", 8, "sh-fs3-sunrise-east.png", () -> shGo(client, cx, bg + 70, cz, -90.0F, 6.0F));
+        shShot("fogsea", 3, "sh-fs4-sunrise-south-down.png", () -> shGo(client, cx, bg + 70, cz, 0.0F, 22.0F));
+        shShot("fogsea", 3, "sh-fs5-inside.png", () -> shGo(client, cx, vy, cz, 0.0F, 3.0F));
+        shShot("fogsea", 2, "", () -> mmCmd(client, "time set 1500"));
+        shShot("fogsea", 8, "sh-fs6-burning-off.png", () -> shGo(client, cx, bg + 70, cz, 0.0F, 22.0F));
+        shShot("fogsea", 1, "", () -> dev.s1mp1e.client.real.Real.devFogSea = false);
+        // 平板冰晶的冰暈（clouds.glsl：幻日、環天頂弧、日柱；Real.devVeil 強制一層卷層雲）：日出時往東看日柱、
+        // 太陽 13° 時幻日和 22° 暈、抬頭看環天頂弧，太陽 35° 時幻日離得更遠
+        shShot("halo", 2, "", () -> { mmCmd(client, "weather clear"); mmCmd(client, "time set 120"); dev.s1mp1e.client.real.Real.devVeil = 0.22F; });
+        shShot("halo", 6, "sh-ha1-sunrise-pillar.png", () -> shGo(client, cx, vy, cz, -90.0F, -2.0F));
+        shShot("halo", 2, "", () -> mmCmd(client, "time set 1100"));
+        shShot("halo", 6, "sh-ha2-sundogs.png", () -> shGo(client, cx, vy, cz, -90.0F, -14.0F));
+        shShot("halo", 3, "sh-ha3-circumzenithal.png", () -> shGo(client, cx, vy, cz, -90.0F, -62.0F));
+        shShot("halo", 2, "", () -> mmCmd(client, "time set 3000"));
+        shShot("halo", 6, "sh-ha4-sundogs-high-sun.png", () -> shGo(client, cx, vy, cz, -90.0F, -36.0F));
+        shShot("halo", 1, "", () -> dev.s1mp1e.client.real.Real.devVeil = 0.0F);
+        // 彩色玻璃後面的光束（fog.glsl marchFog 讀 shadowcolor0 的透光色）：清晨的霧裡（devFogSea、霧頂拉到地面上 30 格），
+        // 東牆是紅、綠、藍三色玻璃的石磚房間，太陽從東邊低低地照進來；從房間裡往東看、再從側面看光束橫過房間
+        shShot("glassbeam", 2, "", () -> {
+            mmCmd(client, "weather clear");
+            mmCmd(client, "time set 700");
+            dev.s1mp1e.client.real.Real.devFogSea = true;
+            dev.s1mp1e.client.real.Real.devFogTop = g + 30;
+            mmCmd(client, String.format("fill %d %d %d %d %d %d minecraft:air", X + 42, g, Z - 9, X + 58, g + 12, Z + 9));
+            mmCmd(client, String.format("fill %d %d %d %d %d %d minecraft:stone_bricks hollow", X + 44, g - 1, Z - 7, X + 56, g + 8, Z + 7));
+            mmCmd(client, String.format("fill %d %d %d %d %d %d minecraft:red_stained_glass", X + 56, g + 1, Z - 6, X + 56, g + 7, Z - 2));
+            mmCmd(client, String.format("fill %d %d %d %d %d %d minecraft:lime_stained_glass", X + 56, g + 1, Z - 1, X + 56, g + 7, Z + 2));
+            mmCmd(client, String.format("fill %d %d %d %d %d %d minecraft:blue_stained_glass", X + 56, g + 1, Z + 3, X + 56, g + 7, Z + 6));
+        });
+        // 每張拍之前都把時間設回去（A/B 兩組的太陽在同一個位置）；斜對著玻璃看（往前散射，光束才看得出來）
+        shShot("glassbeam", 8, "sh-gb1-toward-glass.png", () -> { mmCmd(client, "time set 700"); shGo(client, X + 46.5, g + 2.6, Z + 0.5, -90.0F, -4.0F); });
+        shShot("glassbeam", 4, "sh-gb2-side.png", () -> { mmCmd(client, "time set 700"); shGo(client, X + 50.5, g + 2.6, Z - 6.0, 0.0F, 8.0F); });
+        shShot("glassbeam", 4, "sh-gb3-oblique.png", () -> { mmCmd(client, "time set 700"); shGo(client, X + 45.5, g + 5.5, Z + 5.5, -125.0F, 12.0F); });
+        shShot("glassbeam", 1, "", () -> { dev.s1mp1e.client.real.Real.devFogSea = false; dev.s1mp1e.client.real.Real.devFogTop = 0.0F; });
+        // 雨後不均勻地乾（terrain.fsh：曬到太陽的地方先乾、影子裡留濕）：雨剛停（濕度 0.85）的上午，看白地板和材質方塊的影子
+        shShot("drying", 6, "sh-dr1-drying.png", () -> { mmCmd(client, "weather clear"); mmCmd(client, "time set 3500");
+            dev.s1mp1e.client.real.Real.devSetWetness(0.85F); shGo(client, X + 6.5, g + 2.6, Z - 20.5, 150.0F, 30.0F); });
+        shShot("drying", 3, "sh-dr2-drying-wide.png", () -> { dev.s1mp1e.client.real.Real.devSetWetness(0.85F); shGo(client, cx, vy, cz, 0.0F, 25.0F); });
+        shShot("drying", 3, "sh-dr3-half-dry.png", () -> { dev.s1mp1e.client.real.Real.devSetWetness(0.45F); shGo(client, cx, vy, cz, 0.0F, 25.0F); });
+        shShot("drying", 1, "", () -> dev.s1mp1e.client.real.Real.devSetWetness(0.0F));
+        // 中層雲（clouds.glsl altoLayer；Real.devAlto 強制覆蓋）：上午的高積雲、覆蓋多時的高層雲（太陽像毛玻璃後面的白盤）、
+        // 日落時的火燒雲（積雲已經暗了，中層雲還被照成粉橙色）
+        shShot("alto", 2, "", () -> { mmCmd(client, "weather clear"); mmCmd(client, "time set 3000"); dev.s1mp1e.client.real.Real.devAlto = 0.45F; });
+        shShot("alto", 6, "sh-al1-altocumulus.png", () -> shGo(client, cx, vy, cz, 30.0F, -35.0F));
+        shShot("alto", 2, "", () -> dev.s1mp1e.client.real.Real.devAlto = 0.95F);
+        shShot("alto", 6, "sh-al2-altostratus-sun.png", () -> shGo(client, cx, vy, cz, -90.0F, -30.0F));
+        shShot("alto", 2, "", () -> { mmCmd(client, "time set 12250"); dev.s1mp1e.client.real.Real.devAlto = 0.5F; });
+        shShot("alto", 6, "sh-al3-sunset-west.png", () -> shGo(client, cx, vy, cz, 90.0F, -18.0F));
+        shShot("alto", 2, "", () -> mmCmd(client, "time set 12450"));
+        shShot("alto", 6, "sh-al4-dusk-west.png", () -> shGo(client, cx, vy, cz, 90.0F, -18.0F));
+        shShot("alto", 1, "", () -> dev.s1mp1e.client.real.Real.devAlto = 0.0F);
+        // 月華（clouds.glsl altoLayer 的 corona）：薄的高積雲遮住月亮、太陽時，外面一圈光暈和彩環
+        shShot("corona", 2, "", () -> { mmCmd(client, "weather clear"); mmCmd(client, "time set 15000"); dev.s1mp1e.client.real.Real.devAlto = 0.35F; });
+        shShot("corona", 6, "sh-co1-moon-corona.png", () -> shGo(client, cx, vy, cz, -90.0F, -45.0F));
+        shShot("corona", 2, "", () -> dev.s1mp1e.client.real.Real.devAlto = 0.6F);
+        shShot("corona", 6, "sh-co2-moon-corona-thick.png", () -> shGo(client, cx, vy, cz, -90.0F, -45.0F));
+        shShot("corona", 2, "", () -> { mmCmd(client, "time set 3000"); dev.s1mp1e.client.real.Real.devAlto = 0.35F; });
+        shShot("corona", 6, "sh-co3-sun-corona.png", () -> shGo(client, cx, vy, cz, -90.0F, -45.0F));
+        shShot("corona", 1, "", () -> dev.s1mp1e.client.real.Real.devAlto = 0.0F);
+        // 白天的雷雨看海：白浪（terrain.fsh whitecap、遠處的平均覆蓋率 water_far / finalize）
+        shShot("whitecap", 22, "sh-wc1-storm-sea.png", () -> { mmCmd(client, "time set 6000"); mmCmd(client, "weather thunder"); shGo(client, cx, vy, cz, 90.0F, 8.0F); });
+        shShot("whitecap", 3, "sh-wc2-storm-sea-down.png", () -> shGo(client, cx, vy, cz, 90.0F, 30.0F));
+        shShot("whitecap", 3, "sh-wc3-storm-sea-left.png", () -> shGo(client, cx, vy, cz, 45.0F, 12.0F));
+        shShot("rain", 24, "sh-32-rain.png", () -> { mmCmd(client, "time set 126000"); mmCmd(client, "weather rain"); shGo(client, cx, vy, cz, 0.0F, 14.0F); });
+        shShot("rain", 3, "sh-33-rain-ground.png", () -> shGo(client, X + 6.5, g + 2.5, Z - 13.0, 180.0F, 30.0F));
+        shShot("rain", 9, "", () -> { mmCmd(client, "weather thunder"); mmCmd(client, "time set 138000"); shGo(client, cx, vy, cz, 0.0F, 5.0F); });
+        shShot("rain", 0.12, "sh-34-lightning.png", () -> mmCmd(client, String.format("summon minecraft:lightning_bolt %d %d %d", bx, bg, bz + 45)));
+        // 夜視藥水（寫實光影以前沒反應）：晚上、地面一張，喝了夜視再一張，再到地底的方塊光陰影房間（只有一支火把）各一張
+        shShot("nv", 5, "sh-nv1-night.png", () -> { mmCmd(client, "weather clear"); mmCmd(client, "time set 18000");
+            mmCmd(client, "effect clear @s minecraft:night_vision"); shGo(client, cx, vy, cz, 0.0F, 14.0F); });
+        shShot("nv", 3, "sh-nv2-night-vision.png", () -> mmCmd(client, "effect give @s minecraft:night_vision 120 0 true"));
+        shShot("nv", 0.5, "", () -> mmCmd(client, "effect clear @s minecraft:night_vision"));
+        shShot("nv", 3, "sh-nv3-cave.png", () -> shGo(client, X + 26 + 2.5, g - 14 + 1 + 3.5, Z + 14 + 2.5, -45.0F, 35.0F));
+        shShot("nv", 3, "sh-nv4-cave-night-vision.png", () -> mmCmd(client, "effect give @s minecraft:night_vision 120 0 true"));
+        shShot("nv", 0.5, "", () -> mmCmd(client, "effect clear @s minecraft:night_vision"));
+        // 雲裡的閃光（Real.cloudFlash）：雷雨的晚上，強制一個在南邊雲層裡、全亮的閃光，抬頭往南看；再拍一張沒有閃光的對照
+        shShot("flash", 8, "", () -> { mmCmd(client, "weather thunder"); mmCmd(client, "time set 138000"); shGo(client, cx, vy, cz, 0.0F, -20.0F); });
+        shShot("flash", 2, "sh-36-cloud-flash.png", () -> dev.s1mp1e.client.real.Real.devFlash = true);
+        shShot("flash", 2, "sh-37-cloud-flash-off.png", () -> dev.s1mp1e.client.real.Real.devFlash = false);
+        // ---- 雨後的彩虹：早上七點（太陽在東邊約 15° 高），背對太陽往西看；地面還濕（直接把濕度設高，不必真的下一分鐘的雨）
+        shShot("rainbow", 2, "", () -> { mmCmd(client, "weather clear"); mmCmd(client, "time set 1200"); dev.s1mp1e.client.real.Real.devSetWetness(0.9F); shGo(client, cx, vy, cz, 90.0F, -16.0F); });
+        shShot("rainbow", 5, "sh-41-rainbow-west.png", () -> dev.s1mp1e.client.real.Real.devSetWetness(0.9F));
+        // ---- 極光（強制開）：午夜，往北、往上、看水裡的倒影
+        shShot("aurora", 8, "sh-46-aurora-north.png", () -> { mmCmd(client, "weather clear"); mmCmd(client, "time set 18000"); dev.s1mp1e.client.real.Real.devAurora = 1.0F; shGo(client, cx, vy, cz, 180.0F, -22.0F); });
+        shShot("aurora", 4, "sh-47-aurora-up.png", () -> shGo(client, cx, vy, cz, 150.0F, -55.0F));
+        shShot("aurora", 4, "sh-48-aurora-east.png", () -> shGo(client, cx, vy, cz, -90.0F, -6.0F));
+        shShot("aurora", 1, "", () -> { dev.s1mp1e.client.real.Real.devAurora = -1.0F; mmCmd(client, "time set 6000"); });
+        // ---- 材質（S1mp1e Real 的材質表）：白地板北邊一排兩格高的方塊——鐵、金、銅、銅綠、磨製安山岩、釉陶、黑曜石、石英、混凝土。
+        //      上午（太陽在東邊高處）與傍晚（西邊低處、斜照南面）各拍一張
+        shShot("materials", 6, "sh-42-materials-morning.png", () -> {
+            mmCmd(client, "weather clear");
+            mmCmd(client, "time set 4000");
+            dev.s1mp1e.client.real.Real.devSetWetness(0.0F);
+            String[] mats = {"iron_block", "gold_block", "copper_block", "oxidized_copper", "polished_andesite", "blue_glazed_terracotta",
+                    "obsidian", "quartz_block", "light_gray_concrete"};
+            for (int i = 0; i < mats.length; i++) {
+                mmCmd(client, String.format("fill %d %d %d %d %d %d minecraft:%s", X + 8 + i, g, Z - 25, X + 8 + i, g + 1, Z - 25, mats[i]));
+            }
+            shGo(client, X + 6.5, g + 2.6, Z - 20.5, 150.0F, 18.0F);
+        });
+        shShot("materials", 5, "sh-43-materials-evening.png", () -> { mmCmd(client, "time set 11000"); shGo(client, X + 6.5, g + 2.6, Z - 20.5, 150.0F, 18.0F); });
+        // ---- 手上的光源：夜裡在小屋裡拿著火把（手邊的點光源，S1mp1e Real 的 heldLightAt）
+        shShot("held", 6, "sh-44-held-torch.png", () -> {
+            mmCmd(client, "time set 18000");
+            mmCmd(client, "item replace entity @s weapon.mainhand with minecraft:torch");
+            shGo(client, X - 4.5, g + 0.4, Z + 17.5, 90.0F, 10.0F);
+        });
+        shShot("held", 2, "", () -> mmCmd(client, "item replace entity @s weapon.mainhand with minecraft:air"));
+        // ---- 末地：黑洞在東南東、仰角 16° 的低空（陰影光源的方向，IterationT）
+        shShot("end", 10, "sh-35-end-blackhole.png", () -> { mmCmd(client, "weather clear"); mmCmd(client, "execute in minecraft:the_end run tp @s 40 85 0 -63 -16"); });
+        shShot("end", 3, "sh-36-end-zenith.png", () -> mmCmd(client, "tp @s 40 85 0 0 -89"));
+        shShot("end", 3, "sh-37-end-up-north.png", () -> mmCmd(client, "tp @s 40 85 0 180 -40"));
+        shShot("end", 3, "sh-38-end-up-east.png", () -> mmCmd(client, "tp @s 40 85 0 -90 -40"));
+        shShot("end", 3, "sh-39-end-island-south.png", () -> mmCmd(client, "tp @s 0 78 -75 0 -12"));
+        shShot("end", 3, "sh-40-end-island-west.png", () -> mmCmd(client, "tp @s 70 76 0 90 10"));
+        shShot("endbench", 1.0, "", () -> mmCmd(client, "tp @s 40 85 0 -63 -10"));
+        shShot("endbench", 12, "#fps:end", () -> { });
+        shShot("end", 9, "", () -> mmCmd(client, String.format("execute in minecraft:overworld run tp @s %d %d %d 0 12", bx, vy, bz)));
+        // ---- 瀑布、粒子的幀時間：放在其他場景之後量（2026-12-03）。以前排在最前面，量到的是新世界剛載入、地形還在大量生成和
+        //      建網格的那半分鐘（waterfalls 的 p99 8 ms、p99.9 18 ms 都是這個，不是瀑布本身）；瀑布要先跑 falls 區段才有
+        shShot("fallsbench", 4.0, "", () -> { mmCmd(client, "execute in minecraft:overworld run tp @s " + (X - 44 + 14.5) + " " + (g + 3.0) + " " + (Z - 10 + 7.5) + " 90 2");
+            mmCmd(client, "weather clear"); mmCmd(client, "time set 4200"); });
+        shShot("fallsbench", 12, "#fps:waterfalls", () -> { });
+        // 同一個鏡頭再量一次：分得出卡頓是不是剛傳送過來那幾秒的區塊載入
+        shShot("fallsbench", 12, "#fps:waterfalls-settled", () -> shGo(client, X - 44 + 14.5, g + 3.0, Z - 10 + 7.5, 90.0F, 2.0F));
+        shShot("particlesbench", 4.0, "", () -> { mmCmd(client, "time set 6000"); shGo(client, X - 20 - 8.5, g + 2.5, Z + 18 + 0.5, -90.0F, 5.0F); });
+        shShot("particlesbench", 12, "#fps:campfire-smoke", () -> mmCmd(client, String.format("particle minecraft:large_smoke %d %d %d 1.5 1 1.5 0.01 300 force", X - 20 + 1, g + 2, Z + 18)));
+        // ---- 最後一張（finalshot）：跑完前面所有的區段（傳送、換維度、載入卸載）之後回到觀景點拍一張——共用頂點的索引緩衝搬家
+        //      之後有沒有亂飛的三角形（S1MP1E_REAL_INDEXED）
+        shShot("finalshot", 8, "sh-zz-final-east.png", () -> { mmCmd(client, "execute in minecraft:overworld run tp @s " + cx + " " + vy + " " + cz + " -90 12");
+            mmCmd(client, "weather clear"); mmCmd(client, "time set 6000"); });
+        shShot("finalshot", 3, "sh-zz-final-south.png", () -> shGo(client, cx, vy, cz, 0.0F, 12.0F));
+        // ---- 收尾：回到觀景點、中午、放晴（只佈置場景給 A/B 量的區段 stormab、nightab 在的時候不重設：A/B 就在那個場景裡跑）
+        boolean abScene = shSections != null && (shSections.contains("stormab") || shSections.contains("nightab") || shSections.contains("entityab")
+                || shSections.contains("reflab"));
+        if (!abScene) shShot("always", 3.0, "", () -> { mmCmd(client, "weather clear"); mmCmd(client, "time set 6000"); shGo(client, cx, vy, cz, 0.0F, 12.0F); });
+    }
+
+    /**
+     * 光影包的畫面檢查：照鏡頭表一張一張拍，然後量幀時間（鏡頭以每秒 40 度橫搖）：光影開、關、再開。
+     * 環境變數：S1MP1E_SHADER_SECTIONS = 只拍這些區段（逗號分隔：noon,scene,entities,sunset,fullmoon,newmoon,sunrise,rain,rainbow,
+     * materials,held,end）；
+     * S1MP1E_SHADER_FPS=0 = 不量幀時間。幀率上限與垂直同步維持玩家自己的設定。
+     */
+    private static void stepShader(Minecraft client) {
+        final LocalPlayer player = client.player;
+        long now = System.nanoTime();
+        if (player == null || client.gui == null || client.level == null) {   // 換維度的過場：等它回來，太久就結束
+            if (shNullSince == 0L) shNullSince = now;
+            if ((now - shNullSince) / 1e9 > 20.0) { frames = 0; phase = P_DRAIN; }
+            return;
+        }
+        shNullSince = 0L;
+        try { client.gui.toastManager().clear(); } catch (Throwable ignored) {}
+        try { if (client.gui.screen() instanceof net.minecraft.client.gui.screens.PauseScreen) client.gui.setScreen(null); } catch (Throwable ignored) {}
+        try {
+            if (shWalk) {
+                // 走路測試：站在地上，前進鍵照 shWalkKey
+                if (player.getAbilities().flying) { player.getAbilities().flying = false; player.onUpdateAbilities(); }
+                client.options.keyUp.setDown(shWalkKey);
+            } else if (player.getAbilities().mayfly && !player.getAbilities().flying) { player.getAbilities().flying = true; player.onUpdateAbilities(); }
+        } catch (Throwable ignored) {}
+        // 每一幀都固定第一人稱（有一次拍日出時鏡頭跑到第三人稱，玩家自己的背影擋在畫面中央）
+        try { if (!client.options.getCameraType().isFirstPerson()) client.options.setCameraType(net.minecraft.client.CameraType.FIRST_PERSON); } catch (Throwable ignored) {}
+        if (frames++ == 0) {
+            try { client.options.pauseOnLostFocus = false; } catch (Throwable ignored) {}
+            // S1MP1E_SHADER_SHOWHUD=1：截圖時留著 HUD（第一人稱的手也只有 HUD 開著時才畫）
+            shHud(client, !"1".equals(System.getenv("S1MP1E_SHADER_SHOWHUD")));
+            System.out.println("[S1mp1e][DevShot] shader: iris in use " + irisInUse() + ", S1mp1e Real wanted " + dev.s1mp1e.client.real.Real.wantedForDev());
+            // 一分鐘沒有輸入時遊戲會把幀率壓到 30（options.txt 由測試腳本還原）
+            try { client.options.inactivityFpsLimit().set(net.minecraft.client.InactivityFpsLimit.MINIMIZED); } catch (Throwable t) { skip("inactivity limit", t); }
+            try { System.out.println("[S1mp1e][DevShot] shader: window " + client.getWindow().getWidth() + "x" + client.getWindow().getHeight()
+                    + ", backend " + client.options.preferredGraphicsBackend().get() + ", maxFps " + client.options.framerateLimit().get()
+                    + ", vsync " + client.options.enableVsync().get() + ", render distance " + client.options.renderDistance().get()); } catch (Throwable ignored) {}
+            // 視窗大小每次啟動不一定（有時 854x480、有時 4K），量出來的幀時間就不能比：固定成 S1MP1E_SHADER_WINDOW
+            // （寬x高，預設 3840x2160；0 = 不動）。切全螢幕在這裡不會生效，改用和一般截圖一樣的 setWindowed
+            // S1MP1E_SHADER_RD：這次測試的視距（不設 = 沿用玩家的；options.txt 由測試腳本還原）
+            String rdEnv = System.getenv("S1MP1E_SHADER_RD");
+            if (rdEnv != null && !rdEnv.isBlank()) {
+                try {
+                    int rd = Integer.parseInt(rdEnv.trim());
+                    client.options.renderDistance().set(rd);
+                    // 伺服器照「進世界時告訴它的視距」送區塊（玩家 options 是 14 就只送 14 格內），改了要再告訴它一次；
+                    // 不存檔（options.txt 是玩家的）
+                    client.options.broadcastOptions();
+                    System.out.println("[S1mp1e][DevShot] shader: render distance set to " + rd);
+                } catch (Throwable t) { skip("shader rd", t); }
+            }
+            String winSize = System.getenv("S1MP1E_SHADER_WINDOW");
+            if (winSize == null || winSize.isBlank()) winSize = "3840x2160";
+            // S1MP1E_SHADER_FULLSCREEN=1：獨佔全螢幕（玩家實際玩的方式；視窗模式每幀多一次合成器的複製）；=2：無邊框全螢幕
+            String fsEnv = System.getenv("S1MP1E_SHADER_FULLSCREEN");
+            if ("1".equals(fsEnv) || "2".equals(fsEnv)) {
+                winSize = "0";
+                boolean exclusive = "1".equals(fsEnv);
+                try {
+                    // 26.3 的視窗是 SDL：直接改 Window 的旗標會被選項蓋回去，要走選項（options.txt 由測試腳本還原）。
+                    // 沒指定全螢幕的顯示模式時，遊戲挑了 3840x2160@59.99（24 位元），這台螢幕切過去會失敗
+                    // （ChangeDisplaySettingsEx: DISP_CHANGE_BADMODE）：指定成螢幕現在的模式（玩家平常的更新率）
+                    com.mojang.blaze3d.platform.Window win = client.getWindow();
+                    if (exclusive) {
+                        com.mojang.blaze3d.platform.Monitor mon = win.findBestMonitor();
+                        if (mon != null) {
+                            com.mojang.blaze3d.platform.VideoMode cur = mon.currentMode();
+                            win.setPreferredFullscreenVideoMode(java.util.Optional.of(cur));
+                            System.out.println("[S1mp1e][DevShot] shader: fullscreen mode " + cur);
+                        }
+                    }
+                    client.options.exclusiveFullscreen().set(exclusive);
+                    client.options.fullscreen().set(true);
+                    win.setExclusiveFullscreen(exclusive);
+                    win.setFullscreen(true);
+                    win.updateFullscreenIfChanged();
+                    System.out.println("[S1mp1e][DevShot] shader: fullscreen -> " + win.getWidth() + "x" + win.getHeight() + ", exclusive " + win.isExclusiveFullscreen());
+                } catch (Throwable t) { skip("shader fullscreen", t); }
+            }
+            if (!"0".equals(winSize.trim())) {
+                try {
+                    String[] wh = winSize.trim().toLowerCase().split("x");
+                    shForcedW = Integer.parseInt(wh[0].trim());
+                    shForcedH = Integer.parseInt(wh[1].trim());
+                    client.getWindow().setWindowed(shForcedW, shForcedH);
+                    System.out.println("[S1mp1e][DevShot] shader: window set to " + shForcedW + "x" + shForcedH);
+                } catch (Throwable t) { skip("shader window", t); }
+            }
+            String sec = System.getenv("S1MP1E_SHADER_SECTIONS");
+            shSections = (sec == null || sec.trim().isEmpty()) ? null : new java.util.HashSet<>(java.util.Arrays.asList(sec.trim().split("\\s*,\\s*")));
+            shMeasureFps = !"0".equals(System.getenv("S1MP1E_SHADER_FPS"));
+            shAb = "1".equals(System.getenv("S1MP1E_SHADER_AB"));
+            if (shAb) dev.s1mp1e.client.perf.GpuProfiler.manualPrint = true;
+            try { String pm = System.getenv("S1MP1E_SHADER_PAN_MOVE"); shPanMove = pm == null || pm.isBlank() ? 0.0 : Double.parseDouble(pm.trim()); } catch (Throwable t) { shPanMove = 0.0; }
+            // S1MP1E_SHADER_PAN_RATE（度/秒，預設 40）：量幀時間時鏡頭橫搖的速度；0 = 不轉（只量某個鏡頭，例如水面倒影的 A/B）
+            try { String pr = System.getenv("S1MP1E_SHADER_PAN_RATE"); shPanRate = pr == null || pr.isBlank() ? 40.0 : Double.parseDouble(pr.trim()); } catch (Throwable t) { shPanRate = 40.0; }
+            mmCmd(client, "gamemode creative");
+            mmCmd(client, "weather clear");
+            for (String r : new String[] { "advance_time", "advance_weather" }) mmCmd(client, "gamerule " + r + " false");
+            // 隨機刻停掉：泥土不會自己長草、作物不長，同一次裡前後拍的畫面才能逐像素比
+            mmCmd(client, "gamerule random_tick_speed 0");
+            // 視野效果關掉：飛行、衝刺會讓 FOV 慢慢變大變小，同一個鏡頭前後兩次拍的視野會不一樣（options.txt 由測試腳本還原）
+            try { client.options.fovEffectScale().set(0.0); } catch (Throwable t) { skip("fov effects", t); }
+            // 鏡頭的基準點用世界的出生點（種子固定 → 每次一樣），不用玩家實際出生的位置（出生半徑 10 格內隨機）：
+            // 每次測試的畫面和地形才一樣，前後兩次的截圖可以逐像素比、幀時間也比較能比
+            shBaseX = player.getBlockX(); shBaseZ = player.getBlockZ();
+            try {
+                net.minecraft.core.BlockPos spawn = client.getSingleplayerServer().overworld().getRespawnData().pos();
+                shBaseX = spawn.getX(); shBaseZ = spawn.getZ();
+            } catch (Throwable t) { skip("shader world spawn", t); }
+            shViewY = shGround(client, shBaseX, shBaseZ) + 14;
+            shPoolX = shBaseX + 22; shPoolZ = shBaseZ;
+            shBuildShots(client);
+            // S1MP1E_SHADER_SHOTS_AB=1：同一次遊戲裡再切到 B（Real.ab，例如關掉遠景簡化或遮擋剔除）把同一組鏡頭拍一次，
+            // 檔名加 -b。兩次遊戲之間世界不會一模一樣（區塊生成的時機不同），要逐像素比只能同一次裡比
+            if ("1".equals(System.getenv("S1MP1E_SHADER_SHOTS_AB"))) {
+                // A 組也要等遠處的區塊都載完、建好才拍（不然 A、B 的差別是載入進度，不是要比的東西）
+                if (!shShots.isEmpty()) shShots.add(1, new Object[] { 1.0, "#stable", (Runnable) () -> { shLastChunks = -1; shStableSince = System.nanoTime(); } });
+                int n = shShots.size();
+                shShots.add(new Object[] { 3.0, "#terrain", (Runnable) () -> dev.s1mp1e.client.real.Real.ab = true });
+                for (int i = 0; i < n; i++) {
+                    Object[] e = shShots.get(i);
+                    String nm = (String) e[1];
+                    if (nm.startsWith("#")) continue;   // 等待用的項目 B 組不重複
+                    shShots.add(new Object[] { e[0], nm.isEmpty() ? "" : nm.endsWith(".png") ? nm.substring(0, nm.length() - 4) + "-b.png" : nm + "-b", e[2] });
+                }
+                shShots.add(new Object[] { 3.0, "#terrain", (Runnable) () -> dev.s1mp1e.client.real.Real.ab = false });
+            }
+            // 改視距（上面的 render distance）、光影開始畫地形，都會讓 Sodium 整個重新載入；場景的 fill 要等它建完再下——和重新載入
+            // 同時到的方塊更新可能沒被重建（2026-12-01：水池裡的金柱、海磷石、沙底有時候整塊不見，直到下一次整個重建）
+            shShots.add(0, new Object[] { 3.0, "#terrain", (Runnable) () -> {} });
+            shIdx = 0; shEntered = false;
+            shNext(now, 0);
+            return;
+        }
+        double secs = (now - shT0) / 1e9;
+        if (shSpin != 0.0 || shFly != 0.0) {
+            double mdt = shMotionNs == 0L ? 0.0 : Math.min(0.1, (now - shMotionNs) / 1e9);
+            float my = player.getYRot() + (float) (shSpin * mdt);
+            player.setYRot(my); player.yRotO = my;
+            if (shFly != 0.0) {
+                double ma = Math.toRadians(my);
+                try { player.snapTo(player.getX() - Math.sin(ma) * shFly * mdt, player.getY(), player.getZ() + Math.cos(ma) * shFly * mdt); player.setDeltaMovement(net.minecraft.world.phys.Vec3.ZERO); } catch (Throwable ignored) {}
+            }
+        }
+        shMotionNs = now;
+        if (shStage == 0) {
+            if (shIdx >= shShots.size()) {
+                if (!shMeasureFps) { shHud(client, false); frames = 0; phase = P_DRAIN; return; }
+                shHud(client, false);
+                shYaw0 = 0.0F; shStableSince = now; shLastChunks = -1;
+                shNext(now, 15);
+                return;
+            }
+            Object[] s = shShots.get(shIdx);
+            if (!shEntered) {
+                shEntered = true; shT0 = now; shFpsYawSet = false; shFrames = 0; shLastNs = 0L;
+                try { ((Runnable) s[2]).run(); } catch (Throwable t) { skip("shader shot setup " + s[1], t); }
+                return;
+            }
+            if (((String) s[1]).startsWith("#fps:")) {
+                // 量一個場景（多場景基準）：等 1 秒讓傳送生效，之後鏡頭以每秒 40° 橫搖；2 秒起記錄每一幀的時間，
+                // 結束時印出幀時間的統計與這段時間每個 pass 的 GPU 時間（S1MP1E_GPUPROF=1）
+                if (secs > 1.0) {
+                    if (!shFpsYawSet) { shFpsYawSet = true; shYaw0 = player.getYRot() - (float) (secs * shPanRate); }
+                    float yaw = shYaw0 + (float) (secs * shPanRate);
+                    player.setYRot(yaw); player.yRotO = yaw;
+                }
+                if (secs > 2.0 && shLastNs != 0L && shFrames < shFrameNs.length) shFrameNs[shFrames++] = now - shLastNs;
+                if (secs > 2.0 && shFrames == 1) dev.s1mp1e.client.perf.GpuProfiler.flush(null);
+                shLastNs = now;
+                if (secs >= (Double) s[0]) {
+                    String label = "scene " + ((String) s[1]).substring(5);
+                    System.out.println("[S1mp1e][DevShot] shader fps " + shStats(label));
+                    dev.s1mp1e.client.perf.GpuProfiler.flush(label);
+                    shFrames = 0; shLastNs = 0L;
+                    shIdx++; shEntered = false;
+                }
+                return;
+            }
+            if (secs >= (Double) s[0]) {
+                if ("#terrain".equals(s[1])) {   // 切換 A/B 後地形可能整個重建：等它建完（最多 60 秒）
+                    if (!sodiumTerrainDone() && secs < 60.0) return;
+                    System.out.println("[S1mp1e][DevShot] shader shots: ab " + dev.s1mp1e.client.real.Real.ab + ", terrain ready after " + Math.round(secs) + " s");
+                } else if ("#stable".equals(s[1])) {   // 伺服器載入的區塊數 5 秒不變、地形網格都建好（最多 120 秒）
+                    int chunks = -1;
+                    try { chunks = client.getSingleplayerServer().overworld().getChunkSource().getLoadedChunksCount(); } catch (Throwable ignored) {}
+                    if (chunks != shLastChunks) { shLastChunks = chunks; shStableSince = now; }
+                    boolean stable = (now - shStableSince) / 1e9 > 5.0;
+                    if (!(stable && sodiumTerrainDone()) && secs < 120.0) return;
+                    System.out.println("[S1mp1e][DevShot] shader shots: world stable after " + Math.round(secs) + " s, loaded chunks " + chunks);
+                } else if ("#far".equals(s[1])) {   // 遠景地形：等附近的種子資料與網格都算好（最多 150 秒）
+                    if (secs - shFarLog > 5.0) { shFarLog = secs; System.out.println("[S1mp1e][DevShot] far t=" + Math.round(secs) + " " + dev.s1mp1e.client.real.RealFar.stats()); }
+                    if (!dev.s1mp1e.client.real.RealFar.quiet() && secs < 150.0) return;
+                    System.out.println("[S1mp1e][DevShot] far ready after " + Math.round(secs) + " s: " + dev.s1mp1e.client.real.RealFar.stats());
+                    shFarLog = -10.0;
+                } else if (((String) s[1]).startsWith("#fburst:")) {
+                    // 快速連拍：#fburst:<幀數>:<前綴> —— 每一幀讀回畫面、縮成 1/4 留在記憶體（不寫檔，幀率掉得少），讀回都到了再一次寫出
+                    String[] bp = ((String) s[1]).split(":", 3);
+                    int n = Integer.parseInt(bp[1]);
+                    // 連拍的每一幀都要有手和介面（HudSkip 跳過的幀會把讀回延到下一幀，連拍會拍到重複的幀）：先等一幀讓它停
+                    if (shBurst == 0 && !dev.s1mp1e.client.perf.HudSkip.devHold) { dev.s1mp1e.client.perf.HudSkip.devHold = true; return; }
+                    if (shBurst < n) { captureSmall(client); shBurst++; return; }
+                    int got;
+                    synchronized (SH_FAST) { got = SH_FAST.size(); }
+                    if (got < n && secs < (Double) s[0] + 20.0) return;
+                    writeSmall(bp[2]);
+                    shBurst = 0;
+                    dev.s1mp1e.client.perf.HudSkip.devHold = false;
+                } else if (((String) s[1]).startsWith("#burst:")) {
+                    // 連拍：#burst:<幀數>:<檔名前綴> —— 從這一幀起連續每一幀拍一張（<前綴>-00.png …），看幀與幀之間的跳動
+                    String[] bp = ((String) s[1]).split(":", 3);
+                    if (shBurst == 0 && !dev.s1mp1e.client.perf.HudSkip.devHold) { dev.s1mp1e.client.perf.HudSkip.devHold = true; return; }
+                    capture(client, String.format("%s-%02d.png", bp[2], shBurst));
+                    if (++shBurst < Integer.parseInt(bp[1])) return;
+                    shBurst = 0;
+                    dev.s1mp1e.client.perf.HudSkip.devHold = false;
+                } else if (!((String) s[1]).isEmpty()) capture(client, (String) s[1]);
+                shIdx++; shEntered = false;
+            }
+            return;
+        }
+        // A/B 模式（S1MP1E_SHADER_AB=1）：不切換渲染器、不重建地形，同一個鏡頭來回輪流量六次 A、B、A、B、A、B
+        // （Real.ab 切換著色器裡的 #ifdef AB 與 Java 的分支）。兩次遊戲之間顯示卡時脈差到 ±10%，同一次裡交替比才量得出小改進
+        if (shAb && shStage >= 16 && shStage <= 15 + shAbRuns()) {
+            // 切到 A 或 B 後如果地形在重建（例如 nolod），等它建完才開始量（最多等 40 秒）
+            if (!sodiumTerrainDone() && (now - shStageNs) / 1e9 < 40.0) { shT0 = now; shLastNs = 0L; shFrames = 0; return; }
+            // 效能 A/B 的 nohud：B 把 HUD 藏起來，量 HUD 每幀花多少
+            if (dev.s1mp1e.client.real.Real.AB_FEATURES.contains("nohud")) shHud(client, dev.s1mp1e.client.real.Real.ab);
+            float yaw = shYaw0 + (float) (secs * shPanRate);
+            player.setYRot(yaw); player.yRotO = yaw;
+            if (shPanMove > 0.0 && shPanRate > 0.0) {
+                // S1MP1E_SHADER_PAN_MOVE（格/秒）：邊轉邊往前飛，走半徑 v/ω 的圓（每一輪從同一點出發、繞一圈回來），
+                // 量相機移動時的情況（遮擋剔除的視差、重組批次）
+                double r = shPanMove / Math.toRadians(shPanRate), a = Math.toRadians(yaw), a0 = Math.toRadians(shYaw0);
+                double x = shPanX - r * Math.cos(a0) + r * Math.cos(a), z = shPanZ - r * Math.sin(a0) + r * Math.sin(a);
+                try { player.snapTo(x, shPanY, z); player.setDeltaMovement(net.minecraft.world.phys.Vec3.ZERO); } catch (Throwable ignored) {}
+            }
+            if (secs > 1.5 && shLastNs != 0L && shFrames < shFrameNs.length) shFrameNs[shFrames++] = now - shLastNs;
+            if (secs > 1.5 && shFrames == 1) dev.s1mp1e.client.perf.GpuProfiler.flush(null);   // 暖機（換管線時編譯）不算
+            shLastNs = now;
+            if (secs > 9.5) {
+                boolean b = dev.s1mp1e.client.real.Real.ab;
+                // 好幾組探測（S1MP1E_REAL_AB_SETS）時標籤寫上這一段 B 用的是哪一組
+                String set = b && dev.s1mp1e.client.real.Real.abSetCount() > 1 ? "[" + String.join(",", dev.s1mp1e.client.real.Real.abDefines()) + "]" : "";
+                String label = "run " + (shStage - 15) + (b ? " B" + set : " A") + " (S1mp1e Real, shadow " + dev.s1mp1e.client.real.Real.shadowStats() + ")";
+                String st = shStats(label);
+                shResults.add(st);
+                System.out.println("[S1mp1e][DevShot] shader fps " + st);
+                dev.s1mp1e.client.perf.GpuProfiler.flush(label);
+                // 下一段是 B：輪到下一組 #define（第幾段 B 對組數取餘數）
+                if (!b) dev.s1mp1e.client.real.Real.abSet = shAbBRuns++;
+                dev.s1mp1e.client.real.Real.ab = !b;
+                shNext(now, shStage + 1);
+            }
+            return;
+        }
+        switch (shStage) {
+            case 15 -> {
+                // 等世界生成停下來（載入的區塊數不再變）而且地形網格都建好
+                int chunks = -1;
+                try { chunks = client.getSingleplayerServer().overworld().getChunkSource().getLoadedChunksCount(); } catch (Throwable ignored) {}
+                if (chunks != shLastChunks) { shLastChunks = chunks; shStableSince = now; }
+                boolean stable = (now - shStableSince) / 1e9 > 5.0;
+                if ((secs > 10.0 && stable && sodiumTerrainDone()) || secs > 200.0) {
+                    System.out.println("[S1mp1e][DevShot] shader fps: start after " + Math.round(secs) + " s, loaded chunks " + chunks + (stable ? "" : " (still changing)")
+                            + ", window " + client.getWindow().getWidth() + "x" + client.getWindow().getHeight()
+                            + (shPanMove > 0.0 ? ", moving " + shPanMove + " blocks/s" : ""));
+                    shPanX = player.getX(); shPanY = player.getY(); shPanZ = player.getZ();
+                    shNext(now, 16);
+                }
+            }
+            case 16, 18, 20 -> {
+                // 橫搖時記錄每一幀的時間（先暖機 1 秒）
+                float yaw = shYaw0 + (float) (secs * shPanRate);
+                player.setYRot(yaw); player.yRotO = yaw;
+                if (secs > 1.0 && shLastNs != 0L && shFrames < shFrameNs.length) shFrameNs[shFrames++] = now - shLastNs;
+                shLastNs = now;
+                if (secs > 9.0) {
+                    boolean real = dev.s1mp1e.client.real.Real.wantedForDev();
+                    String label = (shStage == 16 ? "run 1" : shStage == 18 ? "run 2" : "run 3")
+                            + (irisInUse() ? " (pack active)" : real ? " (S1mp1e Real, shadow " + dev.s1mp1e.client.real.Real.shadowStats() + ")" : " (no pack)");
+                    String st = shStats(label);
+                    shResults.add(st);
+                    System.out.println("[S1mp1e][DevShot] shader fps " + st);
+                    if (shStage == 16) { irisSetEnabled(false); dev.s1mp1e.client.real.Real.devOverride(false); }
+                    if (shStage == 18) { irisSetEnabled(true); dev.s1mp1e.client.real.Real.devOverride(null); }
+                    shNext(now, shStage + 1);
+                }
+            }
+            case 17, 19 -> {   // 切換光影後地形會整個重建：等它建完再多等 2 秒
+                if (shLastNs == 0L && sodiumTerrainDone() && secs > 1.0) shLastNs = now;
+                if ((shLastNs != 0L && (now - shLastNs) / 1e9 > 2.0) || secs > 45.0) shNext(now, shStage + 1);
+            }
+            default -> { if (secs > 0.5) { shHud(client, false); frames = 0; phase = P_DRAIN; } }
+        }
+    }
+
+    // ---- TTF text up close (S1MP1E_SHOT_MODE=ttf): a big name tag on the glass (GUI text) and vanilla (world text) plates ----
+    private static boolean ttfMode;
+    private static int ttfStage, ttfSetup;
+    // background mode, step towards the stand (blocks, +Z) before the shot, and the distance it leaves (1.4 at the start)
+    private static final String[][] TTF_SHOTS = { {"Glass", "0", "1.4"}, {"Glass", "0.6", "0.8"}, {"Glass", "-1.6", "2.4"}, {"Vanilla", "0", "2.4"} };
+
+    /**
+     * A "ZywOo_666_" armor stand 1.4 blocks ahead, so its tag is drawn about twice the glyph raster's size and the
+     * LINEAR-sampled glyph edges are magnified: one shot per NameTags background (Glass = GUI text path, Vanilla = world
+     * text path). Checks that no box / line shows along the glyph quads (the uncleared atlas spacing,
+     * {@code FontTextureFixMixin}).
+     */
+    private static void stepTtf(Minecraft client) {
+        if (client.player == null || client.gui == null) { frames = 0; phase = P_DRAIN; return; }
+        try { client.gui.toastManager().clear(); } catch (Throwable ignored) {}
+        if (ttfStage >= TTF_SHOTS.length) { frames = 0; phase = P_DRAIN; return; }
+        if (ttfSetup < 30) {
+            if (ttfSetup == 0) {
+                mmCmd(client, "gamemode creative");
+                mmCmd(client, "time set noon");
+                mmCmd(client, "tp @s ~ ~ ~ 0 0");
+                Module tags = ModuleManager.byName("NameTags");
+                if (tags != null) tags.setEnabled(true);
+            }
+            if (ttfSetup == 10) ttfNameTag(client, 1.4, "ZywOo_666_");   // after the tp has turned the player to +Z
+            ttfSetup++;
+            return;
+        }
+        if (frames == 0) {
+            nameTagSetMode(TTF_SHOTS[ttfStage][0]);
+            if (!"0".equals(TTF_SHOTS[ttfStage][1])) mmCmd(client, "tp @s ~ ~ ~" + TTF_SHOTS[ttfStage][1]);
+        }
+        frames++;
+        if (frames == 20) {
+            capture(client, "ttf-" + TTF_SHOTS[ttfStage][0].toLowerCase(java.util.Locale.ROOT) + "-" + TTF_SHOTS[ttfStage][2] + ".png");
+        } else if (frames >= 20 + HUD_FLUSH) {
+            ttfStage++; frames = 0;
+        }
+    }
+
+    /** {@link #hudNameTag} at a chosen distance with a chosen name. */
+    private static void ttfNameTag(Minecraft client, double dist, String name) {
+        try {
+            MinecraftServer server = client.getSingleplayerServer();
+            if (server == null) return;
+            List<ServerPlayer> players = server.getPlayerList().getPlayers();
+            ServerPlayer sp = players.isEmpty() ? null : players.get(0);
+            if (sp == null) return;
+            ServerLevel level = sp.level();
+            Vec3 look = sp.getLookAngle();
+            ArmorStand stand = new ArmorStand(level,
+                    sp.getX() + look.x * dist, sp.getEyeY() - 1.85, sp.getZ() + look.z * dist);
+            stand.setCustomName(Component.literal(name));
+            stand.setCustomNameVisible(true);
+            stand.setNoGravity(true);
+            stand.setInvisible(true);
+            level.addFreshEntity(stand);
+        } catch (Throwable t) {
+            skip("ttf name tag spawn", t);
+        }
+    }
+
+    // ---- TNT countdown + item cooldown rings (S1MP1E_SHOT_MODE=tnt) ----
+    private static boolean tntMode;
+    private static int tntStage, tntSetup;
+    private static long tntT0;
+
+    /**
+     * Three lit TNT ahead: one with a 10 s fuse (white label), one with 2.2 s (turning red), and one behind a stone wall
+     * (must have NO label — never through walls); plus client-side cooldowns on an ender pearl (5 s), a shield (6 s) and a
+     * chorus fruit (1 s) for the ring row under the crosshair. Two shots, 0.8 s and 1.6 s after the spawn (the chorus
+     * ring has faded out by the second).
+     */
+    private static void stepTnt(Minecraft client) {
+        if (client.player == null || client.gui == null) { frames = 0; phase = P_DRAIN; return; }
+        try { client.gui.toastManager().clear(); } catch (Throwable ignored) {}
+        if (tntSetup < 30) {
+            if (tntSetup == 0) {
+                try { client.options.pauseOnLostFocus = false; } catch (Throwable ignored) {}
+                mmCmd(client, "gamemode creative");
+                mmCmd(client, "time set noon");
+                mmCmd(client, "weather clear");
+                mmCmd(client, "tp @s ~ ~ ~ 0 10");
+            }
+            if (tntSetup == 10) {   // facing +Z after the tp: +X is to the left; ~ keeps them level with the feet
+                mmCmd(client, "fill ~1 ~ ~7 ~4 ~3 ~7 minecraft:stone");
+                mmCmd(client, "summon tnt ~2.5 ~ ~10 {fuse:200}");
+                mmCmd(client, "summon tnt ~-1.5 ~ ~5 {fuse:200}");
+                mmCmd(client, "summon tnt ~-3.5 ~ ~7 {fuse:44}");
+                mmCmd(client, "summon tnt ~1.5 ~ ~3 {fuse:200}");   // close: a big label
+                // a name tag next to them, to compare the two glass plates
+                mmCmd(client, "summon armor_stand ~-0.5 ~ ~8 {CustomName:\"S1mp1e\",CustomNameVisible:1b,Invisible:1b,NoGravity:1b}");
+                try {
+                    client.player.getCooldowns().addCooldown(new ItemStack(Items.ENDER_PEARL), 100);
+                    client.player.getCooldowns().addCooldown(new ItemStack(Items.SHIELD), 120);
+                    client.player.getCooldowns().addCooldown(new ItemStack(Items.CHORUS_FRUIT), 20);
+                } catch (Throwable t) { skip("tnt cooldowns", t); }
+                tntT0 = System.nanoTime();
+            }
+            tntSetup++;
+            return;
+        }
+        double secs = (System.nanoTime() - tntT0) / 1e9;
+        if (tntStage == 0 && secs > 0.8) { capture(client, "tnt-01.png"); tntStage = 1; }
+        else if (tntStage == 1 && secs > 1.6) { capture(client, "tnt-02.png"); tntStage = 2; }
+        else if (tntStage == 2 && secs > 1.9) { frames = 0; phase = P_DRAIN; }
+    }
+
+    // ---- glass cape (S1MP1E_SHOT_MODE=cape): GlassCape on, third person: idle from behind, walking, a 20-block fall,
+    //      landed, the mouse turning, jumping, front, sneaking, module off, with a per-frame trace of the drawn chain
+    //      (cape-trace.csv). A bright wall ahead gives the glass something to bend past the body.
+    private static boolean capeMode;
+    private static int cpStage;
+    private static long cpT0;
+    private static int cpBurst;
+
+    private static void stepCape(Minecraft client) {
+        final LocalPlayer player = client.player;
+        Module cape = ModuleManager.byName("GlassCape");
+        if (player == null || client.gui == null || cape == null) { frames = 0; phase = P_DRAIN; return; }
+        try { client.gui.toastManager().clear(); } catch (Throwable ignored) {}
+        try { if (client.gui.screen() instanceof net.minecraft.client.gui.screens.PauseScreen) client.gui.setScreen(null); } catch (Throwable ignored) {}
+        long now = System.nanoTime();
+        if (frames++ == 0) {
+            cpStage = 0;
+            cpT0 = now;
+            try { client.options.pauseOnLostFocus = false; } catch (Throwable ignored) {}
+            Module wings = ModuleManager.byName("DragonWings");
+            if (wings != null) wings.setEnabled(false);
+            cape.setEnabled(true);
+            mmCmd(client, "gamemode creative");
+            mmCmd(client, "time set noon");
+            mmCmd(client, "weather clear");
+            mmCmd(client, "clear @s");   // the throwaway devshot world: nothing hiding the back
+            mmCmd(client, "tp @s ~ ~ ~ 0 12");
+            // facing +Z after the tp: +X is to the left
+            mmCmd(client, "fill ~-4 ~ ~6 ~4 ~4 ~6 minecraft:white_concrete");
+            mmCmd(client, "fill ~-4 ~ ~6 ~-2 ~4 ~6 minecraft:light_blue_concrete");
+            mmCmd(client, "fill ~2 ~ ~6 ~4 ~4 ~6 minecraft:orange_concrete");
+            mmCmd(client, "fill ~-1 ~2 ~6 ~1 ~4 ~6 minecraft:magenta_concrete");
+            client.options.setCameraType(net.minecraft.client.CameraType.THIRD_PERSON_BACK);
+            cpOpenTrace();
+            return;
+        }
+        double secs = (now - cpT0) / 1e9;
+        double fdt = cpLastNanos == 0L ? 0.0 : (now - cpLastNanos) / 1e9;
+        cpLastNanos = now;
+        switch (cpStage) {
+            case 0 -> { if (secs > 3.5) { capture(client, "cape-01-back-idle.png"); cpNext(now, 1);
+                        mmCmd(client, "tp @s ~ ~ ~-5"); } }   // back up (re-hangs the cape): room to walk toward the wall
+            case 1 -> { if (secs > 0.6) { cpNext(now, 2); cpTag("walk"); client.options.keyUp.setDown(true); } }
+            case 2 -> { if (secs > 1.3) { capture(client, "cape-02-walking.png"); cpNext(now, 3); cpTag("stop");
+                        client.options.keyUp.setDown(false); } }
+            case 3 -> { if (secs > 0.8) { cpNext(now, 4); cpTag("fall"); mmCmd(client, "tp @s ~ ~20 ~"); } }
+            case 4 -> { if (secs > 1.0 && cpBurst == 0) { capture(client, "cape-03-falling.png"); cpBurst = 1; }
+                        if (secs > 0.5 && player.onGround()) { cpBurst = 0; cpNext(now, 5); cpTag("landed"); } }
+            // after landing: three shots at least 40 ms apart by the frame clock
+            case 5 -> { if (secs > 1.5 && cpBurst < 3 && now - cpLastShot > 40_000_000L) {
+                            capture(client, "cape-04-landed-" + cpBurst + ".png"); cpBurst++; cpLastShot = now; }
+                        if (secs > 2.5) { cpBurst = 0; cpNext(now, 6); cpTag("turn"); } }
+            case 6 -> { player.turn(180.0 * fdt / 0.15, 0.0);   // the mouse turning 180°/s
+                        if (secs > 1.0) { cpNext(now, 7); cpTag("idle2"); } }
+            case 7 -> { if (secs > 1.0) { cpNext(now, 8); cpTag("jump"); client.options.keyJump.setDown(true); } }
+            case 8 -> { if (secs > 1.5) { cpNext(now, 9); cpTag("idle3"); client.options.keyJump.setDown(false); } }
+            case 9 -> { if (secs > 1.5) { capture(client, "cape-05-rest.png"); cpNext(now, 10); cpTag("front");
+                        client.options.setCameraType(net.minecraft.client.CameraType.THIRD_PERSON_FRONT); } }
+            case 10 -> { if (secs > 1.0) { capture(client, "cape-06-front.png"); cpNext(now, 11); cpTag("sneak");
+                        client.options.setCameraType(net.minecraft.client.CameraType.THIRD_PERSON_BACK);
+                        client.options.keyShift.setDown(true); } }
+            case 11 -> { if (secs > 1.2) { capture(client, "cape-07-sneak.png"); cpNext(now, 12); cpTag("off");
+                        client.options.keyShift.setDown(false); cape.setEnabled(false); } }
+            case 12 -> { if (secs > 0.8) { capture(client, "cape-08-module-off.png"); cpNext(now, 13);
+                        client.options.setCameraType(net.minecraft.client.CameraType.FIRST_PERSON); cpCloseTrace(); } }
+            default -> { if (secs > 0.5) { frames = 0; phase = P_DRAIN; } }
+        }
+    }
+
+    private static void cpNext(long now, int stage) { cpStage = stage; cpT0 = now; }
+
+    private static long cpLastNanos, cpLastShot;
+    private static java.io.PrintWriter cpTrace;
+
+    /** Per-frame cloth trace for the cape test: GlassCape writes each frame's chain to cape-trace.csv. */
+    private static void cpOpenTrace() {
+        try {
+            cpTrace = new java.io.PrintWriter(new java.io.BufferedWriter(new java.io.FileWriter(new File(outDir, "cape-trace.csv"))));
+            dev.s1mp1e.client.cape.GlassCape.traceTo(cpTrace);
+            cpTag("idle");
+        } catch (Throwable t) {
+            System.out.println("[S1mp1e][DevShot] cape trace unavailable: " + t);
+        }
+    }
+
+    private static void cpTag(String tag) { dev.s1mp1e.client.cape.GlassCape.traceTag(tag); }
+
+    private static void cpCloseTrace() {
+        dev.s1mp1e.client.cape.GlassCape.traceTo(null);
+        if (cpTrace != null) cpTrace.close();
+        cpTrace = null;
+    }
+
+    // ---- target card (S1MP1E_SHOT_MODE=card): the crosshair on stone (empty hand, then a pickaxe), on half-grown
+    //      wheat, on a cow, on another player (a client-only fake), then on the sky (the card fades out) ----
+    private static boolean cardMode;
+    private static int tcStage;
+    private static long tcT0;
+    private static net.minecraft.client.player.RemotePlayer tcFake;
+    private static boolean tcShot, tcShot2;
+    private static net.minecraft.core.BlockPos tcBase;
+
+    private static void stepCard(Minecraft client) {
+        final LocalPlayer player = client.player;
+        Module card = ModuleManager.byName("TargetCard");
+        if (player == null || client.gui == null || card == null) { frames = 0; phase = P_DRAIN; return; }
+        try { client.gui.toastManager().clear(); } catch (Throwable ignored) {}
+        try { if (client.gui.screen() instanceof net.minecraft.client.gui.screens.PauseScreen) client.gui.setScreen(null); } catch (Throwable ignored) {}
+        long now = System.nanoTime();
+        if (frames++ == 0) {
+            tcStage = 0;
+            tcT0 = now;
+            try { client.options.pauseOnLostFocus = false; } catch (Throwable ignored) {}
+            card.setEnabled(true);
+            mmCmd(client, "gamemode creative");
+            mmCmd(client, "time set noon");
+            mmCmd(client, "weather clear");
+            mmCmd(client, "clear @s");
+            tcBase = player.blockPosition();
+            int x = tcBase.getX(), y = tcBase.getY(), z = tcBase.getZ();
+            mmCmd(client, String.format(java.util.Locale.ROOT, "setblock %d %d %d minecraft:stone", x, y, z + 2));
+            mmCmd(client, String.format(java.util.Locale.ROOT, "setblock %d %d %d minecraft:farmland", x + 3, y - 1, z + 2));
+            mmCmd(client, String.format(java.util.Locale.ROOT, "setblock %d %d %d minecraft:wheat[age=4]", x + 3, y, z + 2));
+            mmCmd(client, String.format(java.util.Locale.ROOT, "summon minecraft:cow %.1f %d %.1f {NoAI:1b,Rotation:[90f,0f]}", x - 2.5, y, z + 3.5));
+            tcAim(client, x + 0.5, y + 0.5, z + 2.5);   // the stone
+            return;
+        }
+        double secs = (now - tcT0) / 1e9;
+        int x = tcBase.getX(), y = tcBase.getY(), z = tcBase.getZ();
+        switch (tcStage) {
+            case 0 -> { if (secs > 3.0) { capture(client, "card-01-stone-hand.png"); tcNext(now, 1);
+                        mmCmd(client, "item replace entity @s weapon.mainhand with minecraft:diamond_pickaxe"); } }
+            case 1 -> { if (secs > 0.8) { capture(client, "card-02-stone-pickaxe.png"); tcNext(now, 2);
+                        tcAim(client, x + 3.5, y + 0.25, z + 2.5); } }   // the wheat
+            case 2 -> { if (secs > 0.8) { capture(client, "card-03-wheat.png"); tcNext(now, 3);
+                        tcAim(client, x - 2.5, y + 0.75, z + 3.5); } }   // the cow
+            case 3 -> { if (secs > 0.8) { capture(client, "card-04-cow.png"); tcNext(now, 4);
+                        // another player (client-only, default skin), facing us, clear of the stone and the wheat
+                        net.minecraft.client.player.RemotePlayer rp = mmFake(client, "S1mp1e_Test", 2.0, 4.0);
+                        if (rp != null) { rp.setYRot(180F); rp.yRotO = 180F; rp.setYHeadRot(180F); rp.yBodyRot = 180F; rp.yBodyRotO = 180F; }
+                        tcFake = rp;
+                        tcAim(client, x + 2.5, y + 1.2, z + 4.5); } }
+            // full health, then hurt to 13 (6.5 hearts): mid-glide and settled; then the crosshair leaves (the sky):
+            // the card stays 3 s, then fades
+            case 4 -> { if (secs > 0.8) { capture(client, "card-05-player.png"); tcNext(now, 5); } }
+            // the hurt comes well after that shot: writing a PNG stalls the next frame ~50 ms, and a capture copies the
+            // frame before it
+            case 5 -> { if (secs > 0.4) { if (tcFake != null) tcFake.setHealth(13F); tcNext(now, 6); tcShot = false; tcShot2 = false; } }
+            case 6 -> { if (!tcShot && secs > 0.04) { capture(client, "card-06-hurt-40ms.png"); tcShot = true; }
+                        if (!tcShot2 && secs > 0.12) { capture(client, "card-07-hurt-120ms.png"); tcShot2 = true; }
+                        if (secs > 0.7) { capture(client, "card-08-hurt.png"); tcNext(now, 7); tcShot = false;
+                            mmCmd(client, String.format(java.util.Locale.ROOT, "tp @s %.1f %d %.1f 0 -40", x + 0.5, y, z + 0.5)); } }
+            case 7 -> { if (!tcShot && secs > 1.5) { capture(client, "card-09-left-1.5s.png"); tcShot = true; }
+                        if (secs > 3.6) { capture(client, "card-10-left-3.6s.png"); tcNext(now, 8); } }
+            default -> { if (secs > 0.3) { frames = 0; phase = P_DRAIN; } }
+        }
+    }
+
+    /** Stand on the base block's centre and look at a point (yaw 0 = +Z, pitch down positive). */
+    private static void tcAim(Minecraft client, double tx, double ty, double tz) {
+        double ex = tcBase.getX() + 0.5, ey = tcBase.getY() + 1.62, ez = tcBase.getZ() + 0.5;
+        double dx = tx - ex, dy = ty - ey, dz = tz - ez;
+        double yaw = Math.toDegrees(Math.atan2(-dx, dz));
+        double pitch = Math.toDegrees(-Math.atan2(dy, Math.sqrt(dx * dx + dz * dz)));
+        mmCmd(client, String.format(java.util.Locale.ROOT, "tp @s %.3f %d %.3f %.2f %.2f", ex, tcBase.getY(), ez, yaw, pitch));
+    }
+
+    private static void tcNext(long now, int stage) { tcStage = stage; tcT0 = now; }
 
     /** A client-only RemotePlayer at (dx, dz) from the player, on the same height, for the minimap marker check. */
     private static net.minecraft.client.player.RemotePlayer mmFake(Minecraft client, String name, double dx, double dz) {

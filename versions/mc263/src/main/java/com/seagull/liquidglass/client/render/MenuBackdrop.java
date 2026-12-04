@@ -58,6 +58,8 @@ public final class MenuBackdrop {
       try {
          renderPanorama.run();
          lastGrabbed = true;
+         // the iOS material blurs were made from the neutral clear at the HEAD grab: redo them from the panorama
+         IosBlur.rerender(v);
       } catch (Throwable t) {
          lastGrabbed = false;
          dev.s1mp1e.client.ErrorOnce.report("panorama into glass backdrop", t);

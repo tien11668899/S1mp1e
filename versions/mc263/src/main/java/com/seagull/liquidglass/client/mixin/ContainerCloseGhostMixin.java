@@ -1,5 +1,6 @@
 package com.seagull.liquidglass.client.mixin;
 
+import com.seagull.liquidglass.client.animation.Ios;
 import com.seagull.liquidglass.client.animation.Fade;
 import com.seagull.liquidglass.client.animation.Spring;
 import com.seagull.liquidglass.client.render.GlassPipeline;
@@ -30,7 +31,7 @@ public abstract class ContainerCloseGhostMixin {
    private static Spring lg$hy2;
    private static long lg$hoverNanos = 0L;
    private static boolean lg$hoverActive = false;
-   private static final Fade lg$hoverFade = new Fade(0.0F, 100.0F);
+   private static final Fade lg$hoverFade = new Fade(0.0F, Ios.DEFAULT);
    private static final float HOVER_IN_MS = 100.0F;
    private static final float HOVER_OUT_MS = 150.0F;
    private static final HashMap<Long, Fade> lg$drag = new HashMap<>();
@@ -75,19 +76,19 @@ public abstract class ContainerCloseGhostMixin {
                   lg$hy1.setTarget(cy);
                   lg$hy2.setTarget(cy);
                } else {
-                  lg$hx1 = new Spring(cx, 55.0F, 1.0F);
-                  lg$hx2 = new Spring(cx, 30.0F, 1.0F);
-                  lg$hy1 = new Spring(cy, 55.0F, 1.0F);
-                  lg$hy2 = new Spring(cy, 30.0F, 1.0F);
+                  lg$hx1 = new Spring(cx, Ios.TAB_TRACK);
+                  lg$hx2 = new Spring(cx, Ios.TAB_TRACK);
+                  lg$hy1 = new Spring(cy, Ios.TAB_TRACK);
+                  lg$hy2 = new Spring(cy, Ios.TAB_TRACK);
                }
 
                lg$hoverActive = true;
             }
 
-            lg$hoverFade.to(1.0F, 100.0F);
+            lg$hoverFade.to(1.0F);
          } else {
             lg$hoverActive = false;
-            lg$hoverFade.to(0.0F, 150.0F);
+            lg$hoverFade.to(0.0F);
             if (!lg$hoverFade.isVisible() || lg$hx1 == null) {
                return;
             }
@@ -117,10 +118,10 @@ public abstract class ContainerCloseGhostMixin {
          int y1 = Math.round(Math.max(lg$hy1.value(), lg$hy2.value()) + 12.0F);
          int ab = Math.round(lg$hoverFade.value() * 255.0F) & 0xFF;
          int col = -8192 | ab;
-         TextureSetup ts = TextureSetup.singleTexture(GlassPipeline.backdropView(), GlassPipeline.sampler());
+         TextureSetup ts = com.seagull.liquidglass.client.render.IosMaterial.REGULAR_DARK.textureSetup();
          ((GuiGraphicsExtractorAccessor)g)
             .liquidglass$guiRenderState()
-            .addGuiElement(new GlassRectRenderState(GlassPipeline.glass(), ts, g.pose(), x0, y0, x1, y1, 8, col, null));
+            .addGuiElement(new GlassRectRenderState(GlassPipeline.glass(), ts, g.pose(), x0, y0, x1, y1, 8, com.seagull.liquidglass.client.render.IosMaterial.REGULAR_DARK.apply(col), null));
       }
    }
 
@@ -149,11 +150,11 @@ public abstract class ContainerCloseGhostMixin {
          long key = (long)x0 << 32 | (long)y0 & 4294967295L;
          Fade f = lg$drag.get(key);
          if (f == null) {
-            f = new Fade(0.0F, 90.0F);
+            f = new Fade(0.0F, Ios.DEFAULT);
             lg$drag.put(key, f);
          }
 
-         f.to(1.0F, 90.0F);
+         f.to(1.0F);
          lg$dragActive.add(key);
          lg$drawDragQuad(g, x0, y0, f.value());
       }
@@ -162,10 +163,10 @@ public abstract class ContainerCloseGhostMixin {
    private static void lg$drawDragQuad(GuiGraphicsExtractor g, int x0, int y0, float a) {
       int b = Math.round(a * 127.0F) & 0xFF;
       int col = -65536 | b;
-      TextureSetup ts = TextureSetup.singleTexture(GlassPipeline.backdropView(), GlassPipeline.sampler());
+      TextureSetup ts = com.seagull.liquidglass.client.render.IosMaterial.CONTENT_GLASS.textureSetup();
       ((GuiGraphicsExtractorAccessor)g)
          .liquidglass$guiRenderState()
-         .addGuiElement(new GlassRectRenderState(GlassPipeline.glass(), ts, g.pose(), x0 - 1, y0 - 1, x0 + 17, y0 + 17, 0, col, null));
+         .addGuiElement(new GlassRectRenderState(GlassPipeline.glass(), ts, g.pose(), x0 - 1, y0 - 1, x0 + 17, y0 + 17, 0, com.seagull.liquidglass.client.render.IosMaterial.CONTENT_GLASS.apply(col), null));
    }
 
    @Inject(
@@ -182,7 +183,7 @@ public abstract class ContainerCloseGhostMixin {
             Entry<Long, Fade> e = it.next();
             if (!lg$dragActive.contains(e.getKey())) {
                Fade f = e.getValue();
-               f.to(0.0F, 150.0F);
+               f.to(0.0F);
                float a = f.value();
                if (a <= 0.004F && f.isIdle()) {
                   it.remove();

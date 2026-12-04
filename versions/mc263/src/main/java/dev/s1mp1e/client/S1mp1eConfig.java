@@ -86,6 +86,17 @@ public final class S1mp1eConfig {
     public static int getMenuKey() { return menuKey; }
     public static void setMenuKey(int code) { menuKey = code; save(); }
 
+    /** Where the config screen was left: the module it showed and its open sections (comma list of categories), so it
+     *  reopens there (user 2026-11-28: 「我要你能記得上次選到哪個」). Written with the next save; null = never stored. */
+    private static String uiLastModule, uiOpenSections;
+    public static String uiLastModule() { return uiLastModule; }
+    public static String uiOpenSections() { return uiOpenSections; }
+    public static void setUiState(String lastModule, String openSections) { uiLastModule = lastModule; uiOpenSections = openSections; }
+    /** The same memory for other split-view screens (the Sodium settings): key -> value, written as the "uiState" object. */
+    private static final java.util.Map<String, String> uiExtra = new java.util.LinkedHashMap<String, String>();
+    public static String uiExtra(String key) { return uiExtra.get(key); }
+    public static void setUiExtra(String key, String value) { if (value == null) uiExtra.remove(key); else uiExtra.put(key, value); }
+
     private S1mp1eConfig() {}
 
     // ---- paths -----------------------------------------------------------
@@ -172,6 +183,15 @@ public final class S1mp1eConfig {
             if (mk != null && mk.isJsonPrimitive()) {
                 // the shared file keeps GLFW codes (launcher + every other version); 26.3 reads keys as SDL scancodes
                 try { menuKey = KeyCodes.glfwToSdl(mk.getAsInt()); } catch (Throwable ignored) {}
+            }
+            JsonElement ul = root.getAsJsonObject().get("uiLastModule");
+            if (ul != null && ul.isJsonPrimitive()) { try { uiLastModule = ul.getAsString(); } catch (Throwable ignored) {} }
+            JsonElement uo = root.getAsJsonObject().get("uiOpenSections");
+            if (uo != null && uo.isJsonPrimitive()) { try { uiOpenSections = uo.getAsString(); } catch (Throwable ignored) {} }
+            JsonElement ux = root.getAsJsonObject().get("uiState");
+            if (ux != null && ux.isJsonObject()) {
+                for (Map.Entry<String, JsonElement> e : ux.getAsJsonObject().entrySet())
+                    if (e.getValue() != null && e.getValue().isJsonPrimitive()) uiExtra.put(e.getKey(), e.getValue().getAsString());
             }
 
             if (!adoptModules) return;
@@ -376,6 +396,13 @@ public final class S1mp1eConfig {
 
         root.addProperty("version", Integer.valueOf(1));
         root.addProperty("menuKey", Integer.valueOf(KeyCodes.sdlToGlfw(menuKey)));   // shared file: GLFW codes
+        if (uiLastModule != null) root.addProperty("uiLastModule", uiLastModule);
+        if (uiOpenSections != null) root.addProperty("uiOpenSections", uiOpenSections);
+        if (!uiExtra.isEmpty()) {
+            JsonObject ux = new JsonObject();
+            for (Map.Entry<String, String> e : uiExtra.entrySet()) ux.addProperty(e.getKey(), e.getValue());
+            root.add("uiState", ux);
+        }
         root.add("modules", modules);
 
         if (firstTime) {

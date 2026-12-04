@@ -1,5 +1,6 @@
 package com.seagull.liquidglass.client.render;
 
+import com.seagull.liquidglass.client.animation.Ios;
 import com.seagull.liquidglass.client.mixin.GuiGraphicsExtractorAccessor;
 import dev.s1mp1e.client.hud.HudGlass;
 import net.minecraft.client.Minecraft;
@@ -77,7 +78,7 @@ public final class BossGhost {
       while (it.hasNext()) {
          Map.Entry<UUID, Long> e = it.next();
          UUID id = e.getKey();
-         float t = (now - e.getValue()) / 1.0e9F / OUT_S;
+         float t = Ios.progress(Ios.BLUR_OUT, (now - e.getValue()) / 1.0e9F);   // iOS blur-out spring
          float[] c = cache.get(id);
          if (t >= 1F || c == null || !glass) { it.remove(); cache.remove(id); names.remove(id); continue; }
          draw(g, c, names.get(id), 1F - t);
@@ -89,10 +90,10 @@ public final class BossGhost {
       if (h <= 0) h = BAR_HEIGHT_FALLBACK;
       int x0 = x - MARGIN, y0 = y - MARGIN, x1 = x + fullW + MARGIN, y1 = y + h + MARGIN;
       if (GlassPipeline.capsuleUsable()) {
-         TextureSetup ts = TextureSetup.singleTexture(GlassPipeline.backdropView(), GlassPipeline.sampler());
+         TextureSetup ts = IosMaterial.THIN_DARK.textureSetup();
          int opacity = Math.round(GLASS_OPACITY * a) & 0xFF;
          ((GuiGraphicsExtractorAccessor) g).liquidglass$guiRenderState().addGuiElement(
-            new GlassRectRenderState(GlassPipeline.capsule(), ts, g.pose(), x0, y0, x1, y1, 8, GLASS_KNOBS | opacity, null));
+            new GlassRectRenderState(GlassPipeline.capsule(), ts, g.pose(), x0, y0, x1, y1, 8, IosMaterial.THIN_DARK.apply(GLASS_KNOBS | opacity), null));
       } else {
          HudGlass.glassBox(g, x0, y0, x1, y1, 0.9F * a);
       }

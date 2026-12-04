@@ -52,7 +52,7 @@ public final class ItemFlights {
       for (Flight f : flights) {
          // by time, not by list membership: on the landing frame the slot must already show its item (the flight is
          // retired later in the same frame by draw(), which no longer draws it) — else that one frame shows nothing
-         if (f.hideTarget && f.target == slot && (now - f.startNs) / 1.0e9F * timeScale / DURATION_S < 1F) return true;
+         if (f.hideTarget && f.target == slot && com.seagull.liquidglass.client.animation.Ios.progress(com.seagull.liquidglass.client.animation.Ios.MORPH, (now - f.startNs) / 1.0e9F * timeScale) < 1F) return true;
       }
       return false;
    }
@@ -68,10 +68,10 @@ public final class ItemFlights {
       Matrix3x2fStack pose = g.pose();
       for (int k = flights.size() - 1; k >= 0; k--) {
          Flight f = flights.get(k);
-         float t = (now - f.startNs) / 1.0e9F * timeScale / DURATION_S;
-         if (t >= 1F) { flights.remove(k); continue; }
-         float e = 1F - (1F - t) * (1F - t) * (1F - t);                // ease-out cubic
-         float bump = (float) Math.sin(Math.PI * t);
+         // the item travels on the iOS morph spring (0.8 / 0.3): content moving from one place to another
+         float e = com.seagull.liquidglass.client.animation.Ios.progress(com.seagull.liquidglass.client.animation.Ios.MORPH, (now - f.startNs) / 1.0e9F * timeScale);
+         if (e >= 1F) { flights.remove(k); continue; }
+         float bump = (float) Math.sin(Math.PI * e);
          float x = f.x0 + (f.x1 - f.x0) * e;
          float y = f.y0 + (f.y1 - f.y0) * e - ARC * bump;
          float s = 1F + LIFT * bump;

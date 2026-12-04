@@ -23,8 +23,8 @@ public final class ScreenOpenFade {
         long now = net.minecraft.util.Util.getNanos();
         if (currentScreen != screen) { screen = currentScreen; start = now; }   // keep the clock even while held
         if (now < holdUntil) return 1f;
-        float t = (now - start) / 1.0e9f / DURATION_S;
-        return t <= 0f ? 0f : (t >= 1f ? 1f : t);
+        // iOS content blur-in spring (1.0 / 0.3)
+        return com.seagull.liquidglass.client.animation.Ios.progress(com.seagull.liquidglass.client.animation.Ios.BLUR_IN, (now - start) / 1.0e9f);
     }
 
     /**

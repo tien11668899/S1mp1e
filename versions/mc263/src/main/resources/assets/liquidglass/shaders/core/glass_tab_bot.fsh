@@ -76,6 +76,13 @@ void main() {
     float shadow = exp(-abs(ds) / SHADOW_EXPAND) * 0.6 * SHADOW_FACTOR;
 
     if (cov <= 0.001 && shadow <= 0.004) discard;
+    // 玻璃外面的陰影墊邊（cov = 0：下面 mix 的結果就是陰影那一項，結果逐位元相同）：不必算折射、色散、磨砂的取樣——
+    // HUD 玻璃的片段七成是這種（墊邊比玻璃本體大）。背景沒有 mip，後面的 texture() 在分歧的流程裡也一樣
+    if (cov <= 0.0) {
+        fragColor = vec4(0.0, 0.0, 0.0, shadow) * ColorModulator;
+        fragColor.a *= vColor.b;
+        return;
+    }
 
     // Snell edge factor (identical math to reglass/iyinchao)
     float nmerged = max(-d, 0.0);                      // px inside
@@ -110,7 +117,9 @@ void main() {
     // Per-element frost, carried in the vertex-colour ALPHA (not a tint):
     // a=1.0 -> pure sharp refraction (selector); a<1 -> slight Gaussian frost
     // (the base strip). frostPx = (1-a)*4 -> strip a=0.5 gives ~2px.
-    float frostPx = (1.0 - vColor.a) * 4.0;
+    int iosId = iosMaterialId(vColor.a);
+    // an iOS material sets the frost (IOS_FROST: iOS blur levels on the glass's own light-frost scale)
+    float frostPx = iosId > 0 ? IOS_FROST[iosId] : (1.0 - vColor.a) * 4.0;
     vec3 col;
     if (frostPx > 0.1) {
         vec2 texel = 1.0 / ScreenSize;
@@ -132,6 +141,7 @@ void main() {
         col.g = texture(Sampler0, base + offG).g;
         col.b = texture(Sampler0, base + offB).b;
     }
+    col = iosMaterial(iosId, col);   // the recipe's saturation, brightness, luminance curve (ios_material.glsl)
 
     // Neutral luminance lift, carried in the vertex-colour GREEN channel
     // (lift = 1-g). NOT a tint — a pure white brighten, exactly how Apple's

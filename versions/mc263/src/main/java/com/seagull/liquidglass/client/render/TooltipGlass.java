@@ -1,5 +1,6 @@
 package com.seagull.liquidglass.client.render;
 
+import com.seagull.liquidglass.client.animation.Ios;
 import com.mojang.renderpearl.api.textures.GpuTextureView;
 import com.seagull.liquidglass.client.animation.Fade;
 import com.seagull.liquidglass.client.animation.Spring;
@@ -14,9 +15,10 @@ public final class TooltipGlass {
    private static Spring sy;
    private static Spring sw;
    private static Spring sh;
-   private static final Fade panelFade = new Fade(0.0F, 150.0F);
-   private static final Fade textFade = new Fade(1.0F, 150.0F);
+   private static final Fade panelFade = new Fade(0.0F, Ios.BLUR_IN);
+   private static final Fade textFade = new Fade(1.0F, Ios.BLUR_IN);
    private static boolean activeThisFrame = false;
+   private static long lastNs;
    /** Grey readability scrim under the tooltip text (over the glass): colour + peak alpha. */
    private static final int SCRIM_RGB = 0x16161A;
    private static final int SCRIM_ALPHA = 0x48;   // ~28 % (was 0x70 ~44 %; user: "灰底不透明低一點")
@@ -41,15 +43,18 @@ public final class TooltipGlass {
             sw.setTarget((float)w);
             sh.setTarget((float)h);
          } else {
-            sx = new Spring((float)x0, 27.0F, 1.0F);
-            sy = new Spring((float)y0, 27.0F, 1.0F);
-            sw = new Spring((float)w, 27.0F, 1.0F);
-            sh = new Spring((float)h, 27.0F, 1.0F);
+            sx = new Spring((float)x0, Ios.MORPH);
+            sy = new Spring((float)y0, Ios.MORPH);
+            sw = new Spring((float)w, Ios.MORPH);
+            sh = new Spring((float)h, Ios.MORPH);
             textFade.snap(0.0F);
          }
 
          textFade.to(1.0F);
-         float rem = 0.016666668F;
+         // real elapsed time (was a fixed 1/60 s per call, so the card ran 4x fast at 240 fps)
+         long nowNs = net.minecraft.util.Util.getNanos();
+         float rem = lastNs == 0L ? 1.0F / 60.0F : Math.min(0.05F, (nowNs - lastNs) / 1.0E9F);
+         lastNs = nowNs;
 
          while (rem > 0.0F) {
             float hh = Math.min(rem, 0.008333334F);
@@ -67,7 +72,7 @@ public final class TooltipGlass {
             sh.snap((float)h);
          }
 
-         panelFade.to(1.0F);
+         panelFade.to(1.0F, Ios.BLUR_IN);
          activeThisFrame = true;
          drawQuad(g);
          return true;
@@ -88,7 +93,7 @@ public final class TooltipGlass {
       if (activeThisFrame) {
          activeThisFrame = false;
       } else if (panelFade.isVisible() && sx != null && GlassPipeline.usable()) {
-         panelFade.to(0.0F);
+         panelFade.to(0.0F, Ios.BLUR_OUT);
          if (panelFade.isVisible()) {
             TooltipLayer.begin(g);
             drawQuad(g);
@@ -97,6 +102,19 @@ public final class TooltipGlass {
       } else {
          panelFade.snap(0.0F);
       }
+   }
+
+   /**
+    * 這一幀畫出來的卡片（彈簧的位置）比目標位置偏了多少（GUI 像素）：說明文字、圖示照這個位移跟著卡片走，
+    * 和玻璃底板同一個延遲（以前文字直接畫在目標位置、底板慢慢跟過來，兩個錯開；TooltipLayerMixin 平移文字）。
+    * 沒有畫玻璃卡片（原版的底）時是 0。
+    */
+   public static float cardOffsetX() {
+      return activeThisFrame && sx != null && GlassPipeline.usable() ? (float)(Math.round(sx.value()) - Math.round(sx.target())) : 0.0F;
+   }
+
+   public static float cardOffsetY() {
+      return activeThisFrame && sy != null && GlassPipeline.usable() ? (float)(Math.round(sy.value()) - Math.round(sy.target())) : 0.0F;
    }
 
    public static int textAlphaByte() {
@@ -113,8 +131,10 @@ public final class TooltipGlass {
       // The card is the TOP layer, so it refracts the GUI beneath it (panel, slots, items), not the world-only backdrop the
       // panels use: TooltipLayer splits the GUI draw right before this quad and copies the framebuffer into overlayView.
       GpuTextureView under = GlassPipeline.overlayView();
+      // iOS thin level (its frost), refracting whatever the card covers (the top-layer copy when there is one)
+      IosMaterial m = IosMaterial.THIN_DARK;
       TextureSetup ts = TextureSetup.singleTexture(under != null ? under : GlassPipeline.backdropView(), GlassPipeline.sampler());
-      GlassRectRenderState card = new GlassRectRenderState(GlassPipeline.glass(), ts, g.pose(), x, y, x + w, y + h, 8, col, null);
+      GlassRectRenderState card = new GlassRectRenderState(GlassPipeline.glass(), ts, g.pose(), x, y, x + w, y + h, 8, m.apply(col), null);
       if (under != null) {
          TooltipLayer.addCard(card);
       }

@@ -3,19 +3,22 @@ package dev.s1mp1e.client.gui.widget;
 import com.mojang.blaze3d.platform.InputConstants;
 import dev.s1mp1e.client.S1mp1eConfig;
 import dev.s1mp1e.client.Setting;
+import dev.s1mp1e.client.gui.GlassFont;
 import dev.s1mp1e.client.gui.GlassWidgets;
+import dev.s1mp1e.client.gui.ios.IosSpec;
 import net.minecraft.client.gui.GuiGraphicsExtractor;
 
 /**
- * Press-a-key chip for key-binding settings ({@link Setting#isKey}), replacing the 0..512 slider that showed raw SDL
- * scancodes. Shows the key's name the way vanilla's Controls screen does ({@code InputConstants.Key.getDisplayName},
- * localised — e.g. 左 Alt). Click → "按下按鍵…" and the next key press is the new binding; Esc cancels, Backspace /
- * Delete unbinds, right-click restores the default. While listening it reports {@link #editing()}, so the config
- * screen routes key presses here first (Esc and the menu key do not close the screen).
+ * Press-a-key value for key-binding settings ({@link Setting#isKey}), drawn like an iOS Settings value: the key's name
+ * (vanilla's {@code InputConstants.Key.getDisplayName}, localised, e.g. 左 Alt) right-aligned in the secondary label
+ * colour, no chip behind it. Click → "按下按鍵…" in the same colour and place, and the next key press is the new
+ * binding; Esc cancels, Backspace / Delete unbinds, right-click restores the default. While listening it reports
+ * {@link #editing()}, so the config screen routes key presses here first (Esc and the menu key do not close the screen).
  */
 public final class KeyWidget extends Widget {
     private final Setting s;
     private boolean listening;
+    private long listenStart;
 
     public KeyWidget(Setting s) { this.s = s; }
 
@@ -30,21 +33,27 @@ public final class KeyWidget extends Widget {
 
     private String text() { return listening ? "按下按鍵…（Esc 取消）" : keyName(s.intValue); }
 
-    private float chipX0() { float w = GlassWidgets.strW(text()) + 22f; return Math.max(x0, x1 - w); }
-
     @Override public void draw(GuiGraphicsExtractor g, int mouseX, int mouseY, float pt, float alpha) {
-        float cx0 = chipX0();
-        boolean hover = inBounds(mouseX, mouseY);
-        GlassWidgets.capsule(g, cx0, y0, x1, y1, 0.5f, listening ? 0.95f : hover ? 0.7f : 0.35f, alpha, true);
-        float cy = (y0 + y1) / 2f;
-        int colour = listening ? 0x0A84FF : s.intValue <= 0 ? 0x8E8E93 : 0xF5F5F7;
-        GlassWidgets.label(g, text(), cx0 + 11f, cy - GlassWidgets.fontH() / 2f, colour, alpha);
+        String t = text();
+        float cy = (y0 + y1) / 2f, fh = GlassWidgets.fontH();
+        int sec = IosSpec.SECONDARY_LABEL;
+        boolean hover = !listening && inBounds(mouseX, mouseY);
+        float a = alpha * ((sec >>> 24) / 255f) * (hover ? 1.35f : 1f);
+        GlassFont.draw(g, t, x1 - GlassWidgets.strW(t), cy - fh / 2f, sec & 0xFFFFFF, Math.min(alpha, a), false);
+        if (listening) {   // a caret after the prompt, as in type-in
+            long now = net.minecraft.util.Util.getNanos();
+            float pulse = 0.30f + 0.70f * (0.5f + 0.5f * (float) Math.cos((now - listenStart) / 1.0e9 * Math.PI * 2 / 1.0));
+            int cA = Math.round(alpha * 255f * pulse);
+            GlassWidgets.fill(g, x1 + 1f, cy - fh / 2f, x1 + 2f, cy + fh / 2f, (cA << 24) | 0x0091FF);
+        }
     }
 
     @Override public boolean mouseClicked(int mx, int my, int btn) {
-        if (!inBounds(mx, my)) return false;
+        String t = text();
+        if (my < y0 || my >= y1 || mx < x1 - GlassWidgets.strW(t) - 8f || mx > x1 + 4f) return false;
         if (btn == 1) { listening = false; s.reset(); S1mp1eConfig.save(); return true; }
         listening = !listening;
+        if (listening) listenStart = net.minecraft.util.Util.getNanos();
         return true;
     }
 

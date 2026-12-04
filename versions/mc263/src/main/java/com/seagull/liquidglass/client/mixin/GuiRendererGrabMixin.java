@@ -46,6 +46,8 @@ public class GuiRendererGrabMixin {
    private void lg$grabCleanBackdrop(CallbackInfo ci) {
       dev.s1mp1e.client.gui.GuiAlpha.reset();   // frame boundary: nothing pushed may leak into the next frame
       com.seagull.liquidglass.client.render.GuiAmbient.clear();
+      // the full-screen map is GUI content drawn later: put it into the main target first so the glass over it refracts the map
+      dev.s1mp1e.client.minimap.MapBackdrop.run();
       GlassPipeline.collectReaders(this.renderState);   // which areas the glass reads this frame (partial copy)
       GlassPipeline.grabBackdrop();
       // 26.3: the panorama goes into the glass backdrop HERE, at render() HEAD (writing the backdrop texture any later in

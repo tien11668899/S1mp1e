@@ -3,66 +3,78 @@ package dev.s1mp1e.client.gui.widget;
 import dev.s1mp1e.client.S1mp1eConfig;
 import dev.s1mp1e.client.Setting;
 import dev.s1mp1e.client.gui.GlassWidgets;
+import dev.s1mp1e.client.gui.GuiAlpha;
+import dev.s1mp1e.client.gui.ios.IosSpec;
+import dev.s1mp1e.client.gui.ios.MorphPopover;
+import net.minecraft.client.Minecraft;
 import net.minecraft.client.gui.GuiGraphicsExtractor;
 
+import static dev.s1mp1e.client.gui.ios.IosSpec.px;
+
 /**
- * COLOR setting: a swatch that opens an HSV picker (saturation/value square + hue bar +
- * alpha bar). The SV square is drawn as per-column VERTICAL gradients ({@code fillGradient}
- * is vertical-only) from HSV(h,s,1)→black; hue/alpha are drawn as thin solid strips. The
- * picker draws in {@link #drawOverlay} (the screen calls it OUTSIDE the list scissor and in a
- * later stratum, so it is never clipped and always on top) and captures the mouse while open.
+ * COLOR setting: an iOS colour well (a ring around the colour) that opens an HSV picker (saturation / value square,
+ * hue bar, alpha bar) in a glass panel growing out of the well with the measured iOS button -> panel morph
+ * ({@link MorphPopover}, the pull-down menus' morph) and shrinking back into it on close. The picker draws in
+ * {@link #drawOverlay}, which the screen calls OUTSIDE the list scissor and in a later stratum, so it is never clipped
+ * and always on top; it captures the mouse while open. The SV square is drawn as per-column vertical gradients
+ * ({@code fillGradient} is vertical-only); hue / alpha are thin solid strips. Its content fades in with the morph.
  */
 public final class ColorWidget extends Widget {
     private final Setting s;
-    private boolean open;
+    private MorphPopover pop;
     private int grab = 0;   // 0 none, 1 SV, 2 hue, 3 alpha
     private float H, S, V, A;
 
-    private static final float PW = 108f, SVH = 64f, BARH = 12f, PAD = 6f;
+    private static final float PW = 108f, SVH = 64f, BARH = 12f, PAD = 7f;
+    private static final float PANEL_W = PW + 2f * PAD, PANEL_H = 4f * PAD + SVH + 2f * BARH;
 
     public ColorWidget(Setting s) { this.s = s; }
 
-    private float swatchX0() { return Math.max(x0, x1 - 44f); }
-    private float pX0() { return x1 - PW; }
-    private float pY0() { return y1 + 4f; }
+    private boolean open() { return pop != null && !pop.closing(); }
+
+    private float wellD() { return Math.max(4f, y1 - y0); }
 
     @Override public void draw(GuiGraphicsExtractor g, int mouseX, int mouseY, float pt, float alphaF) {
+        // an iOS colour well: a ring around the colour circle, at the right edge of the row
         int a = Math.round(alphaF * 255f);
-        float x = swatchX0();
-        int light = (a << 24) | 0x808080, dark = (a << 24) | 0x545454;
-        float cs = 4f;
-        int rows = (int) Math.ceil((y1 - y0) / cs), cols = (int) Math.ceil((x1 - x) / cs);
-        for (int r = 0; r < rows; r++)
-            for (int c = 0; c < cols; c++) {
-                float qx = x + c * cs, qy = y0 + r * cs;
-                GlassWidgets.fill(g, qx, qy, Math.min(qx + cs, x1), Math.min(qy + cs, y1), ((r + c) % 2 == 0) ? light : dark);
-            }
+        float d = wellD(), cx = x1 - d / 2f, cy = (y0 + y1) / 2f, r = d / 2f;
+        boolean on = open();
+        GlassWidgets.fillRound(g, cx - r, cy - r, cx + r, cy + r, (Math.round(a * (on ? 0.95f : 0.45f)) << 24) | (on ? 0x0091FF : 0xFFFFFF), r);
+        float gap = Math.max(1.5f, d * 0.12f);
+        GlassWidgets.fillRound(g, cx - r + gap * 0.6f, cy - r + gap * 0.6f, cx + r - gap * 0.6f, cy + r - gap * 0.6f, (a << 24) | 0x1C1C1E, r - gap * 0.6f);
         int cur = s.colorValue;
         int ca = (cur >>> 24) & 0xFF; if (ca == 0) ca = 255;
-        GlassWidgets.fillRound(g, x, y0, x1, y1, (Math.round(ca * alphaF) << 24) | (cur & 0xFFFFFF), 3f);
-        GlassWidgets.border(g, x, y0, x1, y1, (Math.round(a * (open ? 0.9f : 0.3f)) << 24) | (open ? 0x0A84FF : 0xFFFFFF));
+        float ri = r - gap;
+        GlassWidgets.fillRound(g, cx - ri, cy - ri, cx + ri, cy + ri, (Math.round(ca * alphaF) << 24) | (cur & 0xFFFFFF), ri);
     }
 
     @Override public void drawOverlay(GuiGraphicsExtractor g, int mouseX, int mouseY, float alphaF) {
-        if (!open) return;
-        float px = pX0(), py = pY0();
-        float ph = PAD * 4 + SVH + BARH * 2;
-        // rounded panel (border ring behind + dark body)
-        GlassWidgets.fillRound(g, px - PAD - 1, py - PAD - 1, px + PW + PAD + 1, py + ph - PAD + 1, 0x600A84FF, 8f);
-        GlassWidgets.fillRound(g, px - PAD, py - PAD, px + PW + PAD, py + ph - PAD, 0xF01C1C1E, 7f);
+        if (pop == null) return;
+        if (!pop.begin(g)) { pop = null; grab = 0; return; }
+        float p = pop.progress();
+        if (p > 0.01f && pop.beginContent(g)) {
+            GuiAlpha.push(Math.min(1f, p) * alphaF);
+            try { drawPicker(g); } finally { GuiAlpha.pop(); }
+            pop.endContent(g);
+        }
+        pop.end(g);
+    }
 
+    /** The picker in the panel's own coordinates (0..PANEL_W, 0..PANEL_H). */
+    private void drawPicker(GuiGraphicsExtractor g) {
+        float px = PAD, py = PAD;
         // --- SV square (x = saturation, y = value; per-column vertical gradient) ---
         float svy0 = py, svy1 = py + SVH;
-        int STEP = 3;
+        int STEP = 2;
         for (int i = 0; i < PW; i += STEP) {
             float sat = i / PW;
             int top = 0xFF000000 | hsvRgb(H, sat, 1f);
             GlassWidgets.gradientV(g, px + i, svy0, Math.min(px + i + STEP, px + PW), svy1, top, 0xFF000000);
         }
-        GlassWidgets.border(g, px, svy0, px + PW, svy1, 0x30FFFFFF);
-        // SV marker
+        // SV marker: a white ring around the colour
         float mx0 = px + S * PW, my0 = svy1 - V * SVH;
-        GlassWidgets.border(g, mx0 - 3, my0 - 3, mx0 + 3, my0 + 3, 0xFFFFFFFF);
+        GlassWidgets.fillRound(g, mx0 - 4f, my0 - 4f, mx0 + 4f, my0 + 4f, 0xFFFFFFFF, 4f);
+        GlassWidgets.fillRound(g, mx0 - 2.5f, my0 - 2.5f, mx0 + 2.5f, my0 + 2.5f, 0xFF000000 | hsvRgb(H, S, V), 2.5f);
 
         // --- hue bar ---
         float hy0 = svy1 + PAD, hy1 = hy0 + BARH;
@@ -70,7 +82,7 @@ public final class ColorWidget extends Widget {
             int c = 0xFF000000 | hsvRgb(i / PW, 1f, 1f);
             GlassWidgets.fill(g, px + i, hy0, Math.min(px + i + STEP, px + PW), hy1, c);
         }
-        GlassWidgets.fill(g, px + H * PW - 1, hy0 - 1, px + H * PW + 1, hy1 + 1, 0xFFFFFFFF);
+        thumb(g, px + H * PW, (hy0 + hy1) / 2f, 0xFF000000 | hsvRgb(H, 1f, 1f));
 
         // --- alpha bar (checker + the colour ramped in alpha) ---
         float ay0 = hy1 + PAD, ay1 = ay0 + BARH;
@@ -81,7 +93,14 @@ public final class ColorWidget extends Widget {
             int al = Math.round(i / PW * 255f);
             GlassWidgets.fill(g, px + i, ay0, Math.min(px + i + STEP, px + PW), ay1, (al << 24) | rgb);
         }
-        GlassWidgets.fill(g, px + A * PW - 1, ay0 - 1, px + A * PW + 1, ay1 + 1, 0xFFFFFFFF);
+        thumb(g, px + A * PW, (ay0 + ay1) / 2f, (Math.round(A * 255f) << 24) | rgb);
+    }
+
+    /** A bar's thumb: a white ring with the picked colour inside. */
+    private static void thumb(GuiGraphicsExtractor g, float x, float cy, int argb) {
+        float r = BARH / 2f + 1f;
+        GlassWidgets.fillRound(g, x - r, cy - r, x + r, cy + r, 0xFFFFFFFF, r);
+        GlassWidgets.fillRound(g, x - r + 1.5f, cy - r + 1.5f, x + r - 1.5f, cy + r - 1.5f, argb, r - 1.5f);
     }
 
     private void syncFromSetting() {
@@ -97,38 +116,58 @@ public final class ColorWidget extends Widget {
         S1mp1eConfig.save();
     }
 
+    private void openPicker() {
+        syncFromSetting();
+        float d = wellD(), cx = x1 - d / 2f, cy = (y0 + y1) / 2f;
+        Minecraft mc = Minecraft.getInstance();
+        pop = new MorphPopover(cx - d / 2f, cy - d / 2f, cx + d / 2f, cy + d / 2f, PANEL_W, PANEL_H, px(IosSpec.SECTION_RADIUS) * 0.75f,
+                mc.getWindow().getGuiScaledWidth(), mc.getWindow().getGuiScaledHeight());
+        grab = 0;
+    }
+
+    private void closePicker() {
+        if (pop != null) pop.close();
+        grab = 0;
+    }
+
     @Override public boolean mouseClicked(int mx, int my, int btn) {
         if (btn != 0) return false;
-        // swatch toggles the picker
-        if (mx >= swatchX0() && mx <= x1 && my >= y0 && my < y1) {
-            open = !open; grab = 0; if (open) syncFromSetting(); return true;
+        float d = wellD();
+        boolean onWell = mx >= x1 - d && mx <= x1 && my >= y0 && my < y1;
+        if (!open()) {
+            if (onWell) { openPicker(); return true; }
+            return false;
         }
-        if (!open) return false;
-        float px = pX0(), py = pY0();
-        float svy1 = py + SVH, hy0 = svy1 + PAD, hy1 = hy0 + BARH, ay0 = hy1 + PAD, ay1 = ay0 + BARH;
-        if (mx >= px && mx <= px + PW && my >= py && my <= svy1)      { grab = 1; applyGrab(mx, my); return true; }
-        if (mx >= px && mx <= px + PW && my >= hy0 && my <= hy1)      { grab = 2; applyGrab(mx, my); return true; }
-        if (mx >= px && mx <= px + PW && my >= ay0 && my <= ay1)      { grab = 3; applyGrab(mx, my); return true; }
-        // click outside the panel closes it
-        if (mx < px - PAD || mx > px + PW + PAD || my < py - PAD || my > py + PAD * 4 + SVH + BARH * 2) { open = false; }
+        if (onWell) { closePicker(); return true; }   // the well toggles the picker
+        float lx = mx - pop.left(), ly = my - pop.top();
+        float svy0 = PAD, svy1 = PAD + SVH, hy0 = svy1 + PAD, hy1 = hy0 + BARH, ay0 = hy1 + PAD, ay1 = ay0 + BARH;
+        boolean inX = lx >= PAD - 3f && lx <= PAD + PW + 3f;
+        if (pop.progress() > 0.5f) {
+            if (inX && ly >= svy0 && ly <= svy1) { grab = 1; applyGrab(mx, my); return true; }
+            if (inX && ly >= hy0 - 2f && ly <= hy1 + 2f) { grab = 2; applyGrab(mx, my); return true; }
+            if (inX && ly >= ay0 - 2f && ly <= ay1 + 2f) { grab = 3; applyGrab(mx, my); return true; }
+        }
+        // a click outside the panel closes it
+        if (lx < 0 || lx > PANEL_W || ly < 0 || ly > PANEL_H) closePicker();
         return true;
     }
     private void applyGrab(int mx, int my) {
-        float px = pX0(), py = pY0();
-        float c = Math.max(0f, Math.min(1f, (mx - px) / PW));
-        if (grab == 1) { S = c; V = Math.max(0f, Math.min(1f, 1f - (my - py) / SVH)); }
+        if (pop == null) return;
+        float lx = mx - pop.left(), ly = my - pop.top();
+        float c = Math.max(0f, Math.min(1f, (lx - PAD) / PW));
+        if (grab == 1) { S = c; V = Math.max(0f, Math.min(1f, 1f - (ly - PAD) / SVH)); }
         else if (grab == 2) H = c;
         else if (grab == 3) A = c;
         writeBack();
     }
-    @Override public void mouseDragged(int mx, int my, int btn) { if (open && grab != 0) applyGrab(mx, my); }
+    @Override public void mouseDragged(int mx, int my, int btn) { if (open() && grab != 0) applyGrab(mx, my); }
     @Override public void mouseReleased() { grab = 0; }
 
-    @Override public boolean captures() { return open; }
-    @Override public boolean editing() { return open; }
-    @Override public void loseFocus() { open = false; grab = 0; }
+    @Override public boolean captures() { return open(); }
+    @Override public boolean editing() { return open(); }
+    @Override public void loseFocus() { closePicker(); }
     @Override public boolean keyPressed(int keyCode) {
-        if (open && keyCode == com.mojang.blaze3d.platform.InputConstants.KEY_ESCAPE) { open = false; return true; }
+        if (open() && keyCode == com.mojang.blaze3d.platform.InputConstants.KEY_ESCAPE) { closePicker(); return true; }
         return false;
     }
 

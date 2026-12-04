@@ -1,5 +1,6 @@
 package dev.s1mp1e.client.gui;
 
+import com.seagull.liquidglass.client.animation.Ios;
 import net.minecraft.client.gui.GuiGraphicsExtractor;
 
 /**
@@ -39,8 +40,8 @@ public final class GlassScrollbar {
 
     // ---- motion: the same primitives SliderWidget uses ----
     private final Motion.Clock clock = new Motion.Clock();
-    private final Motion.Spring lift    = new Motion.Spring(Motion.MORPH_IN_S, 0f);   // 0 = white pill, 1 = glass lens
-    private final Motion.Spring stretch = new Motion.Spring(Motion.STRETCH_S, 1f).tune(Motion.STRETCH_S, Motion.STRETCH_BOUNCE);
+    private final Motion.Spring lift    = new Motion.Spring(Ios.LENS_LIFT, 0F);   // 0 = white pill, 1 = glass lens
+    private final Motion.Spring stretch = new Motion.Spring(Ios.Flex.SMALL.tracking, 1f);
     private final float[] lens = new float[3];
 
     private float pos = Float.NaN;   // eased drawn ratio 0..1 (thumb-top)
@@ -122,7 +123,7 @@ public final class GlassScrollbar {
             pos = clamped + Math.signum(overPx) * Motion.rubberBand(Math.abs(overPx), thumbLen) / travel;   // 1:1 + rubber
         } else {
             if (Float.isNaN(pos)) pos = target;
-            pos = GlassWidgets.approach(pos, target, dt * 1000f, 90f);   // menu-page glide (τ = 90 ms)
+            pos = GlassWidgets.approach(pos, target, dt * 1000f, Ios.decelerationTau(Ios.DECELERATION_FAST) * 1000f);   // iOS scroll deceleration (fast)
             if (Math.abs(target - pos) < 0.0006f) pos = target;
         }
         float cy = thumbTopFor(pos) + thumbLen / 2f;
@@ -130,7 +131,7 @@ public final class GlassScrollbar {
         // ---- lens: morph (held) + speed stretch (vertical axis) ----
         if (!dragging && lifted && now >= holdUntilNano) {
             lifted = false;
-            lift.tune(Motion.MORPH_OUT_S, 0f).retarget(0f);
+            lift.ios(Ios.LENS_UNLIFT).retarget(0f);
         }
         lift.update(dt);
         lift.settle(0.002f);
@@ -169,7 +170,7 @@ public final class GlassScrollbar {
         dragging = true;
         lifted = true;
         pressNano = net.minecraft.util.Util.getNanos();
-        lift.tune(Motion.MORPH_IN_S, 0f).retarget(1f);
+        lift.ios(Ios.LENS_LIFT).retarget(1f);
         grabDY = thumbLen / 2f;
         dragRaw = (float) ((mouseY - grabDY - trackTop) / travel);
     }
@@ -185,6 +186,6 @@ public final class GlassScrollbar {
         dragging = false;
         long now = net.minecraft.util.Util.getNanos();
         // a quick tap leaves the lens up briefly (like the slider), otherwise it collapses right away
-        holdUntilNano = (now - pressNano) / 1.0e9f < Motion.TAP_S ? now + (long) (Motion.TAP_HOLD_S * 1.0e9f) : now;
+        holdUntilNano = now + Ios.LENS_HANG_NS;   // iOS lensHangTime: the lens stays up 0.22 s after the touch ends
     }
 }

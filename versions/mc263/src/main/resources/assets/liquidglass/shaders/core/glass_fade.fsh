@@ -30,6 +30,10 @@ layout(location = 0) out vec4 fragColor;
 
 void main() {
     vec2 uv = gl_FragCoord.xy / ScreenSize;
+#ifdef LG_FLIP
+    // S1mp1e perf.DirectPresent: this pass is drawn top row first, the snapshot was taken from a classic (bottom-first) frame
+    uv.y = 1.0 - uv.y;
+#endif
     vec3 col = texture(Sampler0, uv).rgb;
     // vertex BLUE carries the eased dissolve opacity
     fragColor = vec4(col, vColor.b) * ColorModulator;

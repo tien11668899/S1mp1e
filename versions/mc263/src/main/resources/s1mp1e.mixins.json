@@ -3,6 +3,8 @@
   "package": "dev.s1mp1e.client.mixin",
   "compatibilityLevel": "JAVA_21",
   "client": [
+    "LightBatchMixin",
+    "HudExtractSkipMixin",
     "KnifeViewmodelMixin",
     "CsArmMixin",
     "KnifeHandDepthMixin",
@@ -45,13 +47,18 @@
     "TextShadowMixin",
     "ScreenShellMixin", "OptionsSubScreenShellMixin", "CycleButtonShellMixin", "KeyEntryShellMixin",
     "KeyCategoryShellMixin", "OptionsHeaderShellMixin", "LanguageEntryShellMixin", "WidgetShellSuppressMixin", "MouseWheelShellMixin", "WorldOptionsShellMixin",
+    "OptionsScreenSwapMixin", "OptionInstanceAccessor", "OptionsListEntryAccessor", "OptionSliderButtonAccessor", "CycleButtonAccessor",
     "ForeignZoomKeyBlockMixin",
     "BlockOutlineMixin",
     "ToggleKeyMappingAccessor", "ToggleKeyOptionsMixin", "MovementTickMixin", "BidiFastPathMixin",
-    "FreelookCameraMixin", "FreelookMouseMixin",
+    "FreelookCameraMixin", "FreelookMouseMixin", "FarPlaneCameraMixin",
     "MinimapChunkMixin", "MinimapBlockMixin",
     "LivingEntityRendererLayersInvoker", "AvatarRendererWingsMixin", "CapeLayerWingsMixin",
-    "GpuProfileFrameMixin", "GpuProfileGameMixin", "GpuProfileLevelMixin", "GuiScissorClampMixin", "PickRateMixin", "VulkanMarkersOffMixin", "VulkanSwapchainMixin", "GpuProfileVulkanMixin", "GpuProfileVulkanWaitMixin", "VulkanFastSyncMixin", "FrontendSurfaceFastSyncMixin", "CompositorWindowEventMixin"
+    "MotionBlurMixin", "FontTextureFixMixin", "ImeChatMixin", "TntCameraMixin", "ItemCooldownsAccessor", "CooldownInstanceAccessor", "GlassCapeMixin",
+    "GpuProfileFrameMixin", "GpuProfileTickMixin", "PacketProcessorBudgetMixin", "ListenerAndPacketInvoker", "AnimateTickSpreadMixin", "GpuProfileGameMixin", "GpuProfileLevelMixin", "GuiScissorClampMixin", "PickRateMixin", "VulkanMarkersOffMixin", "VulkanCheckpointMixin", "StagedVertexBufferBarMixin", "VrsFeatureMixin", "VrsPipelineMixin", "VrsPassMixin", "DepthClearMixin", "VrsTextureMixin", "VulkanSwapchainMixin", "GpuProfileVulkanMixin", "GpuProfileVulkanWaitMixin", "GpuProfileDrawMixin", "VulkanFastSyncMixin", "FrontendSurfaceFastSyncMixin", "HudSkipMixin", "HudSkipScreenshotMixin", "VulkanAsyncAcquireMixin", "VulkanQueueLockMixin", "CompositorWindowEventMixin",
+    "DirectPresentSurfaceMixin", "DirectPresentPassMixin", "DirectPresentTextureMixin", "DirectPresentTwinMixin", "DirectPresentCompiledMixin",
+    "RealGameRendererMixin", "RealRenderPassMixin", "RealEntityPrepassMixin", "RealPrepassDrawMixin", "RealPipelineCacheMixin", "RealLevelRendererMixin", "RealLightningMixin", "RealLightningRenderMixin", "RealBlobShadowMixin", "RealWeatherMixin", "RealWaterOverlayMixin", "RealRainSplashMixin", "RealParticleProbeMixin",
+    "VulkanRenderPassAccessor", "FrontendRenderPassAccessor", "RealMeshCompilerMixin", "RealMeshSlotMapMixin", "RealMeshPipelineMixin", "RealMeshBufferUsageMixin"
   ],
   "injectors": {
     "defaultRequire": 1

@@ -1,5 +1,6 @@
 package dev.s1mp1e.client.gui;
 
+import com.seagull.liquidglass.client.animation.Ios;
 import net.minecraft.client.gui.GuiGraphicsExtractor;
 
 /**
@@ -25,10 +26,10 @@ public final class VanillaSliderSkin {
     private static final float LIFT_ON = 0.81f;                   // glass-button hover lift
 
     private final Motion.Clock clock = new Motion.Clock();
-    private final Motion.Spring lift = new Motion.Spring(Motion.MORPH_IN_S, 0f);
-    private final Motion.Spring glide = new Motion.Spring(Motion.JUMP_S, 0f);
-    private final Motion.Spring hover = new Motion.Spring(Motion.HOVER_S, 0f);
-    private final Motion.Spring stretch = new Motion.Spring(Motion.STRETCH_S, 1f).tune(Motion.STRETCH_S, Motion.STRETCH_BOUNCE);
+    private final Motion.Spring lift = new Motion.Spring(Ios.LENS_LIFT, 0F);
+    private final Motion.Spring glide = new Motion.Spring(Ios.QUICK, 0F);
+    private final Motion.Spring hover = new Motion.Spring(Ios.DEFAULT, 0F);
+    private final Motion.Spring stretch = new Motion.Spring(Ios.Flex.SMALL.tracking, 1f);
     private final float[] lens = new float[3];
     private float lastBase = Float.NaN, lastKnobX = Float.NaN, speed;
     private boolean wasHeld, lifted, fresh = true;
@@ -84,14 +85,14 @@ public final class VanillaSliderSkin {
         if (pressed) {
             pressNano = now;
             lifted = true;
-            lift.tune(Motion.MORPH_IN_S, 0f).retarget(1f);
+            lift.ios(Ios.LENS_LIFT).retarget(1f);
         }
         if (released) {
-            holdUntilNano = (now - pressNano) / 1.0e9f < Motion.TAP_S ? now + (long) (Motion.TAP_HOLD_S * 1.0e9f) : now;
+            holdUntilNano = now + Ios.LENS_HANG_NS;   // iOS lensHangTime: the lens stays up 0.22 s after the touch ends
         }
         if (!Float.isNaN(lastBase) && base != lastBase && (!held || pressed)) {
-            if (released) glide.tune(Motion.SETTLE_S, 0f);
-            else if (pressed || (glide.x == 0f && glide.v == 0f)) glide.tune(Motion.JUMP_S, 0f);
+            if (released) glide.ios(Ios.DEFAULT);
+            else if (pressed || (glide.x == 0f && glide.v == 0f)) glide.ios(Ios.QUICK);
             glide.x += lastBase - base;
             glide.retarget(0f);
             if (released) glide.settleMonotonic();
@@ -105,7 +106,7 @@ public final class VanillaSliderSkin {
         // ---- lens ----
         if (!held && lifted && now >= holdUntilNano) {
             lifted = false;
-            lift.tune(Motion.MORPH_OUT_S, 0f).retarget(0f);
+            lift.ios(Ios.LENS_UNLIFT).retarget(0f);
         }
         lift.update(dt);
         lift.settle(0.002f);
@@ -198,14 +199,14 @@ public final class VanillaSliderSkin {
         if (pressed) {
             pressNano = now;
             lifted = true;
-            lift.tune(Motion.MORPH_IN_S, 0f).retarget(1f);
+            lift.ios(Ios.LENS_LIFT).retarget(1f);
         }
         if (released) {
-            holdUntilNano = (now - pressNano) / 1.0e9f < Motion.TAP_S ? now + (long) (Motion.TAP_HOLD_S * 1.0e9f) : now;
+            holdUntilNano = now + Ios.LENS_HANG_NS;   // iOS lensHangTime: the lens stays up 0.22 s after the touch ends
         }
         if (!Float.isNaN(lastBase) && base != lastBase && (!held || pressed)) {
-            if (released) glide.tune(Motion.SETTLE_S, 0f);
-            else if (pressed || (glide.x == 0f && glide.v == 0f)) glide.tune(Motion.JUMP_S, 0f);
+            if (released) glide.ios(Ios.DEFAULT);
+            else if (pressed || (glide.x == 0f && glide.v == 0f)) glide.ios(Ios.QUICK);
             glide.x += lastBase - base;
             glide.retarget(0f);
             if (released) glide.settleMonotonic();
@@ -218,7 +219,7 @@ public final class VanillaSliderSkin {
 
         if (!held && lifted && now >= holdUntilNano) {
             lifted = false;
-            lift.tune(Motion.MORPH_OUT_S, 0f).retarget(0f);
+            lift.ios(Ios.LENS_UNLIFT).retarget(0f);
         }
         lift.update(dt);
         lift.settle(0.002f);

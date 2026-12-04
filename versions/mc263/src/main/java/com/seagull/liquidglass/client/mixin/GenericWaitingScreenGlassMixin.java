@@ -2,13 +2,10 @@ package com.seagull.liquidglass.client.mixin;
 
 import dev.s1mp1e.client.gui.LiquidLoader;
 import dev.s1mp1e.client.gui.LoadingCard;
-import java.util.List;
-import net.minecraft.client.Minecraft;
 import net.minecraft.client.gui.Font;
 import net.minecraft.client.gui.GuiGraphicsExtractor;
 import net.minecraft.client.gui.screens.Screen;
 import net.minecraft.network.chat.Component;
-import net.minecraft.util.FormattedCharSequence;
 import org.spongepowered.asm.mixin.Final;
 import org.spongepowered.asm.mixin.Mixin;
 import org.spongepowered.asm.mixin.Shadow;
@@ -20,71 +17,60 @@ import org.spongepowered.asm.mixin.injection.Redirect;
 import org.spongepowered.asm.mixin.injection.callback.CallbackInfo;
 
 /**
- * Waiting screen. Vanilla: title at y 80, then (while waiting) "o O o" dots at y 120 and the wrapped message (≤ 360 wide)
- * at y 132 — a 31 px hole under the title but only 3 px above the message. Here the rows are stacked with the one
- * {@link LoadingCard#GAP}: title → GAP → indeterminate {@link LiquidLoader} (replacing the dots) → GAP → message
- * (title → GAP → message when not waiting), inside one glass status card with the uniform {@link LoadingCard} padding.
+ * Waiting screen in the {@link LoadingCard} look: pure black, the title (vanilla's, at y 80) in the quiet grey with the
+ * {@link LiquidLoader} drop above it while the screen waits, and the wrapped message one {@link LoadingCard#GAP} under
+ * the title.
+ *
+ * <p>26.3 (verified with javap): no {@code extractBackground} override, so this mixin adds it; {@code extractRenderState}
+ * calls {@code super.extractRenderState} (the button), draws the title through
+ * {@code centeredText(Font, Component, III)}, then — while waiting — the "o O o" dots through
+ * {@code centeredText(Font, String, III)} at y 120, and the message through {@code MultiLineLabel.visitLines} at y 120
+ * (132 under the dots). The dots are dropped in favour of the drop; the message moves up to the row under the title.
  */
 @Mixin(net.minecraft.client.gui.screens.GenericWaitingScreen.class)
-public abstract class GenericWaitingScreenGlassMixin {
+public abstract class GenericWaitingScreenGlassMixin extends Screen {
    @Unique private static final float TITLE_Y = 80.0F;
-
-   @Shadow private Component messageText;
    @Shadow @Final private boolean showLoadingDots;
 
-   @Unique
-   private float lg$loaderTop() {
-      return TITLE_Y + LoadingCard.TEXT_H + LoadingCard.GAP;
+   protected GenericWaitingScreenGlassMixin(Component title) {
+      super(title);
    }
 
-   @Unique
-   private float lg$messageY() {
-      return this.showLoadingDots ? lg$loaderTop() + LiquidLoader.ROW_H + LoadingCard.GAP : lg$loaderTop();
+   @Override
+   public void extractBackground(GuiGraphicsExtractor g, int mouseX, int mouseY, float delta) {
+      LoadingCard.black(g, this.width, this.height);
    }
 
-   @Inject(method = "extractRenderState", at = @At("HEAD"))
-   private void lg$statusCard(GuiGraphicsExtractor g, int mouseX, int mouseY, float delta, CallbackInfo ci) {
-      Font font = Minecraft.getInstance().font;
-      if (font == null) {
-         return;
-      }
-      Component title = ((Screen) (Object) this).getTitle();
-      float maxW = title == null ? 0.0F : font.width(title);
-      float bottom = TITLE_Y + LoadingCard.TEXT_H;
+   @Inject(method = "extractRenderState", at = @At(value = "INVOKE",
+         target = "Lnet/minecraft/client/gui/screens/Screen;extractRenderState(Lnet/minecraft/client/gui/GuiGraphicsExtractor;IIF)V",
+         shift = At.Shift.AFTER))
+   private void lg$drop(GuiGraphicsExtractor g, int mouseX, int mouseY, float delta, CallbackInfo ci) {
       if (this.showLoadingDots) {
-         maxW = Math.max(maxW, LiquidLoader.TRACK_W);
-         bottom = lg$loaderTop() + LiquidLoader.ROW_H;
-      }
-      if (this.messageText != null) {
-         List<FormattedCharSequence> lines = font.split(this.messageText, 360);
-         for (FormattedCharSequence line : lines) {
-            maxW = Math.max(maxW, font.width(line));
-         }
-         if (!lines.isEmpty()) {
-            bottom = lg$messageY() + lines.size() * LoadingCard.TEXT_H;
-         }
-      }
-      if (maxW <= 0.0F) {
-         return;
-      }
-      float cx = Minecraft.getInstance().getWindow().getGuiScaledWidth() / 2.0F;
-      LoadingCard.box(g, cx - maxW / 2.0F, TITLE_Y, cx + maxW / 2.0F, bottom);
-      if (this.showLoadingDots) {
-         LiquidLoader.draw(g, this, cx, lg$loaderTop() + LiquidLoader.ROW_H / 2.0F, -1.0F);
+         LiquidLoader.draw(g, this, this.width / 2.0F, TITLE_Y - LiquidLoader.RISE, -1.0F);
       }
    }
 
-   /** The "o O o" dots: replaced by the liquid loader drawn above. */
+   @ModifyArg(method = "extractRenderState", at = @At(value = "INVOKE",
+         target = "Lnet/minecraft/client/gui/GuiGraphicsExtractor;centeredText(Lnet/minecraft/client/gui/Font;Lnet/minecraft/network/chat/Component;III)V"),
+         index = 4)
+   private int lg$titleGrey(int color) {
+      return LoadingCard.TEXT_ARGB;
+   }
+
+   /** The "o O o" dots: replaced by the drop (kept when the drop's pipeline is unavailable). */
    @Redirect(method = "extractRenderState", at = @At(value = "INVOKE",
          target = "Lnet/minecraft/client/gui/GuiGraphicsExtractor;centeredText(Lnet/minecraft/client/gui/Font;Ljava/lang/String;III)V"))
    private void lg$noDots(GuiGraphicsExtractor g, Font font, String text, int x, int y, int color) {
+      if (!LiquidLoader.usable()) {
+         g.centeredText(font, text, x, y, color);
+      }
    }
 
-   /** Message on the card's row grid (one GAP under the loader, or under the title when not waiting). */
+   /** Message on the row under the title instead of vanilla's y 120 / 132. */
    @ModifyArg(method = "extractRenderState", at = @At(value = "INVOKE",
          target = "Lnet/minecraft/client/gui/components/MultiLineLabel;visitLines(Lnet/minecraft/client/gui/TextAlignment;IIILnet/minecraft/client/gui/ActiveTextCollector;)I"),
          index = 2)
-   private int lg$messageYArg(int y) {
-      return (int) lg$messageY();
+   private int lg$messageY(int y) {
+      return (int) (TITLE_Y + LoadingCard.TEXT_H + LoadingCard.GAP);
    }
 }

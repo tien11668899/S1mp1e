@@ -121,11 +121,14 @@ public final class TooltipLayer {
 
    /** GuiRenderer.draw: the split is being executed; grab the GUI drawn so far into the top-layer backdrop. */
    public static void grabAtSplit(int drawCount) {
-      if (!GlassPipeline.TOOLTIP_GRAB) { splitDrawIndex = -1; return; }
+      boolean morph = MorphGlass.pendingThisFrame();
+      if (!GlassPipeline.TOOLTIP_GRAB && !morph) { splitDrawIndex = -1; return; }
       lastSplitDrawIndex = splitDrawIndex;
       lastDrawCount = drawCount;
       lastOverlayGrabbed = GlassPipeline.grabOverlay();
       splitDrawIndex = -1;   // exactly one grab per frame
+      // the menu morph glass is drawn right here, on the GUI drawn so far and under the menu's own content
+      if (morph) MorphGlass.drawAtSplit(lastOverlayGrabbed);
    }
 
    /** GuiRenderState.reset HEAD. */
@@ -133,6 +136,7 @@ public final class TooltipLayer {
       strata.clear();
       cards.clear();
       splitDrawIndex = -1;
+      MorphGlass.frameReset();
    }
 
    private static int indexOf(List<Object> list, Object o) {

@@ -1,5 +1,6 @@
 package com.seagull.liquidglass.client.mixin;
 
+import com.seagull.liquidglass.client.animation.Ios;
 import com.llamalad7.mixinextras.injector.wrapoperation.Operation;
 import com.llamalad7.mixinextras.injector.wrapoperation.WrapOperation;
 import net.minecraft.client.gui.GuiGraphicsExtractor;
@@ -34,6 +35,7 @@ public abstract class SuggestionsListGlideMixin {
    @Shadow private int current;
 
    @Unique private float lg$sel = Float.NaN;   // eased selected index (list space)
+   @Unique private float lg$selV;              // its velocity (iOS spring)
    @Unique private long lg$ns;
 
    @Inject(method = "extractRenderState", at = @At("HEAD"))
@@ -43,8 +45,11 @@ public abstract class SuggestionsListGlideMixin {
          lg$sel = this.current;
       } else {
          float dt = lg$ns == 0L ? 1F / 60F : Math.min(0.05F, (now - lg$ns) / 1.0e9F);
-         lg$sel += (this.current - lg$sel) * (1F - (float) Math.exp(-dt / LG_TAU));
-         if (Math.abs(this.current - lg$sel) < 0.01F) lg$sel = this.current;
+         // keyboard steps through the list come in runs: the tab bar's tracking spring (0.85 / 0.2)
+         float[] xv = Ios.follow(lg$sel, lg$selV, this.current, Ios.TAB_TRACK, dt);
+         lg$sel = xv[0];
+         lg$selV = xv[1];
+         if (Math.abs(this.current - lg$sel) < 0.01F && Math.abs(lg$selV) < 0.2F) { lg$sel = this.current; lg$selV = 0F; }
       }
       lg$ns = now;
    }

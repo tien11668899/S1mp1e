@@ -1,5 +1,6 @@
 package com.seagull.liquidglass.client.compat;
 
+import com.seagull.liquidglass.client.animation.Ios;
 import com.seagull.liquidglass.client.animation.Fade;
 import com.seagull.liquidglass.client.render.GlassCorners;
 import dev.s1mp1e.client.gui.GlassWidgets;
@@ -103,12 +104,12 @@ public final class RsoGlass {
    private static float hover(Object w, boolean over) {
       Fade f = HOVER.get(w);
       if (f == null) {
-         f = new Fade(over ? 1.0F : 0.0F, 100.0F);
+         f = new Fade(over ? 1.0F : 0.0F, Ios.DEFAULT);
          HOVER.put(w, f);
       }
       float t = over ? 1.0F : 0.0F;
       if (f.target() != t) {
-         f.snap(f.value());
+         // (the iOS spring retargets from the live value and velocity: no snap)
          f.to(t);
       }
       return f.value();
@@ -278,8 +279,8 @@ public final class RsoGlass {
    // ---- rail: glass panel + sliding selected pill (per tab frame) ----
 
    private static final class Pill {
-      final Motion.Spring y = new Motion.Spring(Motion.TRAVEL_S, 0.0F);
-      final Motion.Spring h = new Motion.Spring(Motion.TRAVEL_S, 0.0F);
+      final Motion.Spring y = new Motion.Spring(Ios.TAB_SELECT, 0.0F);
+      final Motion.Spring h = new Motion.Spring(Ios.TAB_SELECT, 0.0F);
       final Motion.Clock clock = new Motion.Clock();
       boolean placed;
    }
@@ -411,8 +412,8 @@ public final class RsoGlass {
 
    /** Per-row switch animation (same springs / look as the config screen's ToggleWidget, no drag). */
    public static final class Switch {
-      final Motion.Spring travel = new Motion.Spring(Motion.TRAVEL_S, 0.0F);
-      final Motion.Spring lift = new Motion.Spring(0.085F, 0.0F);
+      final Motion.Spring travel = new Motion.Spring(Ios.SWITCH_TRAVEL, 0.0F);
+      final Motion.Spring lift = new Motion.Spring(Ios.LENS_LIFT, 0F);
       final Motion.Clock clock = new Motion.Clock();
       boolean placed, lifted;
    }
@@ -430,12 +431,12 @@ public final class RsoGlass {
       if (s.travel.target != want) {
          s.travel.retarget(want);
          s.lifted = true;
-         s.lift.tune(0.085F, 0.0F).retarget(1.0F);
+         s.lift.ios(Ios.LENS_LIFT).retarget(1.0F);
       }
       s.travel.update(dt);
       if (s.lifted && Math.abs(s.travel.target - s.travel.x) < 0.08F) {
          s.lifted = false;
-         s.lift.tune(Motion.MORPH_OUT_S, 0.0F).retarget(0.0F);
+         s.lift.ios(Ios.LENS_UNLIFT).retarget(0.0F);
       }
       s.lift.update(dt);
 
@@ -450,13 +451,13 @@ public final class RsoGlass {
       float tx0 = x0 + 2.0F + khw, tx1 = x1 - 2.0F - khw;
       float kx = tx0 + (tx1 - tx0) * pos;
       int band = HudGlass.lerpArgb(0x8C000000 | OFF_TRACK, 0xFF000000 | ON_TRACK, pos);
-      GlassWidgets.knobLens(g, kx, cy, khw, khh, morph, 1.55F, 1.65F, 0.90F, x0, x1, r, Float.NaN, band, band, alpha);
+      GlassWidgets.knobLens(g, kx, cy, khw, khh, morph, Ios.SWITCH_KNOB_PEAK, Ios.SWITCH_KNOB_PEAK, 0.90F, x0, x1, r, Float.NaN, band, band, alpha);
    }
 
    // ---- glass slider ----
 
    public static final class Knob {
-      final Motion.Spring lift = new Motion.Spring(Motion.MORPH_IN_S, 0.0F);
+      final Motion.Spring lift = new Motion.Spring(Ios.LENS_LIFT, 0F);
       final Motion.Clock clock = new Motion.Clock();
       float tx0, ty0, tx1, ty1;
       boolean hasTrack;

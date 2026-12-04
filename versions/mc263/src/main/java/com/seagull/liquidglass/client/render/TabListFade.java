@@ -1,5 +1,7 @@
 package com.seagull.liquidglass.client.render;
 
+import com.seagull.liquidglass.client.animation.Ios;
+
 /**
  * The player tab list fades in on key-press AND out on release. Vanilla renders the list only while the player-list key is
  * held (in {@code Hud.extractTabList}) and pops it away the instant the key comes up. {@link #gate(boolean)} is called from
@@ -31,9 +33,8 @@ public final class TabListFade {
          out = !realDown;
          prevDown = realDown;
       }
-      float dur = out ? OUT_S : IN_S;
-      float t = (now - legNs) / 1.0e9F / dur;
-      t = t < 0F ? 0F : (t > 1F ? 1F : t);
+      // iOS content blur-in (1.0 / 0.3) / blur-out (0.8 / 0.45) springs
+      float t = Ios.progress(out ? Ios.BLUR_OUT : Ios.BLUR_IN, (now - legNs) / 1.0e9F);
       float target = out ? 0F : 1F;
       alpha = legFrom + (target - legFrom) * t;
       return realDown || alpha > 0.004F;   // keep the render branch alive through the fade-out

@@ -1,5 +1,6 @@
 package com.seagull.liquidglass.client.mixin;
 
+import com.seagull.liquidglass.client.animation.Ios;
 import java.util.WeakHashMap;
 
 import com.mojang.renderpearl.api.pipeline.RenderPipeline;
@@ -74,12 +75,12 @@ public abstract class TabGlassMixin {
       float target = self.isSelected() ? LIFT_SELECTED : (self.isHoveredOrFocused() ? LIFT_HOVER : 0.0F);
       Fade fade = lg$tabFades.get(self);
       if (fade == null) {
-         fade = new Fade(target, FADE_MS);   // start settled: a freshly built screen doesn't flash
+         fade = new Fade(target, Ios.DEFAULT);   // start settled: a freshly built screen doesn't flash
          lg$tabFades.put(self, fade);
       } else if (fade.target() != target) {
          float current = fade.value();
-         fade.snap(current);
-         fade.to(target);
+         // (the iOS spring retargets from the live value and velocity: no snap)
+         fade.to(target, self.isSelected() ? Ios.TAB_SELECT : Ios.DEFAULT);
       }
       int liftG = Math.round(255.0F * (1.0F - fade.value())) & 0xFF;
 
@@ -96,6 +97,8 @@ public abstract class TabGlassMixin {
          liftG = 0xFF;
       }
       int col = (self.active ? 255 : 102) << 24 | 0xFF0000 | liftG << 8 | opacity;
+      // iOS material under the tab (not inside the segmented capsule, whose sliding pill marks the selection)
+      if (!dev.s1mp1e.client.gui.SegmentedTabs.active && GlassPipeline.capsuleUsable()) { com.seagull.liquidglass.client.render.IosMaterial m = self.isSelected() ? com.seagull.liquidglass.client.render.IosMaterial.CONTENT_GLASS : com.seagull.liquidglass.client.render.IosMaterial.TOOLBAR_BUTTON; ((GuiGraphicsExtractorAccessor)g).liquidglass$guiRenderState().addGuiElement(new GlassRectRenderState(GlassPipeline.capsule(), m.textureSetup(), g.pose(), x + 2, y + 2, x + w - 2, y + h - 3, 10, m.color(0xFFFF00 | opacity), null)); }
       ((GuiGraphicsExtractorAccessor)g)
          .liquidglass$guiRenderState()
          .addGuiElement(new GlassRectRenderState(GlassPipeline.btn(), TextureSetup.noTexture(), g.pose(),

@@ -105,7 +105,8 @@ public final class Bench {
     private static final List<Scenario> todo = new ArrayList<>();
     private static int phase;
     private static final int P_TITLE = 0, P_WAIT_WORLD = 1, P_SETUP = 2, P_SCEN = 3, P_PREP = 4, P_DRAIN = 5, P_DONE = 6,
-            P_PART = 7, P_ROUTES = 8, P_PROFILE = 9, P_DONECHECK = 10;
+            P_PART = 7, P_ROUTES = 8, P_PROFILE = 9, P_DONECHECK = 10, P_SEEDTEST = 11;
+    private static boolean seedStarted;
     private static int dcStep, dcScrolls;
     private static int partStep;
     private static final String[] PART_MODES = {"off", "Reduced", "None"};
@@ -143,6 +144,37 @@ public final class Bench {
     // prep state
     private static int prepStep;
     private static double prepX;
+    /** 世界升級後回到標題畫面時，已經自動再開過一次。 */
+    private static boolean reopened;
+    /** 已經要求過重生（存檔裡的玩家停在半空中，一進世界就摔死時）。 */
+    private static boolean respawnAsked;
+    /** 這個伺服器已經關掉摔落傷害（只送一次指令）。 */
+    private static volatile boolean fallRuleSet;
+
+    /**
+     * 世界一有玩家就馬上開飛行＋無敵、關掉摔落傷害（伺服器執行緒上做）。測試世界的存檔把玩家留在上一次路線的終點、
+     * 在半空中；以前要等設定階段（世界載入後 20 幀）才開飛行，玩家在那之前就摔死了，整段量測量到的是死亡畫面。
+     */
+    private static void protectPlayers(MinecraftServer server) {
+        server.execute(() -> {
+            if (!fallRuleSet) {
+                fallRuleSet = true;
+                try {
+                    server.getCommands().performPrefixedCommand(server.createCommandSourceStack().withSuppressedOutput(),
+                            "gamerule fall_damage false");
+                } catch (Throwable t) {
+                    log("fall_damage rule: " + t);
+                }
+            }
+            for (ServerPlayer sp : server.getPlayerList().getPlayers()) {
+                sp.getAbilities().mayfly = true;
+                sp.getAbilities().flying = true;
+                sp.getAbilities().invulnerable = true;
+                sp.onUpdateAbilities();
+                sp.resetFallDistance();
+            }
+        });
+    }
 
     /** Called at the end of every rendered frame (render thread), from the same hook as DevShot. */
     public static void onRenderEnd(Minecraft mc) {
@@ -216,7 +248,47 @@ public final class Bench {
             }
             case P_WAIT_WORLD -> {
                 pinWindow(mc);
-                if (mc.level != null && mc.player != null && mc.getSingleplayerServer() != null && mc.gui.screen() == null) {
+                // 拋棄式的副本：「這個世界上次用別的版本玩過，要先備份嗎」→ 不備份直接載入（不然會一直停在這個畫面）
+                if (mc.gui.screen() instanceof net.minecraft.client.gui.screens.BackupConfirmScreen b) {
+                    try {
+                        java.lang.reflect.Field f = net.minecraft.client.gui.screens.BackupConfirmScreen.class.getDeclaredField("onProceed");
+                        f.setAccessible(true);
+                        ((net.minecraft.client.gui.screens.BackupConfirmScreen.Listener) f.get(b)).proceed(false, false);
+                        log("backup prompt: loading the disposable copy without a backup");
+                    } catch (Throwable t) {
+                        log("backup prompt: " + t);
+                    }
+                    return;
+                }
+                // 開世界時的是／否確認（升級後的「實驗性功能」之類的警告）：記下問什麼，選「是／繼續」
+                if (mc.gui.screen() instanceof net.minecraft.client.gui.screens.ConfirmScreen c
+                        && !(mc.gui.screen() instanceof net.minecraft.client.gui.screens.BackupConfirmScreen)) {
+                    try {
+                        java.lang.reflect.Field msg = net.minecraft.client.gui.screens.ConfirmScreen.class.getDeclaredField("message");
+                        java.lang.reflect.Field cb = net.minecraft.client.gui.screens.ConfirmScreen.class.getDeclaredField("callback");
+                        msg.setAccessible(true);
+                        cb.setAccessible(true);
+                        String text = String.valueOf(((net.minecraft.network.chat.Component) msg.get(c)).getString());
+                        log("confirm prompt: \"" + c.getTitle().getString() + "\" / \"" + (text.length() > 120 ? text.substring(0, 120) : text) + "\" -> yes");
+                        ((it.unimi.dsi.fastutil.booleans.BooleanConsumer) cb.get(c)).accept(true);
+                    } catch (Throwable t) {
+                        log("confirm prompt: " + t);
+                    }
+                    return;
+                }
+                // 升級舊格式的世界之後回到了標題畫面：副本已經升級好，再開一次（不會再問）
+                if (mc.gui.screen() instanceof TitleScreen && frames > 120 && !reopened) {
+                    reopened = true;
+                    log("back at the title after the world upgrade: opening the copy again");
+                    mc.createWorldOpenFlows().openWorld(COPY, () -> log("open world cancelled"));
+                    frames = 0;
+                    return;
+                }
+                if (frames > 0 && frames % 600 == 0)
+                    log("waiting for the world: screen=" + (mc.gui.screen() == null ? "none" : mc.gui.screen().getClass().getName()));
+                if (mc.getSingleplayerServer() != null && frames % 5 == 0) protectPlayers(mc.getSingleplayerServer());
+                if (mc.level != null && mc.player != null && mc.getSingleplayerServer() != null
+                        && (mc.gui.screen() == null || mc.gui.screen() instanceof net.minecraft.client.gui.screens.DeathScreen)) {
                     phase = P_SETUP; frames = 0;
                 } else if (++frames > 20_000) {
                     throw new IllegalStateException("world never became ready");
@@ -224,6 +296,20 @@ public final class Bench {
             }
             case P_SETUP -> {
                 pinWindow(mc);
+                // 已經摔死了（舊版的測試在這裡會直接量死亡畫面）：重生，等新的玩家出現、死亡畫面關掉再開始
+                if (mc.player != null && (mc.player.isDeadOrDying()
+                        || mc.gui.screen() instanceof net.minecraft.client.gui.screens.DeathScreen)) {
+                    if (mc.player.isDeadOrDying() && !respawnAsked) {
+                        respawnAsked = true;
+                        protectPlayers(mc.getSingleplayerServer());
+                        mc.player.respawn();
+                        log("the player was dead on arrival (saved mid-air): respawning");
+                    } else if (!mc.player.isDeadOrDying()) {
+                        mc.gui.setScreen(null);
+                    }
+                    frames = 0;
+                    return;
+                }
                 if (++frames < 20) return;
                 worldSetup(mc);
                 if ("prep".equals(mode)) { phase = P_PREP; prepStep = 0; frames = 0; phaseStartNs = now; }
@@ -234,6 +320,7 @@ public final class Bench {
                 else if ("routes".equals(mode)) { phase = P_ROUTES; scenIdx = 0; frames = 0; beginScenario(now); }
                 else if ("profile".equals(mode)) { phase = P_PROFILE; scenIdx = 0; }
                 else if ("donecheck".equals(mode)) { phase = P_DONECHECK; frames = 0; dcStep = 0; }
+                else if ("seedtest".equals(mode)) { phase = P_SEEDTEST; frames = 0; seedStarted = false; phaseStartNs = now; }
                 else { phase = P_SCEN; scenIdx = 0; beginScenario(now); }
             }
             case P_SCEN -> runScenario(mc, now, dt);
@@ -242,6 +329,18 @@ public final class Bench {
             case P_ROUTES -> runRoutes(mc, now);
             case P_PROFILE -> runProfile(mc, now);
             case P_DONECHECK -> runDoneCheck(mc);
+            case P_SEEDTEST -> {
+                // 遠景地形的可行性：等周圍的區塊載進來（12 秒），收集真實高度，背景算種子預測與量速度
+                pinWindow(mc);
+                frames++;
+                if (!seedStarted && frames > 60 && (now - phaseStartNs) > 12_000_000_000L) {
+                    seedStarted = true;
+                    dev.s1mp1e.client.far.SeedTerrainTest.start(mc, out);
+                } else if (seedStarted && dev.s1mp1e.client.far.SeedTerrainTest.done()) {
+                    phase = P_DRAIN;
+                    frames = 0;
+                }
+            }
             case P_DRAIN -> {
                 if (++frames < 60) return;   // let pending screenshot writes flush
                 log("done, quitting.");
@@ -684,6 +783,10 @@ public final class Bench {
             case "fastleaves" -> o.cutoutLeaves().set(false);
             case "noshadow" -> o.entityShadows().set(false);
             case "nofade" -> o.chunkSectionFadeInTime().set(0.0);
+            case "hidehud" -> {   // F1 for the whole run: what the HUD and its glass cost (26.3: Gui.hud.toggle())
+                Minecraft m = Minecraft.getInstance();
+                if (m.gui != null && !m.gui.hud.isHidden()) m.gui.hud.toggle();
+            }
             default -> { log("tweak: unknown " + t); return; }
         }
         log("tweak: " + t);

@@ -38,6 +38,8 @@ public abstract class FriendsTabGlassMixin {
       int liftG = Math.round(255.0F * (1.0F - lift)) & 0xFF;
       int opacity = self.isSelected() ? 0xFF : (self.isHoveredOrFocused() ? 0xB3 : 0x66);
       int col = (self.active ? 255 : 102) << 24 | 0xFF0000 | liftG << 8 | opacity;
+      // iOS material under the tab: the selected one is the selected platter, the others toolbar-button glass
+      if (GlassPipeline.capsuleUsable()) { com.seagull.liquidglass.client.render.IosMaterial m = self.isSelected() ? com.seagull.liquidglass.client.render.IosMaterial.CONTENT_GLASS : com.seagull.liquidglass.client.render.IosMaterial.TOOLBAR_BUTTON; ((GuiGraphicsExtractorAccessor) g).liquidglass$guiRenderState().addGuiElement(new GlassRectRenderState(GlassPipeline.capsule(), m.textureSetup(), g.pose(), x + 2, y + 2, x + w - 2, y + h - 2, 10, m.color(0xFFFF00 | opacity), null)); }
       ((GuiGraphicsExtractorAccessor) g).liquidglass$guiRenderState()
          .addGuiElement(new GlassRectRenderState(GlassPipeline.btn(), TextureSetup.noTexture(), g.pose(),
             x + 2, y + 2, x + w - 2, y + h - 2, 10, col, null));

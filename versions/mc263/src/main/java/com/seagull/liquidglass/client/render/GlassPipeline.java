@@ -1,5 +1,6 @@
 package com.seagull.liquidglass.client.render;
 
+import dev.s1mp1e.client.perf.DirectPresent;
 import com.mojang.renderpearl.api.pipeline.PrimitiveTopology;
 import com.mojang.renderpearl.api.pipeline.BlendFunction;
 import com.mojang.renderpearl.api.pipeline.ColorTargetState;
@@ -44,10 +45,13 @@ public final class GlassPipeline {
    /** Refracting LENS (glass_lens.fsh): glass + full-capsule corner, for the switch knob / slider thumb. */
    private static RenderPipeline lens;
    private static RenderPipeline minimap;
+   private static RenderPipeline minimap3d;
    private static RenderPipeline line;
    private static RenderPipeline btn;
    /** Flat AA rounded rect (glass_round.fsh) — the 26.2 port of 1.21.1's ROUND program. */
    private static RenderPipeline round;
+   /** The loading screens' liquid drop (liquid.fsh): two discs joined by a smooth-min neck, see {@link LiquidRenderState}. */
+   private static RenderPipeline liquid;
    private static int state = 0;
    private static RenderPipeline fade;
    /** The S1mp1e brand intro (s1mp1e_intro.fsh): a full-screen procedural animation; time on UV0.x, mode on UV0.y,
@@ -148,6 +152,15 @@ public final class GlassPipeline {
       return state == 1 && minimap != null;
    }
 
+   /** 3D 小地圖的管線（沒有就是 null：小地圖留在 2D）。 */
+   public static RenderPipeline minimap3d() {
+      return minimap3d;
+   }
+
+   public static boolean minimap3dUsable() {
+      return state == 1 && minimap3d != null;
+   }
+
    public static RenderPipeline lens() {
       return lens;
    }
@@ -196,6 +209,14 @@ public final class GlassPipeline {
       return state == 1 && round != null;
    }
 
+   public static RenderPipeline liquid() {
+      return liquid;
+   }
+
+   public static boolean liquidUsable() {
+      return state == 1 && liquid != null;
+   }
+
    public static boolean btnUsable() {
       return state == 1 && btn != null;
    }
@@ -214,6 +235,17 @@ public final class GlassPipeline {
       String ext = type == ShaderType.VERTEX ? ".vsh" : ".fsh";
       String src = readResource("/assets/liquidglass/shaders/" + id.getPath() + ext);
       return src == null ? null : withScreenDirection(src);
+   }
+
+   private static String iosMaterialGlsl;
+
+   /** The shared iOS material table + colour function (include/ios_material.glsl) for shaders that call it. */
+   private static String iosMaterialGlsl() {
+      if (iosMaterialGlsl == null) {
+         String s = readResource("/assets/liquidglass/shaders/include/ios_material.glsl");
+         iosMaterialGlsl = s == null ? "" : s;
+      }
+      return iosMaterialGlsl;
    }
 
    /** Screen-space y direction the shaders see (LG_Y). 26.3's Vulkan backend keeps OpenGL's convention — gl_FragCoord
@@ -253,7 +285,14 @@ public final class GlassPipeline {
          }
          i = end;
       }
-      return src.substring(0, at) + "#define LG_Y " + (screenY() < 0 ? "-1.0" : "1.0") + "\n" + src.substring(at);
+      // S1mp1e perf.DirectPresent: a pass drawn top row first (straight into the swapchain image) uses the LG_FLIP twin of the
+      // pipeline, where the screen direction is the other way round
+      String y = screenY() < 0 ? "-1.0" : "1.0", yf = screenY() < 0 ? "1.0" : "-1.0";
+      String head = "#ifdef LG_FLIP\n#define LG_Y " + yf + "\n#else\n#define LG_Y " + y + "\n#endif\n";
+      if (src.contains("iosMaterialId(")) {
+         head += iosMaterialGlsl() + "\n";
+      }
+      return src.substring(0, at) + head + src.substring(at);
    }
 
    private static String readResource(String path) {
@@ -464,6 +503,29 @@ public final class GlassPipeline {
             }
 
             try {
+               RenderPipeline lp = RenderPipeline.builder(new Snippet[0])
+                  .withLocation(Identifier.fromNamespaceAndPath("liquidglass", "pipeline/liquid"))
+                  .withBindGroupLayout(BindGroupLayouts.GLOBALS)
+                  .withBindGroupLayout(BindGroupLayouts.PROJECTION)
+                  .withBindGroupLayout(BindGroupLayouts.DYNAMIC_TRANSFORMS)
+                  .withColorTargetState(new ColorTargetState(BlendFunction.TRANSLUCENT))
+                  .withVertexBinding(0, DefaultVertexFormat.POSITION_TEX_COLOR)
+                  .withPrimitiveTopology(PrimitiveTopology.QUADS)
+                  .withVertexShader(Identifier.fromNamespaceAndPath("liquidglass", "core/glass"))
+                  .withFragmentShader(Identifier.fromNamespaceAndPath("liquidglass", "core/liquid"))
+                  .build();
+               CompiledRenderPipeline lc = compile(dev, lp, src);
+               if (lc != null && !lc.isClosed()) {
+                  liquid = lp;
+                  LiquidGlassClient.LOG.info("[LiquidGlass] liquid pipeline compiled (loading drop)");
+               } else {
+                  LiquidGlassClient.LOG.warn("[LiquidGlass] liquid pipeline invalid, loading screens keep vanilla dots");
+               }
+            } catch (Throwable var10) {
+               LiquidGlassClient.LOG.warn("[LiquidGlass] liquid pipeline unavailable: {}", var10.toString());
+            }
+
+            try {
                RenderPipeline ap = RenderPipeline.builder(new Snippet[0])
                   .withLocation(Identifier.fromNamespaceAndPath("liquidglass", "pipeline/ring_arc"))
                   .withBindGroupLayout(BindGroupLayouts.GLOBALS)
@@ -522,6 +584,28 @@ public final class GlassPipeline {
             } catch (Throwable varMap) {
                minimap = null;
                LiquidGlassClient.LOG.warn("[LiquidGlass] minimap pipeline unavailable: {}", varMap.toString());
+            }
+
+            try {
+               // 3D 小地圖（minimap3d.fsh）：Sampler0 = 顏色環狀貼圖、Sampler1 = 地形（高度＋原色）、Sampler2 = 每幀的相機參數
+               minimap3d = RenderPipeline.builder(new Snippet[0])
+                  .withLocation(Identifier.fromNamespaceAndPath("liquidglass", "pipeline/minimap3d"))
+                  .withBindGroupLayout(BindGroupLayouts.GLOBALS)
+                  .withBindGroupLayout(BindGroupLayouts.PROJECTION)
+                  .withBindGroupLayout(BindGroupLayouts.DYNAMIC_TRANSFORMS)
+                  .withBindGroupLayout(BindGroupLayouts.SAMPLER0_SAMPLER1_SAMPLER2)
+                  .withColorTargetState(new ColorTargetState(BlendFunction.TRANSLUCENT))
+                  .withVertexBinding(0, DefaultVertexFormat.POSITION_TEX_COLOR)
+                  .withPrimitiveTopology(PrimitiveTopology.QUADS)
+                  .withVertexShader(Identifier.fromNamespaceAndPath("liquidglass", "core/glass"))
+                  .withFragmentShader(Identifier.fromNamespaceAndPath("liquidglass", "core/minimap3d"))
+                  .build();
+               CompiledRenderPipeline c3 = compile(dev, minimap3d, src);
+               if (c3 == null || c3.isClosed()) minimap3d = null;
+               LiquidGlassClient.LOG.info("[LiquidGlass] minimap3d pipeline {}", minimap3d != null ? "compiled" : "invalid, the minimap stays 2D");
+            } catch (Throwable var3d) {
+               minimap3d = null;
+               LiquidGlassClient.LOG.warn("[LiquidGlass] minimap3d pipeline unavailable: {}", var3d.toString());
             }
 
             try {
@@ -623,14 +707,19 @@ public final class GlassPipeline {
       try {
          rs.forEachElement(e -> {
             net.minecraft.client.gui.render.TextureSetup ts = e.textureSetup();
-            if (ts == null || (ts.texure0() != view && ts.texure1() != view && ts.texure2() != view)) {
+            if (ts == null) {
+               return;
+            }
+            // an iOS material element reads its blurred backdrop, made from the sharp one around it: copy that too
+            int reach = IosBlur.isBlurView(ts.texure0()) ? IosBlur.marginGuiPx(ts.texure0()) : 0;
+            if (reach == 0 && ts.texure0() != view && ts.texure1() != view && ts.texure2() != view) {
                return;
             }
             net.minecraft.client.gui.navigation.ScreenRectangle b = e.bounds();
             if (b == null) { unknown[0] = true; return; }
             if (n[0] * 4 + 4 > readers.length) readers = java.util.Arrays.copyOf(readers, readers.length * 2);
             int i = n[0]++ * 4;
-            readers[i] = b.left(); readers[i + 1] = b.top(); readers[i + 2] = b.right(); readers[i + 3] = b.bottom();
+            readers[i] = b.left() - reach; readers[i + 1] = b.top() - reach; readers[i + 2] = b.right() + reach; readers[i + 3] = b.bottom() + reach;
          }, net.minecraft.client.renderer.state.gui.GuiRenderState.TraverseRange.ALL);
       } catch (Throwable t) {
          return;   // unknown -> full copy
@@ -705,9 +794,12 @@ public final class GlassPipeline {
                be.copyTextureToTexture(main.getColorTexture(), grabTex, 0, bx[0], h - bx[3], bx[0], h - bx[3], bx[2], h - bx[1]);
             }
          } else {
-            // Vulkan: vkCmdCopyImage with a true extent
+            // Vulkan: vkCmdCopyImage with a true extent. S1mp1e perf.DirectPresent: on a flipped frame main is stored top row
+            // first, so the rows are the GUI's own (top-origin) ones
+            boolean top = DirectPresent.flipped();
             for (int[] bx : boxes) {
-               enc.copyTextureToTexture(main.getColorTexture(), grabTex, 0, bx[0], h - bx[3], bx[0], h - bx[3], bx[2] - bx[0], bx[3] - bx[1]);
+               int sy = top ? bx[1] : h - bx[3];
+               enc.copyTextureToTexture(main.getColorTexture(), grabTex, 0, bx[0], sy, bx[0], sy, bx[2] - bx[0], bx[3] - bx[1]);
             }
          }
       } catch (Throwable t) {
@@ -753,6 +845,8 @@ public final class GlassPipeline {
             } else if (!BENCH_NO_COPY && !copyReaders(dev, main, w, h)) {
                dev.createCommandEncoder().copyTextureToTexture(main.getColorTexture(), grabTex, 0, 0, 0, 0, 0, w, h);
             }
+            // the iOS material blurs this frame's elements asked for, from the fresh backdrop
+            IosBlur.render(grabView);
          } catch (Throwable var4) {
             state = -1;
             LiquidGlassClient.LOG.warn("[LiquidGlass] backdrop grab failed, disabling refraction: {}", var4.toString());
@@ -833,9 +927,23 @@ public final class GlassPipeline {
     */
    /** 26.3: tooltip mid-draw re-grab (TooltipLayer.grabAtSplit); off → the card refracts the base backdrop instead. */
    public static final boolean TOOLTIP_GRAB = Boolean.getBoolean("s1mp1e.glass.tooltipGrab");
+   /** The menu morph's mid-draw copy (on unless {@code -Ds1mp1e.glass.morphGrab=false}). */
+   public static final boolean MORPH_GRAB = !"false".equalsIgnoreCase(System.getProperty("s1mp1e.glass.morphGrab"));
 
    public static GpuTextureView overlayView() {
-      if (state != 1 || overlayFailed || !TOOLTIP_GRAB) {
+      if (!TOOLTIP_GRAB) {
+         return null;
+      }
+      return overlayViewForMorph();
+   }
+
+   /**
+    * The top-layer backdrop for the menu morph glass ({@link MorphGlass}): the same mid-draw copy as {@link #overlayView}
+    * but not gated on {@link #TOOLTIP_GRAB} (the menu always refracts the screen under it; {@code -Ds1mp1e.glass.morphGrab=false}
+    * turns it off). Null when unavailable: the morph then refracts the world backdrop.
+    */
+   public static GpuTextureView overlayViewForMorph() {
+      if (state != 1 || overlayFailed || !MORPH_GRAB) {
          return null;
       }
       try {
@@ -880,6 +988,7 @@ public final class GlassPipeline {
             return false;   // resized between extraction and draw: keep last frame's copy for this one frame
          }
          RenderSystem.getDevice().createCommandEncoder().copyTextureToTexture(main.getColorTexture(), overlayTex, 0, 0, 0, 0, 0, ow, oh);
+         IosBlur.renderOverlay(overlayView);   // the iOS material blur of this frame's tooltip cards
          return true;
       } catch (Throwable t) {
          overlayFailed = true;

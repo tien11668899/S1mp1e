@@ -1,5 +1,6 @@
 package com.seagull.liquidglass.client.render;
 
+import com.seagull.liquidglass.client.animation.Ios;
 import net.minecraft.world.scores.Objective;
 
 /**
@@ -33,9 +34,8 @@ public final class ScoreboardFade {
          out = !present;
          prevPresent = present;
       }
-      float dur = out ? OUT_S : IN_S;
-      float t = (now - legNs) / 1.0e9F / dur;
-      t = t < 0F ? 0F : (t > 1F ? 1F : t);
+      // iOS content blur-in (1.0 / 0.3) / blur-out (0.8 / 0.45) springs
+      float t = Ios.progress(out ? Ios.BLUR_OUT : Ios.BLUR_IN, (now - legNs) / 1.0e9F);
       alpha = legFrom + ((out ? 0F : 1F) - legFrom) * t;
       if (present) return real;
       return alpha > 0.004F ? last : null;   // keep drawing the cached objective through the fade-out

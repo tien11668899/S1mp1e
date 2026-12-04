@@ -46,9 +46,9 @@ public final class HudGlass {
         if (GlassPipeline.ensureReady() && GlassPipeline.usable()) {
             int ab = Math.round(a * 255f) & 0xFF;
             GuiRenderState rs = ((GuiGraphicsExtractorAccessor) g).liquidglass$guiRenderState();
-            TextureSetup ts = TextureSetup.singleTexture(GlassPipeline.backdropView(), GlassPipeline.sampler());
+            TextureSetup ts = com.seagull.liquidglass.client.render.IosMaterial.ULTRA_THIN_DARK.textureSetup();
             rs.addGuiElement(new GlassRectRenderState(GlassPipeline.glass(), ts, g.pose(),
-                    x0, y0, x1, y1, PAD, PANEL_KNOBS | ab, null));
+                    x0, y0, x1, y1, PAD, com.seagull.liquidglass.client.render.IosMaterial.ULTRA_THIN_DARK.apply(PANEL_KNOBS | ab), null));
         } else {
             int fa = Math.max(0, Math.min(255, Math.round(a * 0x88)));
             GlassPainter.capsule(g, x0, y0, x1 - x0, y1 - y0, 3f, (fa << 24) | 0x101014);
@@ -68,9 +68,9 @@ public final class HudGlass {
             int ab = Math.round(a * 255f) & 0xFF;
             int knobs = com.seagull.liquidglass.client.render.GlassCorners.withHotbarCorner(PANEL_KNOBS, x1 - x0, y1 - y0);
             GuiRenderState rs = ((GuiGraphicsExtractorAccessor) g).liquidglass$guiRenderState();
-            TextureSetup ts = TextureSetup.singleTexture(GlassPipeline.backdropView(), GlassPipeline.sampler());
+            TextureSetup ts = com.seagull.liquidglass.client.render.IosMaterial.ULTRA_THIN_DARK.textureSetup();
             rs.addGuiElement(new GlassRectRenderState(GlassPipeline.glass(), ts, g.pose(),
-                    x0, y0, x1, y1, PAD, (knobs & 0xFFFFFF00) | ab, null));
+                    x0, y0, x1, y1, PAD, com.seagull.liquidglass.client.render.IosMaterial.ULTRA_THIN_DARK.apply((knobs & 0xFFFFFF00) | ab), null));
         } else {
             int fa = Math.max(0, Math.min(255, Math.round(a * 0x88)));
             GlassPainter.capsule(g, x0, y0, x1 - x0, y1 - y0, 3f, (fa << 24) | 0x101014);

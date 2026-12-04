@@ -45,7 +45,14 @@ public final class Lang {
         MODULE.put("ToggleSprint", "自動疾跑／潛行");
         MODULE.put("Freelook", "自由視角");
         MODULE.put("Minimap", "玻璃小地圖");
+        MODULE.put("MotionBlur", "動態模糊");
+        MODULE.put("ImeFix", "輸入法修正");
+        MODULE.put("TntCountdown", "TNT 倒數");
+        MODULE.put("Cooldowns", "物品冷卻環");
+        MODULE.put("GlassCape", "液態玻璃披風");
+        MODULE.put("TargetCard", "準星目標資訊卡");
         MODULE.put("DragonWings", "末影龍翅膀");
+        MODULE.put("RealShaders", "寫實光影");
 
         SETTING.put("X", "X 位置");
         SETTING.put("Y", "Y 位置");
@@ -127,6 +134,11 @@ public final class Lang {
         SETTING.put("Return speed", "轉回速度");
         // Minimap ("Shape", "Size", "Zoom", "X", "Y" are shared with other modules above)
         SETTING.put("Orientation", "朝向");
+        SETTING.put("Map view", "顯示方式");
+        SETTING.put("World map view", "全螢幕地圖顯示方式");
+        MODE.put("3D", "立體 3D");
+        MODE.put("2D", "平面 2D");
+        SETTING.put("Tilt", "立體傾斜角度");
         SETTING.put("Map style", "地圖風格");
         MODE.put("Apple", "Apple 地圖");
         MODE.put("Classic", "原版地圖");
@@ -136,8 +148,57 @@ public final class Lang {
         SETTING.put("Player names", "顯示玩家名稱");
         SETTING.put("Tab radar", "按住 Tab 顯示生物與掉落物（僅自己的世界）");
         SETTING.put("Fullscreen key", "全螢幕地圖按鍵");
+        SETTING.put("Show coordinates", "小地圖下方顯示座標");
+        SETTING.put("Show biome", "小地圖下方顯示生態域");
+        SETTING.put("Show facing", "小地圖下方顯示面向");
+        SETTING.put("Cardinal letters", "外框標示東西南北");
+        SETTING.put("Chunk grid", "區塊格線");
+        SETTING.put("Zoom in key", "放大小地圖按鍵");
+        SETTING.put("Zoom out key", "縮小小地圖按鍵");
+        SETTING.put("Enlarge key", "按住放大到畫面中間的按鍵");
+        SETTING.put("Chunk grid key", "區塊格線按鍵");
+        SETTING.put("Waypoints on map", "地圖上顯示路徑點");
+        SETTING.put("In-world waypoints", "遊戲畫面中顯示路徑點");
+        SETTING.put("New waypoint key", "新增路徑點按鍵");
+        SETTING.put("Temporary waypoint key", "快速臨時點按鍵");
+        SETTING.put("Waypoints key", "路徑點選單按鍵");
         // DragonWings
         SETTING.put("Wing size", "翅膀大小");
+        // MotionBlur
+        SETTING.put("Blur strength", "模糊強度");
+        SETTING.put("Render scale", "內部解析度");
+        SETTING.put("Occlusion culling", "遮擋剔除");
+        SETTING.put("Far terrain", "遠景地形");
+        SETTING.put("Far distance", "遠景距離");
+        SETTING.put("Real terrain distance", "真實地形距離");
+        SETTING.put("LOD distance", "遠景簡化距離");
+        SETTING.put("Water reflections", "水面反射");
+        SETTING.put("Ambient occlusion", "環境光遮蔽");
+        SETTING.put("Bloom", "泛光");
+        SETTING.put("Night brightness", "夜晚亮度");
+        SETTING.put("Star brightness", "星星亮度");
+        SETTING.put("Moon size", "月亮大小");
+        SETTING.put("Sky object", "夜空天體");
+        MODE.put("No sky object", "只有月亮");
+        MODE.put("Ringed planet", "帶環的行星");
+        MODE.put("Black hole", "黑洞（同末地）");
+        MODE.put("Red supergiant", "紅超巨星");
+        MODE.put("Blue giant", "藍巨星");
+        SETTING.put("Adaptive shading", "自適應著色率（目標幀率）");
+        // ImeFix
+        SETTING.put("Command English", "指令自動切英文");
+        // TntCountdown
+        SETTING.put("Warn colour", "警示顏色");
+        SETTING.put("Pulse", "脈動");
+        // GlassCape
+        SETTING.put("Tint", "色調");
+        SETTING.put("Refraction", "折射強度");
+        SETTING.put("Length", "長度");
+        // TargetCard
+        SETTING.put("Show tool", "顯示工具");
+        SETTING.put("Show growth", "顯示成熟度");
+        SETTING.put("Show health", "顯示血量");
+        SETTING.put("Player health", "其他玩家血量");
         // LowFire
         SETTING.put("Fire lower", "下降高度");
         SETTING.put("Fire opacity", "火焰不透明度");
@@ -184,9 +245,13 @@ public final class Lang {
         MODE.put("Rounded square", "圓角正方形");
         MODE.put("Follow facing", "跟著朝向轉");
         MODE.put("North up", "北方朝上");
+        MODE.put("Closest", "最近");
+        MODE.put("Closer", "較近");
         MODE.put("Close", "近");
         MODE.put("Medium", "中");
         MODE.put("Far", "遠");
+        MODE.put("Farther", "較遠");
+        MODE.put("Farthest", "最遠");
         MODULE.put("CS2Knife", "CS2 刀");
         SETTING.put("Skin", "刀皮");
         SETTING.put("Wear", "磨損");

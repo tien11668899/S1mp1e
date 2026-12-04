@@ -1,5 +1,6 @@
 package com.seagull.liquidglass.client.render;
 
+import com.seagull.liquidglass.client.animation.Ios;
 import java.util.List;
 import java.util.WeakHashMap;
 
@@ -32,7 +33,7 @@ public final class RecipeCascade {
       if (b == null) return 1F;
       float t = (net.minecraft.util.Util.getNanos() - b) / 1.0e9F * timeScale;
       if (t < 0F) return -1F;
-      float p = 1F - (1F + W * t) * (float) Math.exp(-W * t);
+      float p = Ios.step(Ios.BLUR_IN, t);
       if (p >= 0.998F) { BORN.remove(button); return 1F; }
       return p;
    }

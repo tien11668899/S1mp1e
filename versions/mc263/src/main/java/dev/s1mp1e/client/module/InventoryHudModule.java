@@ -71,7 +71,7 @@ public final class InventoryHudModule extends Module implements HudBounds, HudRe
         if (mc.player == null) return;                 // F1 handled by HudDriverMixin
         int k = key.intValue;
         // Peek while the key is held (never over a real screen). Holding / releasing fades + grows the panel in and
-        // out instead of popping it; item icons can't take an alpha, so they ride the scale.
+        // out instead of popping it; the item icons fade with it (GuiItemAlphaMixin).
         boolean held = k > 0 && mc.gui.screen() == null && InputConstants.isKeyDown(k);
         float kv = HudFade.visibility(PEEK, held);
         if (mc.gui.screen() != null || kv <= 0.004f) return;   // real inventory / a screen is open -> don't double up
@@ -96,6 +96,9 @@ public final class InventoryHudModule extends Module implements HudBounds, HudRe
             if (bg.boolValue) HudGlass.glassBox(g, x0, y0, x0 + pw, y0 + ph, 0.9f);
 
             g.pose().pushMatrix();
+            // the items fade with the panel (GuiItemAlphaMixin carries the alpha to the item atlas blit; the count and
+            // durability bar are text / fills and take it directly)
+            dev.s1mp1e.client.gui.GuiAlpha.push(HudFade.alpha);
             try {
                 g.pose().translate(x0, y0);
                 g.pose().scale(sc, sc);
@@ -109,6 +112,7 @@ public final class InventoryHudModule extends Module implements HudBounds, HudRe
                     g.itemDecorations(c.font(), st, ix, iy);
                 }
             } finally {
+                dev.s1mp1e.client.gui.GuiAlpha.pop();
                 g.pose().popMatrix();
             }
         } finally {

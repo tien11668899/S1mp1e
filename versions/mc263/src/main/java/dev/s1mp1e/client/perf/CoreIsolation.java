@@ -50,7 +50,7 @@ public final class CoreIsolation {
             if (cores < 4 || reserved == 0L || others == 0L) return;
             int renderTid = Kernel32.INSTANCE.GetCurrentThreadId();
             K32.I.SetThreadAffinityMask(Kernel32.INSTANCE.GetCurrentThread(), reserved);
-            System.out.printf("[S1mp1e] render thread on its own core (mask %x), %d other cores for the rest%n", reserved, cores - 1);
+            System.out.println(String.format("[S1mp1e] render thread on its own core (mask %x), %d other cores for the rest", reserved, cores - 1));
             final long othersMask = others;
             Thread t = new Thread(() -> {
                 int pid = Kernel32.INSTANCE.GetCurrentProcessId();

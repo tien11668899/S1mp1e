@@ -1,5 +1,6 @@
 package com.seagull.liquidglass.client.render;
 
+import com.seagull.liquidglass.client.animation.Ios;
 import com.mojang.blaze3d.pipeline.RenderTarget;
 import dev.s1mp1e.client.gui.ScreenOpenFade;
 import net.minecraft.client.Minecraft;
@@ -30,7 +31,8 @@ public final class ScreenTransition {
    private ScreenTransition() {}
 
    /** Dissolve length. */
-   public static final float DURATION_S = 0.22F;
+   /** How long the cross-dissolve lasts: until the iOS blur-out spring is within one alpha step of done. */
+   public static final float DURATION_S = Ios.settleTime(Ios.BLUR_OUT, 0.004F);
 
    private static long startNs;
    private static boolean active;
@@ -50,8 +52,38 @@ public final class ScreenTransition {
       // VERTEX shader liquidglass:core/glass") -> every glass pipeline fails for the session. The first glass widget
       // drawn after the load initialises them as before. (The snapshot texture is created by the grab itself.)
       if (!GlassPipeline.usable() || GlassPipeline.fade() == null) return;
+      if (dev.s1mp1e.client.perf.DirectPresent.flipped()) {
+         // S1mp1e perf.DirectPresent: the last frame went straight into the swapchain image, main holds no copy of it. Grab the
+         // next frame's world instead, at the start of its GUI (that frame is classic: the new screen is up)
+         pendingGrab = true;
+         active = false;
+         ScreenOpenFade.holdUntil(net.minecraft.util.Util.getNanos() + (long) (DURATION_S * 1.0e9F));
+         return;
+      }
       GlassPipeline.grabSnapshot();
       if (!GlassPipeline.fadeUsable()) return;
+      RenderTarget main = Minecraft.getInstance().gameRenderer.mainRenderTarget();
+      snapW = main.width;
+      snapH = main.height;
+      startNs = net.minecraft.util.Util.getNanos();
+      active = true;
+      ScreenOpenFade.holdUntil(startNs + (long) (DURATION_S * 1.0e9F));
+   }
+
+   private static boolean pendingGrab;
+
+   /** The snapshot {@link #onSetScreen} could not take: this frame's world, before any GUI is drawn. */
+   private static void takePendingGrab() {
+      pendingGrab = false;
+      if (dev.s1mp1e.client.perf.DirectPresent.flipped() || Minecraft.getInstance().gui.overlay() != null) {
+         ScreenOpenFade.holdUntil(0L);
+         return;
+      }
+      GlassPipeline.grabSnapshot();
+      if (!GlassPipeline.fadeUsable()) {
+         ScreenOpenFade.holdUntil(0L);
+         return;
+      }
       RenderTarget main = Minecraft.getInstance().gameRenderer.mainRenderTarget();
       snapW = main.width;
       snapH = main.height;
@@ -93,15 +125,17 @@ public final class ScreenTransition {
     * stratum so it lies over everything drawn this frame (tooltips included).
     */
    public static void appendOverlay(GuiRenderState renderState) {
+      if (pendingGrab) takePendingGrab();
       if (!active) return;
-      float t = (net.minecraft.util.Util.getNanos() - startNs) / 1.0e9F / DURATION_S;
+      // the outgoing screen fades on iOS's content blur-out spring (0.8 / 0.45)
+      float t = Ios.progress(Ios.BLUR_OUT, (net.minecraft.util.Util.getNanos() - startNs) / 1.0e9F);
       RenderTarget main = Minecraft.getInstance().gameRenderer.mainRenderTarget();
       if (t >= 1F || main.width != snapW || main.height != snapH || !GlassPipeline.fadeUsable()
             || Minecraft.getInstance().gui.overlay() != null) {   // a reload started: never draw glass_fade under it
          end();
          return;
       }
-      float s = t <= 0F ? 0F : t * t * (3F - 2F * t);   // smoothstep
+      float s = t;
       int alpha = Math.round((1F - s) * 255F) & 0xFF;
       if (alpha <= 1) return;
       var window = Minecraft.getInstance().getWindow();

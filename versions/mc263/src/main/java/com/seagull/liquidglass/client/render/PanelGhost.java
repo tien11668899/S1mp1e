@@ -1,5 +1,6 @@
 package com.seagull.liquidglass.client.render;
 
+import com.seagull.liquidglass.client.animation.Ios;
 import com.seagull.liquidglass.client.animation.Fade;
 import java.util.ArrayList;
 import java.util.List;
@@ -8,7 +9,7 @@ public final class PanelGhost {
    public static final float FADE_MS = 150.0F;
    private static final ArrayList<int[]> pending = new ArrayList<>();
    private static final ArrayList<int[]> active = new ArrayList<>();
-   private static final Fade fade = new Fade(0.0F, 150.0F);
+   private static final Fade fade = new Fade(0.0F, Ios.BLUR_OUT);
 
    private PanelGhost() {
    }

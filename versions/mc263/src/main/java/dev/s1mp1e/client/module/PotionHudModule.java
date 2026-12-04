@@ -75,6 +75,7 @@ public final class PotionHudModule extends Module implements HudBounds, HudRende
         final Holder<MobEffect> type;
         TextureAtlasSprite sprite;
         float y;
+        float vy;                                  // glide velocity (iOS default spring)
         /** Last seen remaining duration (ticks) / infinite flag, so a fading-out row keeps its label. */
         int dur;
         boolean inf;
@@ -122,7 +123,7 @@ public final class PotionHudModule extends Module implements HudBounds, HudRende
                 r.y = slot;
                 rows.put(type, r);
             } else {
-                r.y += (slot - r.y) * glide;
+                { float[] xv = com.seagull.liquidglass.client.animation.Ios.follow(r.y, r.vy, slot, com.seagull.liquidglass.client.animation.Ios.DEFAULT, dt); r.y = xv[0]; r.vy = xv[1]; }   // iOS default spring (1.0 / 0.5)
             }
             r.sprite = mc.getAtlasManager().getAtlasOrThrow(AtlasIds.GUI).getSprite(Hud.getMobEffectSprite(type));
             r.inf = inst.isInfiniteDuration();

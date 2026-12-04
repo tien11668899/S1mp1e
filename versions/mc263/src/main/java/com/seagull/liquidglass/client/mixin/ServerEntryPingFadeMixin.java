@@ -1,5 +1,6 @@
 package com.seagull.liquidglass.client.mixin;
 
+import com.seagull.liquidglass.client.animation.Ios;
 import com.llamalad7.mixinextras.injector.wrapoperation.Operation;
 import com.llamalad7.mixinextras.injector.wrapoperation.WrapOperation;
 import com.mojang.renderpearl.api.pipeline.RenderPipeline;
@@ -51,7 +52,7 @@ public abstract class ServerEntryPingFadeMixin {
    private float lg$p() {
       if (lg$resultNs == 0L) return 1F;
       float t = (net.minecraft.util.Util.getNanos() - lg$resultNs) / 1.0e9F;
-      float p = 1F - (1F + LG_W * t) * (float) Math.exp(-LG_W * t);
+      float p = Ios.step(Ios.BLUR_IN, t);
       if (p >= 0.998F) { lg$resultNs = 0L; return 1F; }
       return p;
    }

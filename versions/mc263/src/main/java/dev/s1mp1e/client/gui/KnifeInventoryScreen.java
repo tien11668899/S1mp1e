@@ -1,5 +1,6 @@
 package dev.s1mp1e.client.gui;
 
+import com.seagull.liquidglass.client.animation.Ios;
 import com.google.gson.JsonArray;
 import com.google.gson.JsonElement;
 import com.google.gson.JsonObject;
@@ -59,14 +60,16 @@ public final class KnifeInventoryScreen extends Screen {
     private boolean gloveTab;
 
     // ---- motion state ----
-    private final Fade openFade = new Fade(0f, 150f);
-    private final Fade pageFade = new Fade(1f, 130f);     // whole tab content, on a tab switch
-    private final Fade gridFade = new Fade(1f, 120f);     // grid only, on a knife / glove change
-    private final Fade subFade = new Fade(1f, 140f), tierFade = new Fade(1f, 120f);
+    private final Fade openFade = new Fade(0f, Ios.BLUR_IN);
+    private final Fade pageFade = new Fade(1f, Ios.BLUR_IN);     // whole tab content, on a tab switch
+    private final Fade gridFade = new Fade(1f, Ios.BLUR_IN);     // grid only, on a knife / glove change
+    private final Fade subFade = new Fade(1f, Ios.BLUR_IN), tierFade = new Fade(1f, Ios.BLUR_IN);
     private final Anim tabSlide = new Anim(0f), listSlide = new Anim(0f), ringCol = new Anim(0f), ringRow = new Anim(0f);
     private final Motion.Clock clock = new Motion.Clock();
     private final Map<Integer, Motion.Spring> hover = new HashMap<>();
-    private final Motion.Spring press = new Motion.Spring(0.12f, 0f);
+    /** iOS flex interaction for a tile of this size (between the small 44 pt and large 160 pt variants). */
+    private static final Ios.Flex TILE_FLEX = Ios.Flex.forSize(TILE_H * Ios.PT_PER_GUI_PX);
+    private final Motion.Spring press = new Motion.Spring(TILE_FLEX.tracking, 0f);
     private int pressedTile = -1;
     private boolean closing, gridSwapPending;
     private int pendingTab = -1;
@@ -95,8 +98,8 @@ public final class KnifeInventoryScreen extends Screen {
     // ---- DevShot hooks: the same paths a click takes ----
     public void testTab(int i) { int cur = gloveTab ? 1 : 0; if (i != cur) { tabSlide.to(i); pendingTab = i; pageFade.to(0f); } }
     public void testLeft(String id) { selectLeft(id); }
-    public void testGrid(int i) { if (i < grid.size()) { pressedTile = i; press.tune(0.12f, 0f).retarget(1f); selectGrid(grid.get(i)); } }
-    public void testRelease() { press.tune(0.30f, 0f).retarget(0f); }
+    public void testGrid(int i) { if (i < grid.size()) { pressedTile = i; press.ios(TILE_FLEX.tracking).retarget(1f); selectGrid(grid.get(i)); } }
+    public void testRelease() { press.ios(TILE_FLEX.scale).retarget(0f); }
     private static final boolean LOG = System.getenv("S1MP1E_LOCKER_LOG") != null;
 
     @Override
@@ -360,7 +363,7 @@ public final class KnifeInventoryScreen extends Screen {
         float a = Math.max(0.001f, openFade.value());
         float pa = a * pageFade.value();
         float ga = pa * gridFade.value();
-        float k = 1f - (float) Math.exp(-dt / 0.07f);
+        float k = 1f - (float) Math.exp(-dt / Ios.decelerationTau(Ios.DECELERATION_FAST));   // iOS scroll deceleration (fast)
         listScroll += (listScrollTarget - listScroll) * k;
         gridScroll += (gridScrollTarget - gridScroll) * k;
 
@@ -421,18 +424,18 @@ public final class KnifeInventoryScreen extends Screen {
         }
         for (int i = 0; i < grid.size(); i++) {
             String f = grid.get(i);
-            float e = easeOut(Motion.clamp01((appearMs - i * STAGGER_MS) / APPEAR_MS));
+            float e = Ios.progress(Ios.BLUR_IN, (appearMs - i * STAGGER_MS) / 1000f);   // iOS blur-in spring, staggered
             float x0 = gridX0 + (i % cols) * (tw + TILE_GAP), y0 = gridY0 + (i / cols) * (TILE_H + TILE_GAP) - gridScroll + (1f - e) * APPEAR_LIFT;
             if (y0 > gridY1 || y0 + TILE_H < gridY0) continue;
             float ta = ga * e;
             boolean sel = f.equals(selG);
             boolean hot = GlassWidgets.inside(mouseX, mouseY, x0, y0, x0 + tw, y0 + TILE_H) && mouseY >= gridY0 && mouseY <= gridY1;
-            Motion.Spring hs = hover.computeIfAbsent(i, x -> new Motion.Spring(Motion.HOVER_S, 0f));
+            Motion.Spring hs = hover.computeIfAbsent(i, x -> new Motion.Spring(Ios.DEFAULT, 0F));
             hs.retarget(hot ? 1f : 0f);
             hs.update(dt);
             float hv = Motion.clamp01(hs.x);
-            float pr = i == pressedTile ? Motion.clamp01(press.x) : 0f;
-            float inset = pr * 0.025f * tw;                 // press dips the tile ~5%
+            float pr = i == pressedTile ? press.x : 0f;      // unclamped: the iOS release spring undershoots (jelly)
+            float inset = -pr * (TILE_FLEX.liftScale() - 1f) * 0.5f * tw;   // iOS flex: a press LIFTS the tile (grows by liftScalePoints)
             float bx0 = x0 + inset, by0 = y0 + inset * TILE_H / tw, bx1 = x0 + tw - inset, by1 = y0 + TILE_H - inset * TILE_H / tw;
             GlassWidgets.capsule(g, bx0, by0, bx1, by1, 0.25f, (sel ? 0.75f : 0.25f) + 0.25f * hv, ta, true);
             int[] sw = gridSwatch(f);
@@ -579,7 +582,7 @@ public final class KnifeInventoryScreen extends Screen {
                     float x0 = gridX0 + (i % cols) * (tw + TILE_GAP), y0 = gridY0 + (i / cols) * (TILE_H + TILE_GAP) - gridScroll;
                     if (mx >= x0 && mx <= x0 + tw && my >= y0 && my <= y0 + TILE_H) {
                         pressedTile = i;
-                        press.tune(0.12f, 0f).retarget(1f);
+                        press.ios(TILE_FLEX.tracking).retarget(1f);
                         selectGrid(grid.get(i));
                         return true;
                     }
@@ -606,7 +609,7 @@ public final class KnifeInventoryScreen extends Screen {
 
     @Override
     public boolean mouseReleased(MouseButtonEvent event) {
-        if (pressedTile >= 0) { press.tune(0.30f, 0f).retarget(0f); }
+        if (pressedTile >= 0) { press.ios(TILE_FLEX.scale).retarget(0f); }
         if (allArmsToggle != null && allArmsToggle.captures()) { allArmsToggle.mouseReleased(); S1mp1eConfig.save(); return true; }
         if (seedSlider != null && seedSlider.captures()) {
             seedSlider.mouseReleased(dev.s1mp1e.client.KeyCodes.legacyButton(event.button()));

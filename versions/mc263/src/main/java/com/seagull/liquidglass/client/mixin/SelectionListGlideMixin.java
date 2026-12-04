@@ -1,5 +1,6 @@
 package com.seagull.liquidglass.client.mixin;
 
+import com.seagull.liquidglass.client.animation.Ios;
 import dev.s1mp1e.client.gui.GuiAlpha;
 import dev.s1mp1e.client.gui.SmoothScrollHost;
 import java.util.IdentityHashMap;
@@ -74,6 +75,7 @@ public abstract class SelectionListGlideMixin {
    @Unique private boolean lg$pushed;
 
    @Unique private float lg$selY = Float.NaN;      // eased box top, content coordinates
+   @Unique private float lg$selV;                  // its velocity (iOS spring)
    @Unique private Object lg$selEntry;
    @Unique private long lg$selNs;
 
@@ -87,10 +89,14 @@ public abstract class SelectionListGlideMixin {
       long now = net.minecraft.util.Util.getNanos();
       if (Float.isNaN(lg$selY) || lg$selEntry == null) {
          lg$selY = target;                                  // first selection: appear in place
+         lg$selV = 0F;
       } else {
          float dt = lg$selNs == 0L ? 1F / 60F : Math.min(0.05F, (now - lg$selNs) / 1.0e9F);
-         lg$selY += (target - lg$selY) * (1F - (float) Math.exp(-dt / LG_TAU));
-         if (Math.abs(target - lg$selY) < 0.1F) lg$selY = target;
+         // iOS selection spring (tab bar 0.9 / 0.4): continues with its velocity when the selection moves again
+         float[] xv = Ios.follow(lg$selY, lg$selV, target, Ios.TAB_SELECT, dt);
+         lg$selY = xv[0];
+         lg$selV = xv[1];
+         if (Math.abs(target - lg$selY) < 0.1F && Math.abs(lg$selV) < 2F) { lg$selY = target; lg$selV = 0F; }
       }
       lg$selNs = now;
       lg$selEntry = sel;
@@ -134,7 +140,7 @@ public abstract class SelectionListGlideMixin {
       Long born = lg$born.get(entry);
       if (born == null || born == Long.MIN_VALUE) return;
       float t = (net.minecraft.util.Util.getNanos() - born) / 1.0e9F;
-      float p = t <= 0F ? 0F : 1F - (1F + LG_ENTER_W * t) * (float) Math.exp(-LG_ENTER_W * t);
+      float p = t <= 0F ? 0F : Ios.step(Ios.BLUR_IN, t);
       if (p >= 0.998F) { lg$born.put(entry, Long.MIN_VALUE); return; }
       float inv = 1F - p;
       GuiAlpha.push(1F - inv * inv);

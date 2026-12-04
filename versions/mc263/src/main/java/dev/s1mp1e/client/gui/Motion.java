@@ -16,22 +16,22 @@ package dev.s1mp1e.client.gui;
 public final class Motion {
     private Motion() {}
 
-    /** Grab: white pill → glass lens. The recording snaps in 50–80 ms. */
-    public static final float MORPH_IN_S  = 0.13f;
-    /** Release: glass lens → white pill. The recording collapses monotonically over ~250–270 ms. */
-    public static final float MORPH_OUT_S = 0.28f;
+    /** Grab: white pill -> glass lens. iOS 26 _UILiquidLensView liftSpring (small): damping 0.625, response 0.27. */
+    public static final float MORPH_IN_S  = 0.27f;
+    /** Release: glass lens -> white pill. iOS unLiftSpring: damping 0.7, response 0.5. */
+    public static final float MORPH_OUT_S = 0.50f;
     /** Thumb settling onto its value after release (UIKit's default spring: 0.5 s, damping 1). */
     public static final float SETTLE_S    = 0.50f;
-    /** Thumb catching up after a jump (track click, arrow-key step, typed value). */
-    public static final float JUMP_S      = 0.24f;
-    /** Switch knob travel (flip tempo from the recordings, critically damped). */
+    /** Thumb catching up after a jump (track click, arrow-key step, typed value): DesignLibrary's 0.25 s spring. */
+    public static final float JUMP_S      = 0.25f;
+    /** Switch knob travel: DesignLibrary.Switch spring, response 0.3, damping 1 (= the recordings' flip tempo). */
     public static final float TRAVEL_S    = 0.30f;
-    /** Hover highlight ease. */
-    public static final float HOVER_S     = 0.22f;
+    /** Hover highlight: UIKit's default spring (iPhone has no hover). */
+    public static final float HOVER_S     = 0.50f;
 
-    /** Presses shorter than this count as a tap; the lens then lingers for {@link #TAP_HOLD_S} before re-forming. */
+    /** iOS lensHangTime: the lens stays lifted 0.22 s after the touch ends. */
     public static final float TAP_S      = 0.15f;
-    public static final float TAP_HOLD_S = 0.20f;
+    public static final float TAP_HOLD_S = 0.22f;
 
     /**
      * UIScrollView's rubber band: how far (px) to draw something dragged {@code overshootPx} past its end.
@@ -58,16 +58,16 @@ public final class Motion {
      */
     public static float stretchTarget(float speedPx, float pillWidthPx) {
         float s = pillWidthPx <= 0f ? 0f : speedPx / pillWidthPx;
-        return 1f + 0.18f * (1f - (float) Math.exp(-s / 6.3f));
+        return 1f + (com.seagull.liquidglass.client.animation.Ios.FLEX_MAX_SCALE - 1f) * (1f - (float) Math.exp(-s / 6.3f));   // iOS flex: 0.9 .. 1.1
     }
 
     /** Lens at full morph for stretch {@code lambda}: {@code out} = {width scale, height scale, corner fraction of the
      *  half-height}. The corners relax to a full capsule as the stretch saturates, as they do in the recording. */
     public static void lensShape(float lambda, float[] out) {
-        float l = Math.max(0.85f, Math.min(1.30f, lambda));
+        float l = Math.max(com.seagull.liquidglass.client.animation.Ios.FLEX_MIN_SCALE, Math.min(com.seagull.liquidglass.client.animation.Ios.FLEX_MAX_SCALE, lambda));
         out[0] = LENS_W * l;
         out[1] = LENS_H / l;
-        out[2] = Math.min(1f, LENS_CORNER + (1f - LENS_CORNER) * clamp01((l - 1f) / 0.18f));
+        out[2] = Math.min(1f, LENS_CORNER + (1f - LENS_CORNER) * clamp01((l - 1f) / (com.seagull.liquidglass.client.animation.Ios.FLEX_MAX_SCALE - 1f)));
     }
 
     /** Exponential smoothing factor for a time constant. */
@@ -78,13 +78,16 @@ public final class Motion {
     public static float clamp01(float v) { return v < 0f ? 0f : (v > 1f ? 1f : v); }
 
     /** Per-widget frame clock: seconds since the previous tick (1/60 on the first), clamped to 50 ms. */
+    /** Dev only (DevShot): slows every GUI motion clock down so frame-by-frame captures can follow a 0.3 s spring. */
+    public static float devTimeScale = 1f;
+
     public static final class Clock {
         private long last;
         public float tick() {
             long now = net.minecraft.util.Util.getNanos();
             float dt = last == 0L ? 1f / 60f : (now - last) / 1.0e9f;
             last = now;
-            return dt < 0f ? 0f : Math.min(dt, 0.05f);
+            return dt < 0f ? 0f : Math.min(dt, 0.05f) * devTimeScale;
         }
     }
 
@@ -96,6 +99,17 @@ public final class Motion {
         public Spring(float durationS, float initial) {
             tune(durationS, 0f);
             snap(initial);
+        }
+
+        /** An iOS spring (damping ratio + response, see {@link com.seagull.liquidglass.client.animation.Ios}). */
+        public Spring(com.seagull.liquidglass.client.animation.Ios.Spec spec, float initial) {
+            ios(spec);
+            snap(initial);
+        }
+
+        /** Re-tunes to an iOS spring, keeping the position and velocity. */
+        public Spring ios(com.seagull.liquidglass.client.animation.Ios.Spec spec) {
+            return tune(spec.response, spec.bounce());
         }
 
         /** Re-tunes stiffness/damping and keeps the position and velocity. */

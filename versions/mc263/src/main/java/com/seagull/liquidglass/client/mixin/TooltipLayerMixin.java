@@ -22,9 +22,32 @@ public abstract class TooltipLayerMixin {
       TooltipLayer.begin(g);
    }
 
+   /** 文字、圖示是否被平移了（要在 RETURN 還原）。只在算繪執行緒上用。 */
+   private static boolean lg$shifted;
+
+   /**
+    * 玻璃卡片畫完（TooltipGlass 在這裡更新彈簧）之後：把接下來畫的說明文字、圖示平移到卡片現在的位置——文字和底板同一個延遲，
+    * 一起滑動，不會一個先到、一個慢慢跟上。
+    */
+   @Inject(method = "tooltip", at = @At(value = "INVOKE", shift = At.Shift.AFTER,
+         target = "Lnet/minecraft/client/gui/screens/inventory/tooltip/TooltipRenderUtil;extractTooltipBackground(Lnet/minecraft/client/gui/GuiGraphicsExtractor;IIIILnet/minecraft/resources/Identifier;)V"))
+   private void lg$tooltipFollowCard(CallbackInfo ci) {
+      float dx = TooltipGlass.cardOffsetX(), dy = TooltipGlass.cardOffsetY();
+      if (dx != 0.0F || dy != 0.0F) {
+         GuiGraphicsExtractor g = (GuiGraphicsExtractor)(Object)this;
+         g.pose().pushMatrix();
+         g.pose().translate(dx, dy);
+         lg$shifted = true;
+      }
+   }
+
    @Inject(method = "tooltip", at = @At("RETURN"))
    private void lg$tooltipEnd(CallbackInfo ci) {
       GuiGraphicsExtractor g = (GuiGraphicsExtractor)(Object)this;
+      if (lg$shifted) {
+         g.pose().popMatrix();
+         lg$shifted = false;
+      }
       TooltipLayer.end(g);
       GuiLayerProbe.tooltipEnd(((GuiGraphicsExtractorAccessor)g).liquidglass$guiRenderState());
    }

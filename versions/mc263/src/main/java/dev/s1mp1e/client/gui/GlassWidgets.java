@@ -4,6 +4,7 @@ import com.mojang.renderpearl.api.pipeline.RenderPipeline;
 import com.mojang.blaze3d.vertex.VertexConsumer;
 import com.seagull.liquidglass.client.mixin.GuiGraphicsExtractorAccessor;
 import com.seagull.liquidglass.client.render.GlassPipeline;
+import com.seagull.liquidglass.client.render.LiquidRenderState;
 import com.seagull.liquidglass.client.render.RoundRectRenderState;
 import net.minecraft.client.gui.GuiGraphicsExtractor;
 import net.minecraft.client.gui.navigation.ScreenRectangle;
@@ -79,8 +80,8 @@ public final class GlassWidgets {
             // A = frost (0 = strongest, ~4px; mc1211 used 0.5 ≈ 2px). The 26.2 backdrop is grabbed BEFORE the
             // menu blur, so the panel uses max frost to read like mc1211's glass over the blurred background.
             int knobs = (0x00 << 24) | (clampByte(0.19f) << 16) | (0xFF << 8) | clampByte(alpha);
-            TextureSetup ts = TextureSetup.singleTexture(GlassPipeline.backdropView(), GlassPipeline.sampler());
-            add(g, new QuadState(GlassPipeline.glass(), ts, g.pose(), x0, y0, x1, y1, 12f, knobs, scissor()));
+            TextureSetup ts = com.seagull.liquidglass.client.render.IosMaterial.THICK_DARK.textureSetup();   // iOS thick material: the full menu surface
+            add(g, new QuadState(GlassPipeline.glass(), ts, g.pose(), x0, y0, x1, y1, 12f, com.seagull.liquidglass.client.render.IosMaterial.THICK_DARK.apply(knobs), scissor()));
             // very light dark scrim (mc1211: alpha*0.16, radius tracks the GLASS body corner = min*0.0475)
             roundRect(g, x0, y0, x1, y1, minSide * 0.0475f, (clampByte(alpha * 0.16f) << 24) | 0x1C1C1E);
             return;
@@ -101,8 +102,8 @@ public final class GlassWidgets {
         float r = Math.min(radiusPx, minSide / 2f);
         if (GlassPipeline.ensureReady() && GlassPipeline.usable()) {
             int knobs = (0x00 << 24) | (clampByte(Math.min(1f, 4f * r / minSide)) << 16) | (0xFF << 8) | clampByte(alpha);
-            TextureSetup ts = TextureSetup.singleTexture(GlassPipeline.backdropView(), GlassPipeline.sampler());
-            add(g, new QuadState(GlassPipeline.glass(), ts, g.pose(), x0, y0, x1, y1, 12f, knobs, scissor()));
+            TextureSetup ts = com.seagull.liquidglass.client.render.IosMaterial.THICK_DARK.textureSetup();   // iOS thick material: the full menu surface
+            add(g, new QuadState(GlassPipeline.glass(), ts, g.pose(), x0, y0, x1, y1, 12f, com.seagull.liquidglass.client.render.IosMaterial.THICK_DARK.apply(knobs), scissor()));
             if (scrim > 0f) roundRect(g, x0, y0, x1, y1, r, (clampByte(alpha * scrim) << 24) | 0x1C1C1E);
             return;
         }
@@ -136,6 +137,15 @@ public final class GlassWidgets {
         if (GlassPipeline.ensureReady() && GlassPipeline.btnUsable()) {
             int col = ((enabled ? 255 : 102) << 24) | (clampByte(corner) << 16)
                     | (clampByte(1f - lift) << 8) | clampByte(alpha);
+            // iOS material under the control's rim / highlight: a selected (lifted) pill is the selected platter,
+            // anything else the toolbar-button glass (same corner knob: the capsule shader reads red as glass_btn does)
+            if (GlassPipeline.capsuleUsable()) {
+                com.seagull.liquidglass.client.render.IosMaterial m = lift >= 0.5f
+                        ? com.seagull.liquidglass.client.render.IosMaterial.CONTENT_GLASS
+                        : com.seagull.liquidglass.client.render.IosMaterial.TOOLBAR_BUTTON;
+                add(g, new QuadState(GlassPipeline.capsule(), m.textureSetup(), g.pose(), x0, y0, x1, y1, 10f,
+                        m.color((clampByte(corner) << 16) | 0xFF00 | clampByte(alpha)), scissor()));
+            }
             add(g, new QuadState(GlassPipeline.btn(), TextureSetup.noTexture(), g.pose(), x0, y0, x1, y1, 10f, col, scissor()));
         } else {
             int a = clampByte(alpha * (0.12f + 0.18f * lift));
@@ -152,6 +162,17 @@ public final class GlassWidgets {
         } else {
             roundRect(g, x0, y0, x1, y1, r, argb);
         }
+    }
+
+    /**
+     * The loading screens' liquid drop ({@link LiquidLoader}): two discs of radius {@code r}, {@code sep} either side of
+     * ({@code cx}, {@code cy}) along {@code angle}, joined by the shader's smooth-min neck, on a quad of half-size
+     * {@code half}. Nothing is drawn without the liquid pipeline: callers check {@link GlassPipeline#liquidUsable()}.
+     */
+    public static void liquid(GuiGraphicsExtractor g, float cx, float cy, float half, float angle, float sep, float r, int argb) {
+        if (half <= 0f || ((argb >>> 24) & 0xFF) == 0) return;
+        if (!(GlassPipeline.ensureReady() && GlassPipeline.liquidUsable())) return;
+        add(g, new LiquidRenderState(GlassPipeline.liquid(), g.pose(), cx, cy, half, angle, sep, r, argb, scissor()));
     }
 
     /**

@@ -100,12 +100,12 @@ public final class KeystrokesHudModule extends Module implements HudRenderer, Hu
         // pass 1: real refractive glass caps + press highlight, at each key's ABSOLUTE position.
         if (glass) {
             GuiRenderState rs = ((GuiGraphicsExtractorAccessor) g).liquidglass$guiRenderState();
-            TextureSetup ts = TextureSetup.singleTexture(GlassPipeline.backdropView(), GlassPipeline.sampler());
+            TextureSetup ts = com.seagull.liquidglass.client.render.IosMaterial.ULTRA_THIN_DARK.textureSetup();
             for (int i = 0; i < 8; i++) {
                 if (!visible(i)) continue;
                 int x = kx[i].intValue, y = ky[i].intValue, w = KW[i], h = KH[i];
                 rs.addGuiElement(new GlassRectRenderState(GlassPipeline.glass(), ts, g.pose(),
-                        x, y, x + w, y + h, CAP_PAD, CAP_KNOBS, null));
+                        x, y, x + w, y + h, CAP_PAD, com.seagull.liquidglass.client.render.IosMaterial.ULTRA_THIN_DARK.apply(CAP_KNOBS), null));
                 if (fade[i] > 0.02f) {
                     int ga = Math.round(fade[i] * 130f);
                     // Anti-aliased SDF rounded rect, exactly 1.21.1's GlassRenderer.roundRect(min(w,h)*0.42). The

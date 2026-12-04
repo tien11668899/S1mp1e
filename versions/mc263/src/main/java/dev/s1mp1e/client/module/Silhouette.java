@@ -86,14 +86,20 @@ public final class Silhouette {
         int cnt = pts.length / 2;
         if (cnt == 0) return;
         int keep = Math.round(Mth.clamp(ratio, 0f, 1f) * cnt);
+        // 所有點合成一個 GUI 元素（逐點 fill 的話，每一點都要和整個畫面的元素比重疊：見 PixelBatchRenderState）
+        dev.s1mp1e.client.gui.PixelBatchRenderState.Builder b = BATCH.reset();
         for (int i = 0; i < cnt; i++) {
             int ex = pts[i * 2], ey = pts[i * 2 + 1];
             float ripple = 0.55f + 0.45f * (float) Math.sin(Math.PI * 2 * ((float) i / cnt * 2f - time));
             int a = i < keep ? 255 : 55;
             int col = (a << 24) | scaleRgb(baseRgb, ripple);
-            g.fill(ix + ex, iy + ey, ix + ex + 1, iy + ey + 1, HudFade.argb(col));
+            b.add(ix + ex, iy + ey, ix + ex + 1, iy + ey + 1, HudFade.argb(col));
         }
+        b.submit(g);
     }
+
+    /** 渲染執行緒共用的色塊暫存區。 */
+    private static final dev.s1mp1e.client.gui.PixelBatchRenderState.Builder BATCH = new dev.s1mp1e.client.gui.PixelBatchRenderState.Builder();
 
     /**
      * Draw the icon's silhouette FILLED with {@code baseRgb} (the opaque mask dilated 1px outward), origin at
@@ -103,16 +109,23 @@ public final class Silhouette {
      * (drawn on top) covers the centre and leaves a clean, continuous colour border wherever the mask edge lands.
      */
     public static void fill(GuiGraphicsExtractor g, boolean[][] op, int ix, int iy, int baseRgb) {
-        int argb = 0xFF000000 | (baseRgb & 0xFFFFFF);
+        int argb = HudFade.argb(0xFF000000 | (baseRgb & 0xFFFFFF));
+        // 每一列連續的像素合成一段，整個剪影一個 GUI 元素（見 PixelBatchRenderState）
+        dev.s1mp1e.client.gui.PixelBatchRenderState.Builder b = BATCH.reset();
         for (int y = -1; y <= 16; y++) {
-            for (int x = -1; x <= 16; x++) {
-                if (op(op, x, y)
+            int runStart = Integer.MIN_VALUE;
+            for (int x = -1; x <= 17; x++) {
+                boolean on = x <= 16 && (op(op, x, y)
                         || op(op, x - 1, y) || op(op, x + 1, y) || op(op, x, y - 1) || op(op, x, y + 1)
-                        || op(op, x - 1, y - 1) || op(op, x + 1, y - 1) || op(op, x - 1, y + 1) || op(op, x + 1, y + 1)) {
-                    g.fill(ix + x, iy + y, ix + x + 1, iy + y + 1, HudFade.argb(argb));
+                        || op(op, x - 1, y - 1) || op(op, x + 1, y - 1) || op(op, x - 1, y + 1) || op(op, x + 1, y + 1));
+                if (on && runStart == Integer.MIN_VALUE) runStart = x;
+                else if (!on && runStart != Integer.MIN_VALUE) {
+                    b.add(ix + runStart, iy + y, ix + x, iy + y + 1, argb);
+                    runStart = Integer.MIN_VALUE;
                 }
             }
         }
+        b.submit(g);
     }
 
     private static boolean op(boolean[][] op, int x, int y) { return x >= 0 && x < 16 && y >= 0 && y < 16 && op[x][y]; }

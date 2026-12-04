@@ -1,73 +1,61 @@
 package dev.s1mp1e.client.gui.widget;
 
+import com.seagull.liquidglass.client.animation.Ios;
 import dev.s1mp1e.client.Module;
 import dev.s1mp1e.client.S1mp1eConfig;
 import dev.s1mp1e.client.Setting;
 import dev.s1mp1e.client.gui.GlassWidgets;
 import dev.s1mp1e.client.gui.Motion;
+import dev.s1mp1e.client.gui.ios.IosSpec;
 import dev.s1mp1e.client.hud.HudGlass;
 import net.minecraft.client.gui.GuiGraphicsExtractor;
 
 /**
- * Liquid Glass switch, matched to the iOS 26 reference recordings (液態玻璃切換 / 液態玻璃按鈕切換).
- *
- * <p>At rest the knob is a solid white lozenge. On toggle it turns into a clear glass LENS while it slides —
- * larger than the knob, the track colour visible (magnified) through it — and the track crossfades off ↔ on
- * underneath. Just before the knob arrives the lens shrinks back and frosts into the solid white knob. See
- * {@link GlassWidgets#knobLens} for how the lens is composed.
- *
- * <p>Two ways to use it, as on iOS: TAP anywhere on it to flip, or PRESS AND DRAG the knob across and let go —
- * the knob follows the pointer 1:1 (as the slider thumb does), and on release it settles to whichever side it
- * ended up nearest. Dragging the knob across and back before letting go leaves the switch unchanged, and so does
- * releasing away from the switch. While the finger is down but not moving the knob just swells slightly and stays
- * white; it only turns to glass once it actually moves, which is what the recording shows.
- *
- * <p>The throw is tiny (about 8 px on the config screen), so the tap/drag decision is made in POINTER pixels
- * ({@link #DRAG_SLOP_PX}), never as a fraction of the throw — otherwise a pixel of hand drift during a click
- * would count as a drag, commit back to the side it started on, and silently do nothing.
- *
- * <p>Motion ({@link Motion}): the knob travels on a critically damped 0.30 s spring; the lens forms on a 0.13 s
- * spring and re-forms on a 0.28 s one (the measured press / release asymmetry). Every spring runs on real frame
- * time and keeps its velocity when retargeted, so toggling again mid-flight turns the knob around smoothly with
- * the lens still up. A drag hands its own speed (per second, dropped when stale) to the settle, trimmed by
- * {@link Motion.Spring#settleMonotonic()} so the knob can never swing back past the side it committed to.
+ * The iOS 26 switch, built from UISwitch's own animation values read frame by frame in the user's iOS on 2026-11-28
+ * ({@link IosSpec}, SWITCH_*):
+ * <ul>
+ *   <li>Finger down: the white knob turns into the clear glass lens (37 x 24 -> 58 x 38.33) on the lift spring
+ *       kicked with 18 / s, so it balloons to about 60.6 x 40.1 and settles; the white fades as 1 - lift.</li>
+ *   <li>Finger up: the value flips and the knob travels on a critically damped 0.3 s spring; the track colour follows
+ *       on its own, slower spring (0.68 s to on, 0.4 s to off), and never changes during a drag. The lens returns to
+ *       the knob on the 0.70 / 0.485 spring at the finger up, but no sooner than 0.18 s after it went down.</li>
+ *   <li>Drag: the knob follows the pointer 1:1 as the lens; on release it settles to the nearer side.</li>
+ *   <li>The lens stretches along x with the knob's signed speed through a soft 0.2 / 0.5 spring (a few per cent).</li>
+ * </ul>
+ * The tap / drag decision is made in pointer pixels ({@link #DRAG_SLOP_PX}), never as a fraction of the tiny throw, so a
+ * pixel of hand drift during a click still flips the switch.
  */
 public final class ToggleWidget extends Widget {
     public interface BoolBind { boolean get(); void set(boolean v); }
-    private static final int OFF_TRACK = 0x78788A, ON_TRACK = 0x34C759;
-    private static final float REST_RATIO = 1.55f;  // rest knob w/h (measured iOS-26: a wide lozenge, 0.85× track tall)
-    // The lens is a symmetric BALLOON that OVERHANGS the track (measured from the reference clips): at peak it grows
-    // to 1.55× wide and 1.65× tall vs the rest knob → 2.05× track-height wide, 1.40× track-height tall (overhangs the
-    // track top & bottom), ratio ~1.47, corner easing from a capsule to ~0.90. Both axes grow, not width alone.
-    private static final float LENS_W_MUL = 1.55f, LENS_H_MUL = 1.65f, LENS_CORNER = 0.90f;
-    private static final float SWITCH_MORPH_IN = 0.085f;   // solid→glass SNAP (measured ~85 ms; slider keeps its own 0.13)
-    private static final float REFORM_AT  = 0.08f;  // travel left (fraction of the throw) when the lens starts re-forming
-    private static final float PRESS_GROW = 1.12f;  // finger down, not yet moving: the white knob swells a little
+    // dark-mode colours read 2026-11-15 from UISwitchModernVisualElement: track off (0.922, 0.922, 0.961) at 0.298, on (0.188, 0.82, 0.345)
+    private static final int OFF_TRACK = 0xEBEBF5, ON_TRACK = 0x30D158;
+    private static final float OFF_ALPHA = 0.298f;
     private static final float DRAG_SLOP_PX  = 4f;  // pointer travel before a press counts as a drag
     private static final float CANCEL_SLOP_PX = 4f; // release this far outside the switch cancels a tap
     private static final float VEL_MAX = 8f;        // release speed cap, in throws per second
     private final BoolBind bind;
-    private final Motion.Spring travel;             // 0 = off .. 1 = on
-    private final Motion.Spring lift = new Motion.Spring(SWITCH_MORPH_IN, 0f);   // 0 = white knob, 1 = glass lens
-    private final Motion.Spring press = new Motion.Spring(Motion.MORPH_IN_S, 0f);  // 0 = rest size, 1 = pressed swell
+    private final Motion.Spring travel;             // knob: 0 = off .. 1 = on
+    private final Motion.Spring well;               // track colour: 0 = off .. 1 = on
+    private final Motion.Spring lift = new Motion.Spring(Ios.LENS_LIFT, 0F);       // 0 = white knob .. 1 = glass lens
+    private final Motion.Spring jelly = new Motion.Spring(IosSpec.LENS_JELLY, 0F);  // lens x-stretch - 1
     private final Motion.Clock clock = new Motion.Clock();
-    private boolean lifted;
+    private float pressAge, unliftIn = -1f;     // motion time since the press; countdown to the unlift (-1 = none)
     private boolean dragging, dragged;
     private double grabDX;                          // pointer x minus the knob centre it is anchored to
     private double pressMx, lastMx, lastMy, maxDragPx;
     private float pressPos;                         // knob position when the press started
     private float lastDragPos, dragVel;             // dragVel in throws per second
     private long lastDragNano;
+    private float lastKnobPx = Float.NaN;
 
-    public ToggleWidget(BoolBind bind) { this.bind = bind; this.travel = new Motion.Spring(Motion.TRAVEL_S, bind.get() ? 1f : 0f); }
+    public ToggleWidget(BoolBind bind) {
+        this.bind = bind;
+        float v = bind.get() ? 1f : 0f;
+        this.travel = new Motion.Spring(Ios.SWITCH_TRAVEL, v);
+        this.well = new Motion.Spring(IosSpec.SWITCH_WELL_ON, v);
+    }
     public static ToggleWidget forSetting(final Setting s) { return new ToggleWidget(new BoolBind() { public boolean get() { return s.boolValue; } public void set(boolean v) { s.boolValue = v; } }); }
     public static ToggleWidget forModule(final Module m) { return new ToggleWidget(new BoolBind() { public boolean get() { return m.enabled; } public void set(boolean v) { m.setEnabled(v); } }); }
-
-    private void flipTo(float goal) {
-        travel.retarget(goal);
-        lifted = true;
-        lift.tune(SWITCH_MORPH_IN, 0f).retarget(1f);
-    }
 
     private void setValue(boolean nv) {
         if (nv != bind.get()) {
@@ -76,49 +64,58 @@ public final class ToggleWidget extends Widget {
         }
     }
 
-    /** Knob half-sizes and centre travel for the current bounds (the geometry draw() uses). */
-    private float knobHalfH() { return 0.85f * (y1 - y0) / 2f; }   // rest knob 0.85× the track height (measured)
-    private float knobHalfW() { return knobHalfH() * REST_RATIO; }
-    private float travelX0() { return x0 + 2f + knobHalfW(); }
-    private float travelX1() { return x1 - 2f - knobHalfW(); }
+    private void wellTo(float goal) { well.ios(goal > 0.5f ? IosSpec.SWITCH_WELL_ON : IosSpec.SWITCH_WELL_OFF).retarget(goal); }
+
+    // geometry: the 63 x 28 pt switch scaled to the bounds (k GUI px per pt)
+    private float k() { return (y1 - y0) / IosSpec.SWITCH_H; }
+    private float knobHalfW() { return IosSpec.SWITCH_KNOB_W / 2f * k(); }
+    private float travelX0() { return x0 + 2f * k() + knobHalfW(); }
+    private float travelX1() { return x1 - 2f * k() - knobHalfW(); }
     private float span() { return Math.max(1f, travelX1() - travelX0()); }
 
     @Override public void draw(GuiGraphicsExtractor g, int mouseX, int mouseY, float pt, float alpha) {
         float dt = clock.tick();
-        if (!dragging) {                                  // a change from elsewhere (keybind, reset) animates too
+        pressAge += dt;
+        if (!dragging) {                                  // a change from elsewhere (keybind, reset): knob and colour move
             float want = bind.get() ? 1f : 0f;
-            if (travel.target != want) flipTo(want);
+            if (travel.target != want) { travel.ios(Ios.SWITCH_TRAVEL).retarget(want); wellTo(want); }
         }
-        if (!dragged) {                                   // a held press must not freeze a flip already in flight
+        if (unliftIn >= 0f && (unliftIn -= dt) <= 0f) {
+            unliftIn = -1f;
+            lift.ios(IosSpec.SWITCH_UNLIFT).retarget(0f);
+        }
+        if (!dragged) {                                   // while dragged the knob is the pointer's
             travel.update(dt);
             travel.settle(0.0005f);
         }
-        boolean moving = dragged || Math.abs(travel.target - travel.x) >= REFORM_AT;
-        if (lifted && !moving) {
-            lifted = false;
-            lift.tune(Motion.MORPH_OUT_S, 0f).retarget(0f);
-        }
         lift.update(dt);
         lift.settle(0.002f);
-        press.retarget(dragging ? 1f : 0f).update(dt);
-        press.settle(0.002f);
+        well.update(dt);
+        well.settle(0.001f);
+
+        float kpt = k();
+        float tp = Motion.clamp01(travel.x), cx = travelX0() + span() * tp;
+        // the knob's own speed (from its travel, so a layout move of the whole switch is no speed)
+        if (!Float.isNaN(lastKnobPx) && dt > 0f) jelly.retarget(IosSpec.LENS_JELLY_GAIN * (tp - lastKnobPx) * span() / dt / kpt);
+        lastKnobPx = tp;
+        jelly.update(dt);
+        jelly.settle(0.0002f);
 
         int a = Math.round(alpha * 255f); if (a <= 0) return;
-        float pos = Motion.clamp01(travel.x), morph = Motion.clamp01(lift.x);
-
         float h = y1 - y0, r = h / 2f, cy = (y0 + y1) / 2f;
-        float baseH = knobHalfH(), baseW = knobHalfW();
-        float swell = 1f + (PRESS_GROW - 1f) * Motion.clamp01(press.x) * (1f - morph);   // only while still white
+        float on = Motion.clamp01(well.x);
+        GlassWidgets.fillRound(g, x0, y0, x1, y1, ((int) (a * OFF_ALPHA) << 24) | OFF_TRACK, r);
+        if (on > 0.003f) GlassWidgets.fillRound(g, x0, y0, x1, y1, ((int) (a * on) << 24) | ON_TRACK, r);
 
-        // track: OFF base always, ON colour crossfades in with travel
-        GlassWidgets.fillRound(g, x0, y0, x1, y1, ((int) (a * 0.55f) << 24) | OFF_TRACK, r);
-        if (pos > 0.003f) GlassWidgets.fillRound(g, x0, y0, x1, y1, ((int) (a * pos) << 24) | ON_TRACK, r);
-
-        // knob → liquid-glass lens → knob, centred on its travelling position
-        float cx = travelX0() + span() * pos;
-        int band = HudGlass.lerpArgb(0x8C000000 | OFF_TRACK, 0xFF000000 | ON_TRACK, pos);   // the track the lens sees
-        GlassWidgets.knobLens(g, cx, cy, baseW * swell, baseH * swell, morph, LENS_W_MUL, LENS_H_MUL, LENS_CORNER,
-                              x0, x1, r, Float.NaN, band, band, alpha);
+        // knob -> lens: the size follows the lift spring through its overshoot; the material crossfades on it
+        float p = Math.max(-0.2f, lift.x);
+        float hw = kpt * IosSpec.SWITCH_KNOB_W / 2f * (1f + (IosSpec.SWITCH_LENS_W / IosSpec.SWITCH_KNOB_W - 1f) * p);
+        float hh = kpt * IosSpec.SWITCH_KNOB_H / 2f * (1f + (IosSpec.SWITCH_LENS_H / IosSpec.SWITCH_KNOB_H - 1f) * p);
+        float sx = 1f + Math.max(-0.05f, Math.min(0.05f, jelly.x));
+        hw *= sx;
+        hh /= sx;
+        int band = HudGlass.lerpArgb(((int) (255f * OFF_ALPHA) << 24) | OFF_TRACK, 0xFF000000 | ON_TRACK, on);   // the track the lens sees
+        GlassWidgets.knobLens(g, cx, cy, hw, hh, Motion.clamp01(p), 1f, 1f, 1f, x0, x1, r, Float.NaN, band, band, alpha);
     }
 
     @Override public boolean mouseClickedPrecise(double mx, double my, int btn) {
@@ -128,12 +125,15 @@ public final class ToggleWidget extends Widget {
         pressMx = mx; lastMx = mx; lastMy = my; maxDragPx = 0.0;
         pressPos = Motion.clamp01(travel.x);
         // Anchor on the PRESS point, not on where the pointer is when the drag is recognised: a knob already
-        // resting against its end would otherwise forget the movement the clamp swallowed, and coming back to
-        // the press point would carry the knob all the way to the other side.
+        // resting against its end would otherwise forget the movement the clamp swallowed.
         grabDX = mx - (travelX0() + span() * pressPos);
         lastDragPos = pressPos;
         dragVel = 0f;
         lastDragNano = 0L;
+        pressAge = 0f;
+        unliftIn = -1f;
+        lift.ios(Ios.LENS_LIFT).retarget(1f);           // finger down: the knob becomes the lens at once
+        lift.v = Math.max(lift.v, IosSpec.SWITCH_LIFT_KICK);
         return true;
     }
 
@@ -150,8 +150,6 @@ public final class ToggleWidget extends Widget {
                 lastDragPos = here;
             }
             lastDragNano = net.minecraft.util.Util.getNanos();
-            lifted = true;
-            lift.tune(SWITCH_MORPH_IN, 0f).retarget(1f);
         }
         float pos = Motion.clamp01((float) ((mx - grabDX - travelX0()) / span()));
         long now = net.minecraft.util.Util.getNanos();
@@ -168,13 +166,16 @@ public final class ToggleWidget extends Widget {
     @Override public void mouseReleased() {
         if (!dragging) return;
         dragging = false;
+        long now = net.minecraft.util.Util.getNanos();
+        unliftIn = Math.max(0f, IosSpec.SWITCH_MIN_LIFT - pressAge);   // no sooner than 0.18 s after the press
         boolean onWidget = lastMx >= x0 - CANCEL_SLOP_PX && lastMx <= x1 + CANCEL_SLOP_PX
                 && lastMy >= y0 - CANCEL_SLOP_PX && lastMy <= y1 + CANCEL_SLOP_PX;
         if (!dragged) {
             if (onWidget) {                              // plain tap: flip
                 boolean nv = !bind.get();
                 setValue(nv);
-                flipTo(nv ? 1f : 0f);
+                travel.ios(Ios.SWITCH_TRAVEL).retarget(nv ? 1f : 0f);
+                wellTo(nv ? 1f : 0f);
             }
             return;                                      // released away from the switch: cancelled
         }
@@ -183,14 +184,14 @@ public final class ToggleWidget extends Widget {
         // side it started on and do nothing. If the pointer never really left the press point, treat it as a tap.
         if (nv == bind.get() && maxDragPx < knobHalfW() && onWidget) nv = !nv;
         float goal = nv ? 1f : 0f;
+        travel.ios(Ios.SWITCH_TRAVEL_DRAG);
         travel.target = goal;
-        float age = lastDragNano == 0L ? 1f : (net.minecraft.util.Util.getNanos() - lastDragNano) / 1.0e9f;
+        float age = lastDragNano == 0L ? 1f : (now - lastDragNano) / 1.0e9f;
         float v = age > 0.05f ? 0f : Math.max(-VEL_MAX, Math.min(VEL_MAX, dragVel));   // stale speed = no speed
-        travel.v = travel.x == goal ? 0f : v;            // landed exactly on the end: nothing left to hand off
+        travel.v = travel.x == goal ? 0f : v;
         travel.settleMonotonic();                        // never swing back past the side it committed to
         setValue(nv);
-        lifted = true;
-        lift.tune(SWITCH_MORPH_IN, 0f).retarget(1f);
+        wellTo(goal);                                    // the colour changes only now, at the commit
         dragged = false;
     }
 

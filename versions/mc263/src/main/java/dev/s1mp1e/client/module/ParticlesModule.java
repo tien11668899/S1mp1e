@@ -27,13 +27,16 @@ public final class ParticlesModule extends Module {
 
     public ParticlesModule() { super("Particles", "Visual"); instance = this; }
 
+    /** DevShot：這一次測試暫時不丟粒子（不存檔）。 */
+    public static boolean devKeepAll;
+
     /**
      * Whether the particle about to be added should be dropped. {@code emitter} is a tracking emitter (it spawns the
      * real particles over the next ticks). Render thread / client tick only.
      */
     public static boolean drop(boolean emitter) {
         ParticlesModule m = instance;
-        if (m == null || !m.enabled) return false;
+        if (m == null || !m.enabled || devKeepAll) return false;
         if ("None".equals(m.amount.modeValue)) return true;
         if (emitter) return false;
         double share = Math.max(0.05D, Math.min(0.9D, m.keep.doubleValue / 100.0D));

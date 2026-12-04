@@ -1,5 +1,6 @@
 package com.seagull.liquidglass.client.render;
 
+import com.seagull.liquidglass.client.animation.Ios;
 import com.seagull.liquidglass.client.mixin.GuiGraphicsExtractorAccessor;
 import java.util.ArrayList;
 import net.minecraft.client.gui.Font;
@@ -548,8 +549,8 @@ public final class TypingAnim {
       if (bornNs == Long.MIN_VALUE) return 1F;
       float t = (now - bornNs) / 1.0e9F * timeScale;
       if (t <= 0F) return 0F;
-      float wt = ENTER_W * t;
-      float p = 1F - (1F + wt) * (float) Math.exp(-wt);
+      // iOS content blur-in spring (1.0 / 0.3)
+      float p = Ios.step(Ios.BLUR_IN, t);
       return p > 0.998F ? 1F : p;
    }
 

@@ -1,5 +1,6 @@
 package com.seagull.liquidglass.client.compat.essential;
 
+import com.seagull.liquidglass.client.animation.Ios;
 import java.awt.Color;
 import java.util.ArrayDeque;
 import java.util.ArrayList;
@@ -57,8 +58,8 @@ public final class EssentialGlass {
 
    /** Per-toggle spring state, so the glass switch slides and morphs exactly like the config-screen one. */
    private static final class SwitchState {
-      final Motion.Spring travel = new Motion.Spring(Motion.TRAVEL_S, 0F);
-      final Motion.Spring lift = new Motion.Spring(0.085F, 0F);
+      final Motion.Spring travel = new Motion.Spring(Ios.SWITCH_TRAVEL, 0F);
+      final Motion.Spring lift = new Motion.Spring(Ios.LENS_LIFT, 0F);
       final Motion.Clock clock = new Motion.Clock();
       boolean placed, lifted;
    }
@@ -439,12 +440,12 @@ public final class EssentialGlass {
       if (s.travel.target != want) {
          s.travel.retarget(want);
          s.lifted = true;
-         s.lift.tune(0.085F, 0F).retarget(1F);
+         s.lift.ios(Ios.LENS_LIFT).retarget(1F);
       }
       s.travel.update(dt);
       if (s.lifted && Math.abs(s.travel.target - s.travel.x) < 0.08F) {
          s.lifted = false;
-         s.lift.tune(Motion.MORPH_OUT_S, 0F).retarget(0F);
+         s.lift.ios(Ios.LENS_UNLIFT).retarget(0F);
       }
       s.lift.update(dt);
       add(f, SWITCH, x0, y0, x1, y1, 0F, 0F, 0);
@@ -466,7 +467,7 @@ public final class EssentialGlass {
       float tx0 = x0 + pad + khw, tx1 = x1 - pad - khw;
       float kx = tx0 + (tx1 - tx0) * pos;
       int band = HudGlass.lerpArgb(0x8C000000 | OFF_TRACK, 0xFF000000 | ON_TRACK, pos);
-      GlassWidgets.knobLens(g, kx, cy, khw, khh, morph, 1.55F, 1.65F, 0.90F, x0, x1, r, Float.NaN, band, band, alpha);
+      GlassWidgets.knobLens(g, kx, cy, khw, khh, morph, Ios.SWITCH_KNOB_PEAK, Ios.SWITCH_KNOB_PEAK, 0.90F, x0, x1, r, Float.NaN, band, band, alpha);
    }
 
    private static void add(Frame f, int kind, float x0, float y0, float x1, float y1, float r, float lift, int tint) {

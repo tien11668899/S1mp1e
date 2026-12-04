@@ -43,8 +43,8 @@ public final class GlassSurface {
       }
       if (GlassPipeline.ensureReady() && GlassPipeline.usable()) {
          GuiRenderState rs = ((GuiGraphicsExtractorAccessor)g).liquidglass$guiRenderState();
-         TextureSetup ts = TextureSetup.singleTexture(GlassPipeline.backdropView(), GlassPipeline.sampler());
-         rs.addGuiElement(new GlassRectRenderState(GlassPipeline.glass(), ts, g.pose(), x0, y0, x1, y1, PANEL_PAD, PANEL_KNOBS | (opacityByte & 0xFF), null));
+         TextureSetup ts = IosMaterial.REGULAR_DARK.textureSetup();
+         rs.addGuiElement(new GlassRectRenderState(GlassPipeline.glass(), ts, g.pose(), x0, y0, x1, y1, PANEL_PAD, IosMaterial.REGULAR_DARK.apply(PANEL_KNOBS | (opacityByte & 0xFF)), null));
          return true;
       }
       return false;
@@ -64,8 +64,8 @@ public final class GlassSurface {
          float corner = Math.min(0x3D / 255.0F, radiusPx / Math.max(1.0F, minHalf * 0.5F));
          int knobs = (PANEL_KNOBS & 0xFF00FF00) | (Math.round(corner * 255.0F) & 0xFF) << 16;
          GuiRenderState rs = ((GuiGraphicsExtractorAccessor)g).liquidglass$guiRenderState();
-         TextureSetup ts = TextureSetup.singleTexture(GlassPipeline.backdropView(), GlassPipeline.sampler());
-         rs.addGuiElement(new GlassRectRenderState(GlassPipeline.glass(), ts, g.pose(), x0, y0, x1, y1, PANEL_PAD, knobs | (opacityByte & 0xFF), null));
+         TextureSetup ts = IosMaterial.REGULAR_DARK.textureSetup();
+         rs.addGuiElement(new GlassRectRenderState(GlassPipeline.glass(), ts, g.pose(), x0, y0, x1, y1, PANEL_PAD, IosMaterial.REGULAR_DARK.apply(knobs | (opacityByte & 0xFF)), null));
          return true;
       }
       return false;

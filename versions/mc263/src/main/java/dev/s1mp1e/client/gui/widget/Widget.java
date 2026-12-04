@@ -29,4 +29,6 @@ public abstract class Widget {
     public void loseFocus() {}
     /** True while this widget wants exclusive mouse capture (drag / open picker). */
     public boolean captures() { return false; }
+    /** True: the row gives this widget the whole cell width (no label column), e.g. the waypoint icon grid. */
+    public boolean wide() { return false; }
 }

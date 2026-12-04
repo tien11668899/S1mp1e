@@ -29,8 +29,7 @@ public abstract class RecipeBookGlassMixin implements RecipeBookHost {
    private List<RecipeBookTabButton> tabButtons;
    @Shadow
    private RecipeBookTabButton selectedTab;
-   private static Spring lg$py1;
-   private static Spring lg$py2;
+   private static com.seagull.liquidglass.client.animation.TabLens lg$lens;
    private static Object lg$comp;
    private static long lg$lastNs;
 
@@ -119,7 +118,7 @@ public abstract class RecipeBookGlassMixin implements RecipeBookHost {
          GuiRenderState rs = ((GuiGraphicsExtractorAccessor)g).liquidglass$guiRenderState();
          int fb = GlassPanels.fadeByte();
          PanelGhost.remember(x, y, w, h);
-         rs.addGuiElement(new GlassRectRenderState(GlassPipeline.glass(), ts, g.pose(), x, y, x + w, y + h, 12, -2144207104 | fb, null));
+         rs.addGuiElement(new GlassRectRenderState(GlassPipeline.glass(), com.seagull.liquidglass.client.render.IosMaterial.REGULAR_DARK.textureSetup(), g.pose(), x, y, x + w, y + h, 12, com.seagull.liquidglass.client.render.IosMaterial.REGULAR_DARK.apply(-2144207104 | fb), null));
          if (this.tabButtons != null && !this.tabButtons.isEmpty()) {
             int minX = Integer.MAX_VALUE;
             int minY = Integer.MAX_VALUE;
@@ -144,42 +143,37 @@ public abstract class RecipeBookGlassMixin implements RecipeBookHost {
             int barX0 = minX + 1;
             int barX1 = minX + 28;
             PanelGhost.remember(barX0, minY, barX1 - barX0, maxY - minY);
-            rs.addGuiElement(new GlassRectRenderState(GlassPipeline.glass(), ts, g.pose(), barX0, minY, barX1, maxY, 10, -2130706688 | fb, null));
+            rs.addGuiElement(new GlassRectRenderState(GlassPipeline.glass(), com.seagull.liquidglass.client.render.IosMaterial.CHROME_DARK.textureSetup(), g.pose(), barX0, minY, barX1, maxY, 10, com.seagull.liquidglass.client.render.IosMaterial.CHROME_DARK.apply(-2130706688 | fb), null));
             if (this.selectedTab != null) {
                float ty = (float)this.selectedTab.getY();
-               if (lg$comp == this && lg$py1 != null) {
-                  lg$py1.setTarget(ty);
-                  lg$py2.setTarget(ty);
+               float bw = (barX1 - barX0 - 4) / 2.0F;
+               float bh = (tabH - 4) / 2.0F;
+               // the iOS 26 tab-bar selection lens (a click is a tap: lift, slide on 0.9 / 0.4, settle), vertical
+               if (lg$comp == this && lg$lens != null) {
+                  lg$lens.select((barX0 + barX1) / 2.0F, ty, false);
                } else {
                   lg$comp = this;
-                  lg$py1 = new Spring(ty, 55.0F, 1.0F);
-                  lg$py2 = new Spring(ty, 30.0F, 1.0F);
+                  lg$lens = new com.seagull.liquidglass.client.animation.TabLens((barX0 + barX1) / 2.0F, ty, 2.0F * Math.max(bw, bh));
                   lg$lastNs = 0L;
                }
-
-               // Advance by REAL elapsed time, as 1.21.1 does (Spring.advance: clamp 0.05 s, 1/120 s sub-steps). The
-               // recovered code stepped a fixed 1/60 s per frame, so at 100+ fps the pill ran ~2x fast and the
-               // lead/trail stretch (the liquid look) all but vanished; a second extraction in one frame is now free.
                long now = net.minecraft.util.Util.getNanos();
                float dt = lg$lastNs == 0L ? 1.0F / 60.0F : (now - lg$lastNs) / 1.0E9F;
                lg$lastNs = now;
-               float rem = Math.min(dt, 0.05F) * RecipeBookSlide.timeScale;
-
-               while (rem > 0.0F) {
-                  float hh = Math.min(rem, 1.0F / 120.0F);
-                  lg$py1.update(hh);
-                  lg$py2.update(hh);
-                  rem -= hh;
+               lg$lens.update(Math.min(dt, 0.05F) * RecipeBookSlide.timeScale);
+               float lcx = lg$lens.x();
+               float lcy = lg$lens.y() + tabH / 2.0F;
+               float hw2 = bw * lg$lens.sx();
+               float hh2 = bh * lg$lens.sy();
+               float lensLift = lg$lens.lift();
+               int restOp = Math.round(fb * (1.0F - lensLift)) & 0xFF;
+               int lensOp = Math.round(fb * lensLift) & 0xFF;
+               int rx0 = Math.round(lcx - hw2), rx1 = Math.round(lcx + hw2), ry0 = Math.round(lcy - hh2), ry1 = Math.round(lcy + hh2);
+               if (restOp > 2) {
+                  rs.addGuiElement(new GlassRectRenderState(GlassPipeline.glass(), com.seagull.liquidglass.client.render.IosMaterial.CONTENT_GLASS.textureSetup(), g.pose(), rx0, ry0, rx1, ry1, 8, com.seagull.liquidglass.client.render.IosMaterial.CONTENT_GLASS.apply(-10240 | restOp), null));
                }
-
-               if (!Float.isFinite(lg$py1.value()) || !Float.isFinite(lg$py2.value())) {
-                  lg$py1.snap(ty);
-                  lg$py2.snap(ty);
+               if (lensOp > 2) {   // lifted: clear glass with a 3 % lift
+                  rs.addGuiElement(new GlassRectRenderState(GlassPipeline.glass(), net.minecraft.client.gui.render.TextureSetup.singleTexture(GlassPipeline.backdropView(), GlassPipeline.sampler()), g.pose(), rx0, ry0, rx1, ry1, 8, 0xFFFFF800 | lensOp, null));
                }
-
-               int py0 = Math.round(Math.min(lg$py1.value(), lg$py2.value())) + 2;
-               int py1v = Math.round(Math.max(lg$py1.value(), lg$py2.value())) + tabH - 2;
-               rs.addGuiElement(new GlassRectRenderState(GlassPipeline.glass(), ts, g.pose(), barX0 + 2, py0, barX1 - 2, py1v, 8, -10240 | fb, null));
             }
          }
       } else {

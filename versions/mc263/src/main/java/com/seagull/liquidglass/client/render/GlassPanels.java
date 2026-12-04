@@ -1,5 +1,6 @@
 package com.seagull.liquidglass.client.render;
 
+import com.seagull.liquidglass.client.animation.Ios;
 import com.seagull.liquidglass.client.animation.Fade;
 import com.seagull.liquidglass.client.mixin.GuiGraphicsExtractorAccessor;
 import java.util.HashSet;
@@ -12,7 +13,7 @@ import net.minecraft.world.inventory.Slot;
 
 public final class GlassPanels {
    private static Object curScreen;
-   private static final Fade openFade = new Fade(0.0F, 150.0F);
+   private static final Fade openFade = new Fade(0.0F, Ios.BLUR_IN);
 
    private GlassPanels() {
    }
@@ -54,8 +55,8 @@ public final class GlassPanels {
          // A recipe book sliding out goes on the layer under this panel, so the panel's rounded glass occludes it.
          RecipeBookUnder.drawBeneath(g, screen);
          GuiRenderState rs = ((GuiGraphicsExtractorAccessor)g).liquidglass$guiRenderState();
-         TextureSetup ts = TextureSetup.singleTexture(GlassPipeline.backdropView(), GlassPipeline.sampler());
-         rs.addGuiElement(new GlassRectRenderState(GlassPipeline.glass(), ts, g.pose(), x, gy0, x + w, gy1, 12, knobs | b, null));
+         TextureSetup ts = IosMaterial.REGULAR_DARK.textureSetup();
+         rs.addGuiElement(new GlassRectRenderState(GlassPipeline.glass(), ts, g.pose(), x, gy0, x + w, gy1, 12, IosMaterial.REGULAR_DARK.apply(knobs | b), null));
          if (GlassPipeline.lineUsable()) {
             TextureSetup none = TextureSetup.noTexture();
             NonNullList<Slot> slots = screen.getMenu().slots;

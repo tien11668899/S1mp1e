@@ -62,8 +62,8 @@ public final class GlassEffects {
       int opacity = GlassPanels.fadeByte() & 0xFF;
       int knobs = GlassCorners.withHotbarCorner(GlassSurface.PANEL_KNOBS, x1 - x0, y1 - y0);
       GuiRenderState rs = ((GuiGraphicsExtractorAccessor)g).liquidglass$guiRenderState();
-      TextureSetup ts = TextureSetup.singleTexture(GlassPipeline.backdropView(), GlassPipeline.sampler());
-      rs.addGuiElement(new GlassRectRenderState(GlassPipeline.glass(), ts, g.pose(), x0, y0, x1, y1, PAD, knobs | opacity, null));
+      TextureSetup ts = IosMaterial.THIN_DARK.textureSetup();
+      rs.addGuiElement(new GlassRectRenderState(GlassPipeline.glass(), ts, g.pose(), x0, y0, x1, y1, PAD, IosMaterial.THIN_DARK.apply(knobs | opacity), null));
       int sepA = Math.round((SEP_ARGB >>> 24) * opacity / 255.0F);
       for (int i = 1; i < count; i++) {
          int sy = y0 + i * spacing;
@@ -87,9 +87,9 @@ public final class GlassEffects {
       if (GlassPipeline.ensureReady() && GlassPipeline.usable()) {
          int opacity = GlassPanels.fadeByte();
          GuiRenderState rs = ((GuiGraphicsExtractorAccessor)g).liquidglass$guiRenderState();
-         TextureSetup ts = TextureSetup.singleTexture(GlassPipeline.backdropView(), GlassPipeline.sampler());
+         TextureSetup ts = IosMaterial.THIN_DARK.textureSetup();
          rs.addGuiElement(
-            new GlassRectRenderState(GlassPipeline.glass(), ts, g.pose(), x, y, x + w, y + h, PAD, GlassSurface.PANEL_KNOBS | (opacity & 0xFF), null)
+            new GlassRectRenderState(GlassPipeline.glass(), ts, g.pose(), x, y, x + w, y + h, PAD, IosMaterial.THIN_DARK.apply(GlassSurface.PANEL_KNOBS | (opacity & 0xFF)), null)
          );
          return true;
       }

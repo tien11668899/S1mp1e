@@ -1,5 +1,6 @@
 package com.seagull.liquidglass.client.mixin;
 
+import com.seagull.liquidglass.client.animation.Ios;
 import com.llamalad7.mixinextras.injector.wrapoperation.Operation;
 import com.llamalad7.mixinextras.injector.wrapoperation.WrapOperation;
 import dev.s1mp1e.client.gui.GuiAlpha;
@@ -44,7 +45,7 @@ public abstract class CommandSuggestionsFadeMixin {
       lg$gapNs = 0L;
       lg$ghost = list;
       float t = (now - lg$appearNs) / 1.0e9F;
-      float p = lg$appearNs == 0L ? 1F : 1F - (1F + LG_W * t) * (float) Math.exp(-LG_W * t);
+      float p = lg$appearNs == 0L ? 1F : Ios.step(Ios.MORPH, t);
       if (p >= 0.998F) { op.call(list, g, mouseX, mouseY); return; }
       float inv = 1F - p;
       GuiAlpha.push(1F - inv * inv);

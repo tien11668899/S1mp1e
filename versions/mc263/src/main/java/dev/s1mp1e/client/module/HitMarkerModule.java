@@ -149,11 +149,11 @@ public final class HitMarkerModule extends Module {
                 g.pose().rotate((float) Math.toRadians(base + 90.0 * i));
                 if (glass.boolValue && GlassPipeline.ensureReady() && GlassPipeline.capsuleUsable()) {
                     int op = Math.round(230 * alpha) & 0xFF;
-                    TextureSetup ts = TextureSetup.singleTexture(GlassPipeline.backdropView(), GlassPipeline.sampler());
+                    TextureSetup ts = com.seagull.liquidglass.client.render.IosMaterial.ULTRA_THIN_DARK.textureSetup();
                     ((GuiGraphicsExtractorAccessor) g).liquidglass$guiRenderState().addGuiElement(
                         new GlassRectRenderState(GlassPipeline.capsule(), ts, g.pose(),
                             Math.round(gap - 1f), -Math.round(half), Math.round(gap + len + 1f), Math.round(half), 6,
-                            GLASS_KNOBS | op, null));
+                            com.seagull.liquidglass.client.render.IosMaterial.ULTRA_THIN_DARK.apply(GLASS_KNOBS | op), null));
                 }
                 GlassWidgets.fillRound(g, gap - 0.5f, -coreW / 2f - 0.5f, gap + len + 0.5f, coreW / 2f + 0.5f, shadow, coreW / 2f + 0.5f);
                 GlassWidgets.fillRound(g, gap, -coreW / 2f, gap + len, coreW / 2f, core, coreW / 2f);

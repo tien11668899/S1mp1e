@@ -57,9 +57,9 @@ public final class GlassRing {
       int x0 = Math.round(cx - outerR);
       int y0 = Math.round(cy - outerR);
       int size = Math.round(outerR * 2.0F);
-      TextureSetup ts = TextureSetup.singleTexture(GlassPipeline.backdropView(), GlassPipeline.sampler());
+      TextureSetup ts = IosMaterial.ULTRA_THIN_DARK.textureSetup();
       ((GuiGraphicsExtractorAccessor)g).liquidglass$guiRenderState()
-         .addGuiElement(new GlassRectRenderState(GlassPipeline.ringGlass(), ts, g.pose(), x0, y0, x0 + size, y0 + size, PAD, color, null));
+         .addGuiElement(new GlassRectRenderState(GlassPipeline.ringGlass(), ts, g.pose(), x0, y0, x0 + size, y0 + size, PAD, IosMaterial.ULTRA_THIN_DARK.apply(color), null));
       return true;
    }
 

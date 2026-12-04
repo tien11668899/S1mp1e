@@ -15,6 +15,11 @@ public final class Spring {
       this.zeta = preset.zeta;
    }
 
+   /** An iOS spring ({@link Ios.Spec}: damping ratio + response). */
+   public Spring(float initial, Ios.Spec spec) {
+      this(initial, spec.omega(), spec.damping);
+   }
+
    public Spring(float initial, float omega, float zeta) {
       this.value = initial;
       this.velocity = 0.0F;
@@ -54,11 +59,16 @@ public final class Spring {
             dt = 0.05F;
          }
 
-         float delta = this.value - this.target;
-         float spring = -this.omega * this.omega * delta;
-         float damping = -2.0F * this.zeta * this.omega * this.velocity;
-         this.velocity += (spring + damping) * dt;
-         this.value = this.value + this.velocity * dt;
+         // sub-steps of at most 1/480 s, so a stiff iOS spring follows the same curve at any frame rate
+         int n = Math.max(1, (int)Math.ceil(dt * 480.0F));
+         float h = dt / (float)n;
+         for (int i = 0; i < n; i++) {
+            float delta = this.value - this.target;
+            float spring = -this.omega * this.omega * delta;
+            float damping = -2.0F * this.zeta * this.omega * this.velocity;
+            this.velocity += (spring + damping) * h;
+            this.value = this.value + this.velocity * h;
+         }
       }
    }
 

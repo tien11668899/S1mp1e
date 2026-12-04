@@ -21,7 +21,8 @@
     "liquidglass.mixins.json",
     "s1mp1e.mixins.json",
     "liquidglass.rso.mixins.json",
-    "liquidglass.compat.mixins.json"
+    "liquidglass.compat.mixins.json",
+    "s1mp1e.real.sodium.mixins.json"
   ],
   "depends": {
     "fabricloader": ">=0.19.0",

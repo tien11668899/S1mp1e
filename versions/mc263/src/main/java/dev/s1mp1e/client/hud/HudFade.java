@@ -65,9 +65,10 @@ public final class HudFade {
     private static float current(State s, long now) {
         float target = s.on ? 1F : 0F;
         if (s.at == 0L) return target;
-        float t = (now - s.at) / 1.0e9F / (s.on ? IN_S : OUT_S);
+        // iOS content blur-in (1.0 / 0.3) / blur-out (0.8 / 0.45) springs
+        float t = com.seagull.liquidglass.client.animation.Ios.progress(s.on ? com.seagull.liquidglass.client.animation.Ios.BLUR_IN : com.seagull.liquidglass.client.animation.Ios.BLUR_OUT, (now - s.at) / 1.0e9F);
         if (t >= 1F) return target;
-        return s.from + (target - s.from) * (t <= 0F ? 0F : t);
+        return s.from + (target - s.from) * t;
     }
 
     /** Drop {@code key}'s state (its element is gone for good). */

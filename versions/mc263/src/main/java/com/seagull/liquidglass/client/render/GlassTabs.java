@@ -1,7 +1,9 @@
 package com.seagull.liquidglass.client.render;
 
+import com.seagull.liquidglass.client.animation.Ios;
 import com.seagull.liquidglass.client.animation.Fade;
-import com.seagull.liquidglass.client.animation.Spring;
+import com.seagull.liquidglass.client.animation.IosSpring;
+import com.seagull.liquidglass.client.animation.TabLens;
 import com.seagull.liquidglass.client.mixin.GuiGraphicsExtractorAccessor;
 import java.util.ArrayList;
 import net.minecraft.client.gui.GuiGraphicsExtractor;
@@ -87,29 +89,22 @@ public final class GlassTabs {
    }
 
    // ---- motion (user: "分類的框框要像hotbar滑過去, 中間過渡就像滑鼠懸停在背包上面的框框淡入淡出一樣") ----
-   // Selected pill: the hotbar pill's two-spring slide (lead 55 / trail 30, zeta 1) along its row; a switch to the other
-   // row cross-fades instead (old pill out 150 ms, new pill in 100 ms) rather than dragging across the inventory.
-   // Hover pill: the container slot-hover box's motion exactly (ContainerCloseGhostMixin): glide with the same springs
-   // while still visible, otherwise appear in place; fade in 100 ms, out 150 ms.
-   private static final float LEAD_W = 55.0F;
-   private static final float TRAIL_W = 30.0F;
-   private static final float STEP = 1.0F / 120.0F;
+   // Selected pill: the iOS 26 tab-bar selection lens (TabLens: lift, slide on 0.9 / 0.4, flex stretch, settle) along its
+   // row, like the hotbar; a switch to the other row cross-fades (blur-out 0.8 / 0.45, blur-in 1.0 / 0.3).
+   // Hover pill: follows the pointer on the tab bar's tracking spring (0.85 / 0.2); fades on UIKit's default spring.
    private static Object owner;
    private static long lastNanos;
-   private static Spring selLead;
-   private static Spring selTrail;
+   private static TabLens selLens;
    private static int selCol = -1;
    private static boolean selTop;
-   private static final Fade selFade = new Fade(1.0F, 100.0F);
+   private static final Fade selFade = new Fade(1.0F, Ios.BLUR_IN);
    private static float ghostCx;
    private static boolean ghostTop;
-   private static final Fade ghostFade = new Fade(0.0F, 150.0F);
-   private static Spring hx1;
-   private static Spring hx2;
-   private static Spring hy1;
-   private static Spring hy2;
+   private static final Fade ghostFade = new Fade(0.0F, Ios.BLUR_OUT);
+   private static IosSpring hx;
+   private static IosSpring hy;
    private static boolean hoverActive;
-   private static final Fade hoverFade = new Fade(0.0F, 100.0F);
+   private static final Fade hoverFade = new Fade(0.0F, Ios.DEFAULT);
 
    /**
     * Draw the (animated) selected and hovered pills, then every tab icon, on top of the already-enqueued body glass.
@@ -122,8 +117,8 @@ public final class GlassTabs {
          lastNanos = now;
          if (screenOwner != owner) {
             owner = screenOwner;
-            selLead = null;
-            hx1 = null;
+            selLens = null;
+            hx = null;
             hoverActive = false;
             hoverFade.snap(0.0F);
             ghostFade.snap(0.0F);
@@ -142,88 +137,73 @@ public final class GlassTabs {
             }
          }
 
-         // selected pill: hotbar slide within a row, cross-fade across rows
+         // selected pill: iOS 26 tab-bar selection lens within a row (a click is a tap: it lifts, slides on 0.9 / 0.4,
+         // lands and settles after lensHangTime), cross-fade across rows
          if (sel != null) {
             float cx = leftPos + (sel[0] + 0.5F) * c;
             boolean top = sel[1] != 0;
-            if (selLead == null) {
-               selLead = new Spring(cx, LEAD_W, 1.0F);
-               selTrail = new Spring(cx, TRAIL_W, 1.0F);
+            float cy = bandCy(topPos, imageHeight, top);
+            if (selLens == null) {
+               selLens = new TabLens(cx, cy, 2.0F * hw);
                selCol = sel[0];
                selTop = top;
                selFade.snap(1.0F);
             } else if (top != selTop) {
-               ghostCx = (selLead.value() + selTrail.value()) / 2.0F;
+               ghostCx = selLens.x();
                ghostTop = selTop;
                ghostFade.snap(selFade.value());
-               ghostFade.to(0.0F, 150.0F);
-               selLead.snap(cx);
-               selTrail.snap(cx);
+               ghostFade.to(0.0F);
+               selLens.snap(cx, cy);
                selFade.snap(0.0F);
-               selFade.to(1.0F, 100.0F);
+               selFade.to(1.0F);
                selTop = top;
                selCol = sel[0];
             } else if (sel[0] != selCol) {
-               selLead.setTarget(cx);
-               selTrail.setTarget(cx);
+               selLens.select(cx, cy, false);
                selCol = sel[0];
             }
          }
 
-         // hover pill: the slot-hover box motion
+         // hover pill: follows the pointer on the tab bar's tracking spring (0.85 / 0.2); appears in place
          if (hov != null) {
             float cx = leftPos + (hov[0] + 0.5F) * c;
             float cy = bandCy(topPos, imageHeight, hov[1] != 0);
-            if (hoverActive && hx1 != null) {
-               retarget(cx, cy);
+            if (hx != null && (hoverActive || hoverFade.value() > 0.05F)) {
+               hx.setTarget(cx);
+               hy.setTarget(cy);
             } else {
-               if (hx1 != null && hoverFade.value() > 0.05F) {
-                  retarget(cx, cy);
-               } else {
-                  hx1 = new Spring(cx, LEAD_W, 1.0F);
-                  hx2 = new Spring(cx, TRAIL_W, 1.0F);
-                  hy1 = new Spring(cy, LEAD_W, 1.0F);
-                  hy2 = new Spring(cy, TRAIL_W, 1.0F);
-               }
-               hoverActive = true;
+               hx = new IosSpring(cx, Ios.TAB_TRACK.damping, Ios.TAB_TRACK.response);
+               hy = new IosSpring(cy, Ios.TAB_TRACK.damping, Ios.TAB_TRACK.response);
             }
-            hoverFade.to(1.0F, 100.0F);
+            hoverActive = true;
+            hoverFade.to(1.0F);
          } else {
             hoverActive = false;
-            hoverFade.to(0.0F, 150.0F);
+            hoverFade.to(0.0F);
          }
 
-         for (float rem = dt; rem > 0.0F; rem -= STEP) {
-            float h = Math.min(rem, STEP);
-            if (selLead != null) {
-               selLead.update(h);
-               selTrail.update(h);
-            }
-            if (hx1 != null) {
-               hx1.update(h);
-               hx2.update(h);
-               hy1.update(h);
-               hy2.update(h);
-            }
+         if (selLens != null) {
+            selLens.update(dt);
+         }
+         if (hx != null) {
+            hx.update(dt);
+            hy.update(dt);
          }
 
          int fb = fadeByte & 0xFF;
          if (ghostFade.isVisible()) {
             float cy = bandCy(topPos, imageHeight, ghostTop);
-            pill(g, ghostCx - hw, cy - hh, ghostCx + hw, cy + hh, LIFT_SELECTED, Math.round(fb * ghostFade.value()));
+            pill(g, ghostCx - hw, cy - hh, ghostCx + hw, cy + hh, LIFT_SELECTED, Math.round(fb * ghostFade.value()), 0.0F);
          }
-         if (hx1 != null && hoverFade.isVisible()) {
-            float lo = Math.min(hx1.value(), hx2.value());
-            float hi = Math.max(hx1.value(), hx2.value());
-            float vlo = Math.min(hy1.value(), hy2.value());
-            float vhi = Math.max(hy1.value(), hy2.value());
-            pill(g, lo - hw, vlo - hh, hi + hw, vhi + hh, LIFT_HOVER, Math.round(fb * hoverFade.value()));
+         if (hx != null && hoverFade.isVisible()) {
+            pill(g, hx.value() - hw, hy.value() - hh, hx.value() + hw, hy.value() + hh, LIFT_HOVER, Math.round(fb * hoverFade.value()), 0.0F);
          }
-         if (sel != null && selLead != null) {
-            float lo = Math.min(selLead.value(), selTrail.value());
-            float hi = Math.max(selLead.value(), selTrail.value());
+         if (sel != null && selLens != null) {
+            float lx = selLens.x();
             float cy = bandCy(topPos, imageHeight, selTop);
-            pill(g, lo - hw, cy - hh, hi + hw, cy + hh, LIFT_SELECTED, Math.round(fb * selFade.value()));
+            float w2 = hw * selLens.sx();
+            float h2 = hh * selLens.sy();
+            pill(g, lx - w2, cy - h2, lx + w2, cy + h2, LIFT_SELECTED, Math.round(fb * selFade.value()), selLens.lift());
          }
          for (Object[] ic : icons) {
             int col = (Integer)ic[1];
@@ -235,18 +215,12 @@ public final class GlassTabs {
       }
    }
 
-   private static void retarget(float cx, float cy) {
-      hx1.setTarget(cx);
-      hx2.setTarget(cx);
-      hy1.setTarget(cy);
-      hy2.setTarget(cy);
-   }
-
    private static float bandCy(int topPos, int imageHeight, boolean top) {
       return top ? topPos - BAND / 2.0F : topPos + imageHeight + BAND / 2.0F;
    }
 
-   private static void pill(GuiGraphicsExtractor g, float fx0, float fy0, float fx1, float fy1, int lift, int fadeByte) {
+   /** A tab pill; {@code lensLift} 0 = resting glass (its material), 1 = the lifted iOS lens (clear glass, 3 % lift). */
+   private static void pill(GuiGraphicsExtractor g, float fx0, float fy0, float fx1, float fy1, int lift, int fadeByte, float lensLift) {
       int x0 = Math.round(fx0);
       int y0 = Math.round(fy0);
       int x1 = Math.round(fx1);
@@ -254,9 +228,19 @@ public final class GlassTabs {
       if (x1 <= x0 || y1 <= y0 || (fadeByte & 0xFF) == 0) {
          return;
       }
-      int color = (FROST << 24) | (GlassCorners.knobByte(x1 - x0, y1 - y0) << 16) | ((lift & 0xFF) << 8) | (fadeByte & 0xFF);
+      int knob = GlassCorners.knobByte(x1 - x0, y1 - y0) << 16;
       GuiRenderState rs = ((GuiGraphicsExtractorAccessor)g).liquidglass$guiRenderState();
-      TextureSetup ts = TextureSetup.singleTexture(GlassPipeline.backdropView(), GlassPipeline.sampler());
-      rs.addGuiElement(new GlassRectRenderState(GlassPipeline.glass(), ts, g.pose(), x0, y0, x1, y1, PAD, color, null));
+      int restOp = Math.round((fadeByte & 0xFF) * (1.0F - lensLift)) & 0xFF;
+      int lensOp = Math.round((fadeByte & 0xFF) * lensLift) & 0xFF;
+      if (restOp > 2) {
+         int color = (FROST << 24) | knob | ((lift & 0xFF) << 8) | restOp;
+         TextureSetup ts = IosMaterial.CHROME_DARK.textureSetup();
+         rs.addGuiElement(new GlassRectRenderState(GlassPipeline.glass(), ts, g.pose(), x0, y0, x1, y1, PAD, IosMaterial.CHROME_DARK.apply(color), null));
+      }
+      if (lensOp > 2) {
+         int color = 0xFF000000 | knob | (0xF8 << 8) | lensOp;
+         TextureSetup clear = TextureSetup.singleTexture(GlassPipeline.backdropView(), GlassPipeline.sampler());
+         rs.addGuiElement(new GlassRectRenderState(GlassPipeline.glass(), clear, g.pose(), x0, y0, x1, y1, PAD, color, null));
+      }
    }
 }
