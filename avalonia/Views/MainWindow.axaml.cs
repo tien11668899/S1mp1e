@@ -7342,9 +7342,25 @@ public partial class MainWindow : Window
         var loader = ModLoaderFor(mc, EffectiveLoader());
         bool pre = _cfg.Settings.UpdatePrerelease;
         var targets = _localModsAll.Where(v => !string.IsNullOrEmpty(v.ProjectId)).ToList();
+        // 推薦組合（ModSetService）：清單裡的模組只對齊到清單上的版本——不提供 S1mp1e 沒測過的新版
+        var mcDir = EffectiveMcDir();
+        await ModSetService.RefreshAsync(mcDir, mc);
+        var set = _cfg.Settings.DefaultMods ? ModSetService.Load(mcDir, mc) : null;
         foreach (var vm in targets)
         {
             if (gen != _updateCheckGen) return;   // a newer scan superseded us
+            if (set is not null && set.TryGetValue(vm.ProjectId!, out var rec))
+            {
+                bool same = (!string.IsNullOrEmpty(vm.Sha512) && string.Equals(vm.Sha512, rec.Sha512, StringComparison.OrdinalIgnoreCase))
+                            || (!string.IsNullOrEmpty(vm.InstalledVersionId) && string.Equals(vm.InstalledVersionId, rec.Version, StringComparison.OrdinalIgnoreCase));
+                if (same) { vm.HasUpdate = false; continue; }
+                vm.UpdateVersion = rec.VersionNumber;
+                vm.UpdateVersionId = rec.Version;
+                vm.HasUpdate = true;
+                UpdateAllButtonState();
+                RefreshFilterChipStyles();
+                continue;
+            }
             try
             {
                 var versions = await ModrinthClient.GetProjectVersionsAsync(vm.ProjectId!, mc, loader, pre);
