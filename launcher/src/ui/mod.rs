@@ -1018,7 +1018,7 @@ impl Ui {
         // UISlider's filled track is the tint
         self.pal.slider_fill = self.pal.tint;
         crate::glass::REDUCE_TRANSPARENCY.store(self.snap.settings.reduce_transparency, std::sync::atomic::Ordering::Relaxed);
-        let mut scene = Scene { time: self.time, image_uploads: self.images.frame(), ..Scene::default() };
+        let mut scene = Scene { time: self.time, light: self.light(), image_uploads: self.images.frame(), ..Scene::default() };
         // the next question once the sheet in front of it is gone
         if self.sheet.is_none() {
             if let Some(a) = self.asks.pop_front() {

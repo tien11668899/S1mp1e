@@ -34,7 +34,12 @@ use winit::window::{CursorIcon, ResizeDirection, Window, WindowId};
 #[derive(Debug, Clone, Copy)]
 enum UserEvent {
     Core,
+    /// the renderer thread is done (what it made waits in App::made)
+    Renderer,
 }
+
+/// What the renderer thread hands back: the renderer (or why there is none) and lines for the log.
+type Made = (Result<render::Renderer>, Vec<String>);
 
 #[derive(Clone, Copy)]
 enum Ev {
@@ -126,6 +131,72 @@ struct App {
     unshown_since: Option<Instant>,
     /// lines for the launcher's log until the core runs (which adapter draws, why the software renderer took over)
     notes: Vec<String>,
+    /// S1MP1E_FRAMELOG=<file>: the time between frames (ms) while it keeps drawing, summed up there at the end
+    frame_log: Option<PathBuf>,
+    frame_ms: Vec<f32>,
+    /// the renderer is made on a thread of its own (the window shows its start-up picture meanwhile): since when, and
+    /// where it puts what it made
+    making_since: Option<Instant>,
+    made: Arc<std::sync::Mutex<Option<Made>>>,
+    /// the files that remember a GPU that took the launcher down (None in test runs)
+    gpu_marks: Option<GpuMarks>,
+}
+
+/// How long the renderer may take to be made (s): longer, and the GPU's driver is taken as hung.
+const RENDERER_LIMIT: f32 = 30.0;
+
+/// The files that remember a GPU that took the launcher down, next to its data. `gpu-check` exists from the moment
+/// the GPU renderer is being made until its first frame is shown: found at start, the last start ended there (a
+/// driver that crashed or hung, or the launcher closed meanwhile), so this one uses Windows' software renderer, and
+/// `software-drawing` keeps that choice until the launcher's next version, which tries the GPU again.
+struct GpuMarks {
+    check: PathBuf,
+    software: PathBuf,
+    shown: bool,
+}
+
+impl GpuMarks {
+    fn new(root: &std::path::Path) -> GpuMarks {
+        GpuMarks { check: root.join("gpu-check"), software: root.join("software-drawing"), shown: false }
+    }
+
+    /// Start on the software renderer? And why (for the log).
+    fn software_first(&self) -> (bool, Option<String>) {
+        if self.check.exists() {
+            let _ = std::fs::remove_file(&self.check);
+            self.remember();
+            return (true, Some("上次啟動在準備顯示卡時中斷，這次改用 Windows 軟體繪圖".into()));
+        }
+        match std::fs::read_to_string(&self.software) {
+            Ok(v) if v.trim() == env!("CARGO_PKG_VERSION") => (true, Some("這台電腦的顯示卡之前無法繪圖，使用 Windows 軟體繪圖（下一個版本會再試顯示卡）".into())),
+            _ => (false, None),
+        }
+    }
+
+    /// The GPU renderer is about to be made.
+    fn trying(&self) {
+        if let Some(dir) = self.check.parent() {
+            let _ = std::fs::create_dir_all(dir);
+        }
+        let _ = std::fs::write(&self.check, env!("CARGO_PKG_VERSION"));
+    }
+
+    /// The GPU renderer showed a frame.
+    fn shown(&mut self) {
+        if !self.shown {
+            self.shown = true;
+            let _ = std::fs::remove_file(&self.check);
+        }
+    }
+
+    /// This version draws with the software renderer from now on.
+    fn remember(&self) {
+        if let Some(dir) = self.software.parent() {
+            let _ = std::fs::create_dir_all(dir);
+        }
+        let _ = std::fs::write(&self.software, env!("CARGO_PKG_VERSION"));
+        let _ = std::fs::remove_file(&self.check);
+    }
 }
 
 /// A window that has shown no frame for this long (s) is on a GPU that will not draw it.
@@ -207,7 +278,10 @@ impl App {
             return self.fail(el, why);
         }
         self.notes.push(format!("顯示卡無法繼續繪圖，改用 Windows 軟體繪圖：{why:#}"));
-        let made = background().and_then(|bg| pollster::block_on(render::Renderer::new(window.clone(), &bg, true)));
+        if let Some(m) = &self.gpu_marks {
+            m.remember();
+        }
+        let made = background().and_then(|bg| pollster::block_on(render::Renderer::new(render::WindowRef::new(window)?, &bg, true)));
         match made {
             Ok(r) => {
                 self.notes.push(format!("繪圖（軟體）：{}", r.info()));
@@ -218,6 +292,79 @@ impl App {
                 window.request_redraw();
             }
             Err(e) => self.fail(el, why.context(format!("改用軟體繪圖也失敗：{e:#}"))),
+        }
+    }
+
+    /// Make the renderer on a thread of its own, so the window keeps answering (and shows its start-up picture) while
+    /// the GPU's driver compiles the shaders: the GPU first — unless an earlier start says it took the launcher down —
+    /// and, when it cannot draw the launcher (no DX12 / Vulkan, a driver that refuses the shaders, too little memory),
+    /// Windows' software renderer. The thread wakes the event loop when done (take_renderer).
+    fn start_renderer(&mut self, el: &ActiveEventLoop, window: &Arc<Window>, bg: image::RgbaImage) {
+        let (software, why) = self.gpu_marks.as_ref().map_or((false, None), |m| m.software_first());
+        self.notes.extend(why);
+        if !software {
+            if let Some(m) = &self.gpu_marks {
+                m.trying();
+            }
+        }
+        let target = match render::WindowRef::new(window) {
+            Ok(t) => t,
+            Err(e) => return self.fail(el, e),
+        };
+        let (slot, proxy) = (self.made.clone(), self.proxy.clone());
+        self.making_since = Some(Instant::now());
+        let spawned = std::thread::Builder::new().name("renderer".into()).spawn(move || {
+            let mut notes = Vec::new();
+            let gpu = if software { None } else { Some(pollster::block_on(render::Renderer::new(target.clone(), &bg, false))) };
+            let made = match gpu {
+                Some(Ok(r)) => Ok(r),
+                gpu => {
+                    let gpu_err = gpu.and_then(|g| g.err());
+                    if let Some(e) = &gpu_err {
+                        notes.push(format!("顯示卡無法繪圖，改用 Windows 軟體繪圖：{e:#}"));
+                    }
+                    pollster::block_on(render::Renderer::new(target, &bg, true)).map_err(|soft| match gpu_err {
+                        Some(e) => e.context(format!("改用軟體繪圖也失敗：{soft:#}")),
+                        None => soft,
+                    })
+                }
+            };
+            if let Ok(mut s) = slot.lock() {
+                *s = Some((made, notes));
+            }
+            let _ = proxy.send_event(UserEvent::Renderer);
+        });
+        if let Err(e) = spawned {
+            self.fail(el, anyhow::Error::new(e).context("無法開始準備繪圖"));
+        }
+    }
+
+    /// The renderer thread is done: draw with what it made (sized to the window as it is now), or close with why not.
+    fn take_renderer(&mut self, el: &ActiveEventLoop) {
+        let Some((made, notes)) = self.made.lock().ok().and_then(|mut s| s.take()) else { return };
+        self.making_since = None;
+        self.notes.extend(notes);
+        let Some(window) = self.window.clone() else { return };
+        match made {
+            Ok(mut r) => {
+                if r.software() {
+                    // a GPU that could not draw: this version keeps to the software renderer
+                    if let Some(m) = &self.gpu_marks {
+                        m.remember();
+                    }
+                }
+                self.notes.push(format!("繪圖：{}{}", r.info(), if r.software() { "（軟體）" } else { "" }));
+                let (size, scale) = (window.inner_size(), window.scale_factor() as f32);
+                if r.size() != [size.width, size.height] || (r.scale() - scale).abs() > 1e-4 {
+                    r.resize(size.width, size.height, scale);
+                }
+                self.ui.scale = r.scale();
+                self.ui.size = [r.size()[0] as f32 / r.scale(), r.size()[1] as f32 / r.scale()];
+                self.renderer = Some(r);
+                self.flush_notes();
+                window.request_redraw();
+            }
+            Err(e) => self.fail(el, e),
         }
     }
 
@@ -343,11 +490,9 @@ impl ApplicationHandler<UserEvent> for App {
         let (sw, sh) = dev::var("S1MP1E_SIZE")
             .and_then(|s| s.split_once('x').and_then(|(a, b)| Some((a.parse::<f64>().ok()?, b.parse::<f64>().ok()?))))
             .unwrap_or((1180.0, 760.0));
-        // no system title bar: the launcher draws its own (ui/chrome.rs), as the old one did; hidden until it can be
-        // drawn (no blank window while the GPU compiles the shaders)
+        // no system title bar: the launcher draws its own (ui/chrome.rs), as the old one did
         let mut attrs = Window::default_attributes()
             .with_title("S1mp1e")
-            .with_visible(false)
             .with_decorations(false)
             .with_inner_size(winit::dpi::LogicalSize::new(sw, sh))
             .with_min_inner_size(winit::dpi::LogicalSize::new(760.0, 560.0));
@@ -358,7 +503,7 @@ impl ApplicationHandler<UserEvent> for App {
         {
             // a second start finds this window by its class (platform::single_instance)
             use winit::platform::windows::WindowAttributesExtWindows;
-            attrs = attrs.with_class_name(platform::WINDOW_CLASS).with_undecorated_shadow(true);
+            attrs = attrs.with_class_name(platform::instance_names().0).with_undecorated_shadow(true);
         }
         let window = match el.create_window(attrs) {
             Ok(w) => Arc::new(w),
@@ -366,27 +511,17 @@ impl ApplicationHandler<UserEvent> for App {
         };
         self.ui.system_light = window.theme() == Some(winit::window::Theme::Light);
         set_title_bar(&window, !self.ui.light());
-        let Some(bg) = self.background.take() else { return self.fail(el, anyhow::anyhow!("背景圖片沒有載入")) };
-        // the GPU first; when it cannot draw the launcher (no DX12 / Vulkan, a driver that cannot compile the
-        // shaders, too little memory), Windows' software renderer: slower, but the launcher opens
-        let made = match pollster::block_on(render::Renderer::new(window.clone(), &bg, false)) {
-            Ok(r) => Ok(r),
-            Err(e) => {
-                self.notes.push(format!("顯示卡無法繪圖，改用 Windows 軟體繪圖：{e:#}"));
-                pollster::block_on(render::Renderer::new(window.clone(), &bg, true)).map_err(|soft| e.context(format!("改用軟體繪圖也失敗：{soft:#}")))
-            }
-        };
-        match made {
-            Ok(r) => {
-                self.notes.push(format!("繪圖：{}{}", r.info(), if r.software() { "（軟體）" } else { "" }));
-                let size = r.size();
-                self.ui.scale = r.scale();
-                self.ui.size = [size[0] as f32 / r.scale(), size[1] as f32 / r.scale()];
-                self.renderer = Some(r);
-            }
-            Err(e) => return self.fail(el, e),
+        let scale = window.scale_factor() as f32;
+        let inner = window.inner_size();
+        self.ui.scale = scale;
+        self.ui.size = [inner.width as f32 / scale, inner.height as f32 / scale];
+        paint_splash(&window, !self.ui.light());
+        // S1MP1E_HANG_UI=<s>: a start that stops answering, as 0.3.0 did while the GPU compiled (single_instance test)
+        if let Some(s) = dev::var("S1MP1E_HANG_UI").and_then(|s| s.parse::<u64>().ok()) {
+            std::thread::sleep(std::time::Duration::from_secs(s));
         }
-        window.set_visible(true);
+        let Some(bg) = self.background.take() else { return self.fail(el, anyhow::anyhow!("背景圖片沒有載入")) };
+        self.start_renderer(el, &window, bg);
         if self.core.is_none() && !dev::on("S1MP1E_FAKE") && self.script.is_none() && self.shot.is_none() && self.seq.is_none() {
             let proxy = self.proxy.clone();
             match core::Core::start(move || {
@@ -397,11 +532,30 @@ impl ApplicationHandler<UserEvent> for App {
             }
             self.flush_notes();
         }
-        window.request_redraw();
         self.window = Some(window);
     }
 
-    fn user_event(&mut self, _el: &ActiveEventLoop, _event: UserEvent) {
+    /// The renderer thread's watchdog: a GPU driver that has not answered for RENDERER_LIMIT seconds is taken as hung —
+    /// the launcher closes with that said (the next start uses the software renderer: `gpu-check` stays behind).
+    fn about_to_wait(&mut self, el: &ActiveEventLoop) {
+        match (self.making_since, self.renderer.is_none()) {
+            (Some(t0), true) => {
+                let limit = std::time::Duration::from_secs_f32(dev::var("S1MP1E_RENDERER_LIMIT").and_then(|s| s.parse().ok()).unwrap_or(RENDERER_LIMIT));
+                if t0.elapsed() >= limit {
+                    self.making_since = None;
+                    let why = format!("顯示卡 {:.0} 秒都沒有回應。請重新開啟 S1mp1e，下次會改用 Windows 的軟體繪圖。", limit.as_secs_f32());
+                    return self.fail(el, anyhow::anyhow!(why));
+                }
+                el.set_control_flow(ControlFlow::WaitUntil(t0 + limit));
+            }
+            _ => el.set_control_flow(ControlFlow::Wait),
+        }
+    }
+
+    fn user_event(&mut self, el: &ActiveEventLoop, event: UserEvent) {
+        if let UserEvent::Renderer = event {
+            self.take_renderer(el);
+        }
         if let Some(core) = &self.core {
             let events = core.poll();
             if !events.is_empty() {
@@ -530,6 +684,11 @@ impl ApplicationHandler<UserEvent> for App {
                 window.request_redraw();
             }
             WindowEvent::RedrawRequested => {
+                // the renderer is still being made: the start-up picture
+                if self.renderer.is_none() {
+                    paint_splash(&window, !self.ui.light());
+                    return;
+                }
                 if self.script.is_some() {
                     return self.redraw_script(el, &window);
                 }
@@ -613,6 +772,9 @@ impl ApplicationHandler<UserEvent> for App {
                     return;
                 }
                 let now = Instant::now();
+                if let (Some(l), true) = (self.last, self.frame_log.is_some()) {
+                    self.frame_ms.push((now - l).as_secs_f32() * 1000.0);
+                }
                 // like UIKit's display link: one frame's time, never a jump after an idle stretch or a stall
                 let dt = self.last.map_or(1.0 / 120.0, |l| (now - l).as_secs_f32()).min(1.0 / 30.0);
                 self.last = Some(now);
@@ -645,7 +807,15 @@ impl ApplicationHandler<UserEvent> for App {
                 let software = r.software();
                 let minimized = window.is_minimized() == Some(true);
                 match shown {
-                    Ok(true) => self.unshown_since = None,
+                    Ok(true) => {
+                        self.unshown_since = None;
+                        // the GPU showed a frame: it does not take the launcher down
+                        if !software {
+                            if let Some(m) = &mut self.gpu_marks {
+                                m.shown();
+                            }
+                        }
+                    }
                     // a frame the window could not take just now (the GPU still busy, minimised, the surface made
                     // again) is tried again; when none comes for long, this GPU will not draw the window
                     Ok(false) if !minimized => {
@@ -688,6 +858,16 @@ impl App {
     /// The last CursorMoved position (winit sends one before every click inside the window).
     fn ui_pointer(&self) -> [f32; 2] {
         self.ui.pointer()
+    }
+}
+
+/// The start-up picture while the renderer is being made (platform::paint_splash).
+fn paint_splash(window: &Window, dark: bool) {
+    use winit::raw_window_handle::{HasWindowHandle, RawWindowHandle};
+    if let Ok(h) = window.window_handle() {
+        if let RawWindowHandle::Win32(w) = h.as_raw() {
+            platform::paint_splash(w.hwnd.get(), dark, window.scale_factor() as f32);
+        }
     }
 }
 
@@ -939,10 +1119,59 @@ fn run() -> Result<()> {
         edge: None,
         unshown_since: None,
         notes: Vec::new(),
+        frame_log: dev::var("S1MP1E_FRAMELOG").map(PathBuf::from),
+        frame_ms: Vec::new(),
+        making_since: None,
+        made: Arc::default(),
+        gpu_marks: None,
     };
+    // a real start remembers a GPU that took it down (test runs leave the player's data alone)
+    if !dev::on("S1MP1E_FAKE") && app.shot.is_none() && app.script.is_none() && app.seq.is_none() {
+        app.gpu_marks = Some(GpuMarks::new(&core::paths::DataDir::system().root));
+    }
+    // S1MP1E_MARKS=<dir>: a test run keeps its GPU marks there
+    if let Some(dir) = dev::var("S1MP1E_MARKS") {
+        app.gpu_marks = Some(GpuMarks::new(std::path::Path::new(&dir)));
+    }
     event_loop.run_app(&mut app)?;
+    if let Some(path) = &app.frame_log {
+        let mut ms = app.frame_ms.clone();
+        ms.sort_by(f32::total_cmp);
+        let at = |q: f32| ms.get(((ms.len() as f32 - 1.0) * q).round() as usize).copied().unwrap_or(0.0);
+        let info = app.renderer.as_ref().map_or(String::new(), |r| r.info().to_owned());
+        std::fs::write(path, format!("frames {} median {:.1} ms p95 {:.1} ms max {:.1} ms — {info}\n", ms.len(), at(0.5), at(0.95), at(1.0)))?;
+    }
     if let Some(e) = app.error {
         return Err(e);
     }
     Ok(())
+}
+
+#[cfg(test)]
+mod tests {
+    use super::GpuMarks;
+
+    /// A start that ended while the GPU renderer was being made sends this version to the software renderer for good;
+    /// a GPU that showed its first frame leaves no mark; the next version tries the GPU again.
+    #[test]
+    fn gpu_marks_remember_a_gpu_that_took_the_launcher_down() {
+        let dir = std::env::temp_dir().join(format!("s1mp1e-gpu-marks-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&dir);
+        let mut m = GpuMarks::new(&dir);
+        assert!(!m.software_first().0, "nothing remembered: the GPU");
+        m.trying();
+        m.shown();
+        assert!(!m.software_first().0, "the GPU showed a frame");
+        let m = GpuMarks::new(&dir);
+        m.trying();
+        // ... and the launcher went down before the first frame
+        let next = GpuMarks::new(&dir);
+        let (software, why) = next.software_first();
+        assert!(software && why.is_some(), "the next start draws in software");
+        assert!(!dir.join("gpu-check").exists());
+        assert!(GpuMarks::new(&dir).software_first().0, "and so does every start of this version");
+        std::fs::write(dir.join("software-drawing"), "0.0.1").unwrap();
+        assert!(!GpuMarks::new(&dir).software_first().0, "another version tries the GPU again");
+        let _ = std::fs::remove_dir_all(&dir);
+    }
 }

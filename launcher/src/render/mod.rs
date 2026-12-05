@@ -13,6 +13,7 @@
 //! 6. blur groups: each drawn into `groups.content`, blurred across into `groups.tmp`, blurred down onto the target
 //!    with its opacity (only while a group is in use; the two textures are dropped when idle).
 
+mod light;
 pub mod text;
 
 use crate::glass::GlassGpu;
@@ -96,6 +97,8 @@ struct Pipes {
     vibrant_layout: wgpu::BindGroupLayout,
     rect_layout: wgpu::BindGroupLayout,
     cover_pipe: wgpu::RenderPipeline,
+    /// the background straight into the window's format (software drawing scales it once per size with this)
+    cover_pipe_surface: wgpu::RenderPipeline,
     down_pipe: wgpu::RenderPipeline,
     blit_pipe: wgpu::RenderPipeline,
     glass_pipe: wgpu::RenderPipeline,
@@ -154,10 +157,57 @@ impl Instances {
     }
 }
 
+/// The window a renderer draws into, as the renderer thread can use it: winit hands the window's handle out on the UI
+/// thread only, so it is taken there (`new`) and carried along with the window it belongs to.
+#[derive(Clone)]
+pub struct WindowRef {
+    window: Arc<Window>,
+    /// the window and its module (Vulkan needs both to make a surface)
+    #[cfg(windows)]
+    hwnd: std::num::NonZeroIsize,
+    #[cfg(windows)]
+    hinstance: Option<std::num::NonZeroIsize>,
+}
+
+impl WindowRef {
+    /// On the UI thread.
+    pub fn new(window: &Arc<Window>) -> Result<WindowRef> {
+        #[cfg(windows)]
+        {
+            use winit::raw_window_handle::{HasWindowHandle, RawWindowHandle};
+            match window.window_handle().map(|h| h.as_raw()) {
+                Ok(RawWindowHandle::Win32(w)) => Ok(WindowRef { window: window.clone(), hwnd: w.hwnd, hinstance: w.hinstance }),
+                _ => Err(anyhow!("無法取得視窗")),
+            }
+        }
+        #[cfg(not(windows))]
+        Ok(WindowRef { window: window.clone() })
+    }
+
+    /// A surface on the window, from any thread.
+    fn surface(&self, instance: &wgpu::Instance) -> Result<wgpu::Surface<'static>> {
+        #[cfg(windows)]
+        {
+            let target = wgpu::SurfaceTargetUnsafe::RawHandle {
+                raw_display_handle: Some(wgpu::rwh::RawDisplayHandle::Windows(wgpu::rwh::WindowsDisplayHandle::new())),
+                raw_window_handle: wgpu::rwh::RawWindowHandle::Win32({
+                    let mut h = wgpu::rwh::Win32WindowHandle::new(self.hwnd);
+                    h.hinstance = self.hinstance;
+                    h
+                }),
+            };
+            // SAFETY: the HWND is this window's, and the renderer keeps the window (Arc) until after its surface is gone
+            // (Renderer::window is its last field, dropped last)
+            unsafe { instance.create_surface_unsafe(target) }.context("無法建立視窗的繪圖表面")
+        }
+        #[cfg(not(windows))]
+        instance.create_surface(self.window.clone()).context("無法建立視窗的繪圖表面")
+    }
+}
+
 pub struct Renderer {
     /// kept to make the surface again when Windows takes it away (CurrentSurfaceTexture::Lost)
     instance: wgpu::Instance,
-    window: Arc<Window>,
     surface: wgpu::Surface<'static>,
     /// a GPU error wgpu reported outside any error scope, or the device lost (a driver reset): the window cannot be
     /// drawn on this device any more, so `render` hands it back and main.rs makes a renderer on the software adapter
@@ -165,6 +215,12 @@ pub struct Renderer {
     /// which adapter draws (for the log), and whether it is Windows' software renderer
     info: String,
     software: bool,
+    /// software drawing: the background scaled to the window, copied in under every frame when the window's surface
+    /// can be copied to (`copy_bg`), drawn by its pass otherwise
+    light_bg: Option<wgpu::Texture>,
+    copy_bg: bool,
+    /// software drawing has made its text layers again at its first frame (see draw_light)
+    text_remade: bool,
     device: wgpu::Device,
     queue: wgpu::Queue,
     config: wgpu::SurfaceConfiguration,
@@ -196,6 +252,8 @@ pub struct Renderer {
     group_texts: Vec<TextLayer>,
     groups: Option<GroupTargets>,
     groups_idle: u32,
+    /// the window the surface draws into: last, so it outlives the surface
+    window: WindowRef,
 }
 
 impl Renderer {
@@ -204,12 +262,15 @@ impl Renderer {
     /// shaders). Anything the GPU refuses while everything is made (pipelines its driver cannot compile, memory) is an
     /// error here, so the caller can try the software adapter instead of the launcher closing.
     /// `S1MP1E_BACKEND` = vulkan / dx12 / warp picks one by hand.
-    pub async fn new(window: Arc<Window>, background: &image::RgbaImage, software: bool) -> Result<Self> {
-        let size = window.inner_size();
-        let scale = window.scale_factor() as f32;
+    pub async fn new(window: WindowRef, background: &image::RgbaImage, software: bool) -> Result<Self> {
+        let size = window.window.inner_size();
+        let scale = window.window.scale_factor() as f32;
         let mut desc = wgpu::InstanceDescriptor::new_without_display_handle();
         let backend = std::env::var("S1MP1E_BACKEND").unwrap_or_default();
         let software = software || backend == "warp";
+        // S1MP1E_LIGHTMODE (devtools): software drawing's frame on the GPU, to compare the two
+        let force_warp = software;
+        let software = software || crate::dev::on("S1MP1E_LIGHTMODE");
         desc.backends = match backend.as_str() {
             "vulkan" if !software => wgpu::Backends::VULKAN,
             "dx12" | "warp" => wgpu::Backends::DX12,
@@ -217,16 +278,22 @@ impl Renderer {
             _ if software => wgpu::Backends::DX12,
             _ => wgpu::Backends::DX12 | wgpu::Backends::VULKAN,
         };
-        if !software && crate::dev::var("S1MP1E_GPU_FAIL").as_deref() == Some("init") {
-            return Err(anyhow!("測試：顯示卡初始化失敗（S1MP1E_GPU_FAIL=init）"));
+        if !software {
+            match crate::dev::var("S1MP1E_GPU_FAIL").as_deref() {
+                Some("init") => return Err(anyhow!("測試：顯示卡初始化失敗（S1MP1E_GPU_FAIL=init）")),
+                // a driver that takes the process down, or never answers
+                Some("crash") => std::process::abort(),
+                Some("hang") => std::thread::sleep(std::time::Duration::from_secs(3600)),
+                _ => {}
+            }
         }
         let instance = wgpu::Instance::new(desc);
-        let surface = instance.create_surface(window.clone()).context("無法建立視窗的繪圖表面")?;
+        let surface = window.surface(&instance)?;
         let adapter = instance
             .request_adapter(&wgpu::RequestAdapterOptions {
                 power_preference: wgpu::PowerPreference::LowPower,
                 compatible_surface: Some(&surface),
-                force_fallback_adapter: software,
+                force_fallback_adapter: force_warp,
                 apply_limit_buckets: false,
             })
             .await
@@ -267,8 +334,10 @@ impl Renderer {
             .find(|f| matches!(f, wgpu::TextureFormat::Bgra8Unorm | wgpu::TextureFormat::Rgba8Unorm))
             .or_else(|| caps.formats.first().copied())
             .with_context(|| format!("這張顯示卡不能畫在這個視窗上（{info}）"))?;
+        // software drawing copies the pre-scaled background straight into each frame
+        let copy_bg = software && caps.usages.contains(wgpu::TextureUsages::COPY_DST);
         let config = wgpu::SurfaceConfiguration {
-            usage: wgpu::TextureUsages::RENDER_ATTACHMENT,
+            usage: if copy_bg { wgpu::TextureUsages::RENDER_ATTACHMENT | wgpu::TextureUsages::COPY_DST } else { wgpu::TextureUsages::RENDER_ATTACHMENT },
             format,
             width: size.width.max(1),
             height: size.height.max(1),
@@ -332,13 +401,16 @@ impl Renderer {
         });
         let background = upload_image(&device, &queue, background);
         let fonts = Fonts::new();
-        let content_text = TextLayer::new(&device, &queue, FMT);
-        let top_text = TextLayer::new(&device, &queue, FMT);
+        // software drawing renders every layer straight into the window: its text in the window's format
+        let text_fmt = if software { format } else { FMT };
+        let content_text = TextLayer::new(&device, &queue, text_fmt);
+        let top_text = TextLayer::new(&device, &queue, text_fmt);
         let text = TextLayer::new(&device, &queue, format);
-        let mask_text = TextLayer::new(&device, &queue, FMT);
-        let sel_text = TextLayer::new(&device, &queue, FMT);
+        let mask_text = TextLayer::new(&device, &queue, text_fmt);
+        let sel_text = TextLayer::new(&device, &queue, text_fmt);
         let sbos = [&glass_sbo, &pill_sbo, &lens_sbo];
         let targets = Targets::new(&pipes, &device, &frame_ubo, &vibrant_ubo, sbos, &background, config.width, config.height);
+        let light_bg = software.then(|| light_background(&device, &queue, &pipes, &targets, &config));
         // rewritten every frame a group is drawn (buffer() adds COPY_DST)
         let ubo = |label| buffer(&device, label, std::mem::size_of::<XformUbo>(), wgpu::BufferUsages::UNIFORM);
         let group_ubos = (0..MAX_GROUPS).map(|_| [ubo("group across"), ubo("group down")]).collect();
@@ -354,11 +426,13 @@ impl Renderer {
         }
         Ok(Renderer {
             instance,
-            window,
             surface,
             trouble,
             info,
             software,
+            light_bg,
+            copy_bg,
+            text_remade: false,
             device,
             queue,
             config,
@@ -388,15 +462,18 @@ impl Renderer {
             group_texts: Vec::new(),
             groups: None,
             groups_idle: 0,
+            window,
         })
     }
 
     /// Make the blur-group textures for the current size (once), and text layers for `n` groups.
     fn ensure_groups(&mut self, n: usize) {
+        let fmt = if self.software { self.config.format } else { FMT };
         while self.group_texts.len() < n {
-            self.group_texts.push(TextLayer::new(&self.device, &self.queue, FMT));
+            self.group_texts.push(TextLayer::new(&self.device, &self.queue, fmt));
         }
-        if self.groups.is_some() {
+        // software drawing leaves the blur out: no textures for it
+        if self.groups.is_some() || self.software {
             return;
         }
         let (w, h) = (self.config.width, self.config.height);
@@ -429,6 +506,9 @@ impl Renderer {
         let sbos = [&self.glass_sbo, &self.pill_sbo, &self.lens_sbo];
         self.groups = None;
         self.targets = Targets::new(&self.pipes, &self.device, &self.frame_ubo, &self.vibrant_ubo, sbos, &self.background, width, height);
+        if self.software {
+            self.light_bg = Some(light_background(&self.device, &self.queue, &self.pipes, &self.targets, &self.config));
+        }
     }
 
     /// Which adapter draws the window (for the log).
@@ -467,13 +547,13 @@ impl Renderer {
                 return Ok(false);
             }
             wgpu::CurrentSurfaceTexture::Lost => {
-                self.surface = self.instance.create_surface(self.window.clone()).context("無法重新建立視窗的繪圖表面")?;
+                self.surface = self.window.surface(&self.instance).context("無法重新建立視窗的繪圖表面")?;
                 self.surface.configure(&self.device, &self.config);
                 return Ok(false);
             }
         };
         let view = frame.texture.create_view(&wgpu::TextureViewDescriptor::default());
-        self.draw(scene, atlas, &view)?;
+        self.draw(scene, atlas, &view, &frame.texture)?;
         self.queue.present(frame);
         if suboptimal {
             self.surface.configure(&self.device, &self.config);
@@ -501,11 +581,11 @@ impl Renderer {
             sample_count: 1,
             dimension: wgpu::TextureDimension::D2,
             format: self.config.format,
-            usage: wgpu::TextureUsages::RENDER_ATTACHMENT | wgpu::TextureUsages::COPY_SRC,
+            usage: wgpu::TextureUsages::RENDER_ATTACHMENT | wgpu::TextureUsages::COPY_SRC | wgpu::TextureUsages::COPY_DST,
             view_formats: &[],
         });
         let view = target.create_view(&wgpu::TextureViewDescriptor::default());
-        self.draw(scene, atlas, &view)?;
+        self.draw(scene, atlas, &view, &target)?;
         let row = (w * 4).div_ceil(256) * 256;
         let buf = self.device.create_buffer(&wgpu::BufferDescriptor {
             label: Some("screenshot readback"),
@@ -575,7 +655,109 @@ impl Renderer {
         self.atlas_generation = atlas.generation;
     }
 
-    fn draw(&mut self, scene: &Scene, atlas: &IconAtlas, target: &wgpu::TextureView) -> Result<()> {
+    /// Software drawing (Windows' WARP, where a pass over the whole window costs about 0.1 s): the background copied
+    /// in from its window-sized copy, then a single pass of small shapes — the page, its pinned top, glass as flat
+    /// fills, the tab bar's content in plain colours, the overlay, blur groups without blur (render/light.rs).
+    fn draw_light(&mut self, scene: &Scene, atlas: &IconAtlas, target: &wgpu::TextureView, target_tex: &wgpu::Texture) -> Result<()> {
+        let (w, h) = (self.config.width, self.config.height);
+        self.sync_atlas(atlas);
+        self.sync_images(&scene.image_uploads);
+        self.queue.write_buffer(&self.frame_ubo, 0, bytemuck::bytes_of(&FrameUbo { screen: [w as f32, h as f32, self.scale, scene.time] }));
+        let light = scene.light;
+        let mut frost = Vec::new();
+        light::frost(&scene.frost, [w as f32, h as f32], self.scale, light, &mut frost);
+        let mut glass = Vec::new();
+        for g in &scene.glass {
+            light::glass(g, light::backdrop(light), light, true, &mut glass);
+        }
+        glass.extend(scene.pills.iter().filter_map(|p| light::pill(p, light)));
+        if let Some(lens) = &scene.lens {
+            light::glass(lens, light::backdrop(light), light, false, &mut glass);
+        }
+        let (bar_sprites, bar_texts) = light::vibrant(scene, light);
+        let ng = scene.groups.len().min(MAX_GROUPS);
+        let groups: Vec<_> = scene.groups[..ng].iter().map(|g| light::group(&g.rects, &g.sprites, &g.texts, g.opacity)).collect();
+        // rects: content, scroll edges, top, glass, overlay, groups; sprites: content, top, tab bar, overlay, groups
+        let mut rect_parts: Vec<&Vec<RectGpu>> = vec![&scene.content_rects, &frost, &scene.top_rects, &glass, &scene.overlay_rects];
+        rect_parts.extend(groups.iter().map(|g| &g.0));
+        let rr = pack(&self.queue, &self.rects, &rect_parts);
+        let mut sprite_parts: Vec<&Vec<SpriteGpu>> = vec![&scene.content_sprites, &scene.top_sprites, &bar_sprites, &scene.overlay_sprites];
+        sprite_parts.extend(groups.iter().map(|g| &g.1));
+        let sr = pack(&self.queue, &self.sprites, &sprite_parts);
+        if ng > 0 {
+            self.ensure_groups(ng);
+        }
+        // on Windows' software adapter, text layers made while the renderer was set up draw nothing (WARP; found by
+        // trial: made again at the first frame, they draw): make them again the first time
+        if !self.text_remade {
+            self.text_remade = true;
+            let f = self.config.format;
+            self.content_text = TextLayer::new(&self.device, &self.queue, f);
+            self.top_text = TextLayer::new(&self.device, &self.queue, f);
+            self.mask_text = TextLayer::new(&self.device, &self.queue, f);
+            self.text = TextLayer::new(&self.device, &self.queue, f);
+        }
+        let size = [w, h];
+        let f = &mut self.fonts;
+        self.content_text.prepare(f, &self.device, &self.queue, size, self.scale, &scene.content_texts)?;
+        self.top_text.prepare(f, &self.device, &self.queue, size, self.scale, &scene.top_texts)?;
+        self.mask_text.prepare(f, &self.device, &self.queue, size, self.scale, &bar_texts)?;
+        self.text.prepare(f, &self.device, &self.queue, size, self.scale, &scene.texts)?;
+        for (i, g) in groups.iter().enumerate() {
+            self.group_texts[i].prepare(f, &self.device, &self.queue, size, self.scale, &g.2)?;
+        }
+
+        let p = &self.pipes;
+        let mut enc = self.device.create_command_encoder(&wgpu::CommandEncoderDescriptor { label: Some("frame (software)") });
+        let copied = match (&self.light_bg, self.copy_bg) {
+            (Some(bg), true) => {
+                enc.copy_texture_to_texture(bg.as_image_copy(), target_tex.as_image_copy(), wgpu::Extent3d { width: w, height: h, depth_or_array_layers: 1 });
+                true
+            }
+            _ => false,
+        };
+        {
+            let mut pass = if copied { begin_load(&mut enc, target, "software") } else { begin(&mut enc, target, "software", None) };
+            if !copied {
+                pass.set_pipeline(&p.cover_pipe_surface);
+                pass.set_bind_group(0, &self.targets.cover_group, &[]);
+                pass.draw(0..3, 0..1);
+            }
+            let (rect, sprite) = (&p.rect_pipe_surface, &p.sprite_pipe_surface);
+            draw_range(&mut pass, rect, &self.rect_group, &rr[0]);
+            draw_range(&mut pass, sprite, &self.sprite_group, &sr[0]);
+            self.content_text.render(&mut pass)?;
+            draw_range(&mut pass, rect, &self.rect_group, &rr[1]);
+            draw_range(&mut pass, rect, &self.rect_group, &rr[2]);
+            draw_range(&mut pass, sprite, &self.sprite_group, &sr[1]);
+            self.top_text.render(&mut pass)?;
+            draw_range(&mut pass, rect, &self.rect_group, &rr[3]);
+            draw_range(&mut pass, sprite, &self.sprite_group, &sr[2]);
+            self.mask_text.render(&mut pass)?;
+            draw_range(&mut pass, rect, &self.rect_group, &rr[4]);
+            draw_range(&mut pass, sprite, &self.sprite_group, &sr[3]);
+            self.text.render(&mut pass)?;
+            for i in 0..ng {
+                draw_range(&mut pass, rect, &self.rect_group, &rr[5 + i]);
+                draw_range(&mut pass, sprite, &self.sprite_group, &sr[4 + i]);
+                self.group_texts[i].render(&mut pass)?;
+            }
+        }
+        self.queue.submit([enc.finish()]);
+        self.content_text.trim();
+        self.top_text.trim();
+        self.mask_text.trim();
+        self.text.trim();
+        for t in &mut self.group_texts[..ng] {
+            t.trim();
+        }
+        Ok(())
+    }
+
+    fn draw(&mut self, scene: &Scene, atlas: &IconAtlas, target: &wgpu::TextureView, target_tex: &wgpu::Texture) -> Result<()> {
+        if self.software {
+            return self.draw_light(scene, atlas, target, target_tex);
+        }
         let (w, h) = (self.config.width as f32, self.config.height as f32);
         self.sync_atlas(atlas);
         self.sync_images(&scene.image_uploads);
@@ -860,6 +1042,7 @@ impl Pipes {
         let list = wgpu::PrimitiveTopology::TriangleList;
         Pipes {
             cover_pipe: pipeline(device, &full_pl, &shaders, "vs_full", "fs_cover", FMT, None, list),
+            cover_pipe_surface: pipeline(device, &full_pl, &shaders, "vs_full", "fs_cover", surface_format, None, list),
             down_pipe: pipeline(device, &full_pl, &shaders, "vs_full", "fs_down", FMT, None, list),
             blit_pipe: pipeline(device, &full_pl, &shaders, "vs_full", "fs_blit", FMT, None, list),
             glass_pipe: pipeline(device, &glass_pl, &glass_src, "vs_main", "fs_main", FMT, premul, strip),
@@ -1055,6 +1238,31 @@ fn full_group(device: &wgpu::Device, layout: &wgpu::BindGroupLayout, ubo: &wgpu:
     })
 }
 
+/// Software drawing's background: the picture scaled to cover the window, in the window's format, drawn once (one
+/// pass over the window; then each frame only copies it).
+fn light_background(device: &wgpu::Device, queue: &wgpu::Queue, p: &Pipes, t: &Targets, config: &wgpu::SurfaceConfiguration) -> wgpu::Texture {
+    let tex = device.create_texture(&wgpu::TextureDescriptor {
+        label: Some("background, window-sized"),
+        size: wgpu::Extent3d { width: config.width, height: config.height, depth_or_array_layers: 1 },
+        mip_level_count: 1,
+        sample_count: 1,
+        dimension: wgpu::TextureDimension::D2,
+        format: config.format,
+        usage: wgpu::TextureUsages::RENDER_ATTACHMENT | wgpu::TextureUsages::COPY_SRC,
+        view_formats: &[],
+    });
+    let view = tex.create_view(&wgpu::TextureViewDescriptor::default());
+    let mut enc = device.create_command_encoder(&wgpu::CommandEncoderDescriptor { label: Some("background, window-sized") });
+    {
+        let mut pass = begin(&mut enc, &view, "background, window-sized", None);
+        pass.set_pipeline(&p.cover_pipe_surface);
+        pass.set_bind_group(0, &t.cover_group, &[]);
+        pass.draw(0..3, 0..1);
+    }
+    queue.submit([enc.finish()]);
+    tex
+}
+
 fn begin<'a>(enc: &'a mut wgpu::CommandEncoder, view: &'a wgpu::TextureView, label: &str, clear: Option<wgpu::Color>) -> wgpu::RenderPass<'a> {
     enc.begin_render_pass(&wgpu::RenderPassDescriptor {
         label: Some(label),
@@ -1116,3 +1324,9 @@ fn upload_image(device: &wgpu::Device, queue: &wgpu::Queue, img: &image::RgbaIma
     );
     (tex.create_view(&Default::default()), [w, h])
 }
+
+// the renderer is made on a thread of its own while the window shows its start-up picture (main.rs)
+const _: fn() = || {
+    fn send<T: Send>() {}
+    send::<Renderer>();
+};

@@ -7,6 +7,8 @@
 //!
 //! `S1MP1E_GPU_FAIL` = init | frame | timeout makes the GPU renderer fail the way a player's might (refused at start,
 //! a device error after a second, no frame ever ready), to check that Windows' software renderer takes over.
+//! `S1MP1E_LIGHTMODE` draws the software renderer's light frame on the GPU, `S1MP1E_FRAMELOG=<file>` sums up the time
+//! between frames there at the end.
 
 /// The switch's value in a `devtools` build; always None otherwise.
 pub fn var(name: &str) -> Option<String> {

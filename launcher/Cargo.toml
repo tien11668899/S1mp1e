@@ -1,6 +1,6 @@
 [package]
 name = "s1mp1e-launcher"
-version = "0.3.1"
+version = "0.3.2"
 edition = "2021"
 description = "S1mp1e launcher — Rust + wgpu, Liquid Glass from iOS 26's own numbers"
 
@@ -45,6 +45,7 @@ ed25519-dalek = { version = "2", default-features = false, features = ["std"] }
 windows = { version = "0.58", features = [
     "Win32_Foundation",
     "Win32_Graphics_Dwm",
+    "Win32_Graphics_Gdi",
     "Win32_Security",
     "Win32_Security_Cryptography",
     "Win32_System_Threading",

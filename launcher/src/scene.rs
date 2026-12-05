@@ -146,6 +146,8 @@ pub const MAX_GROUPS: usize = 4;
 #[derive(Default)]
 pub struct Scene {
     pub time: f32,
+    /// light appearance (software drawing picks its flat colours by it)
+    pub light: bool,
     pub content_rects: Vec<RectGpu>,
     pub content_sprites: Vec<SpriteGpu>,
     pub content_texts: Vec<Text>,

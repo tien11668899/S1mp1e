@@ -7,6 +7,13 @@ use std::path::PathBuf;
 /// matches an Explorer window of a folder with that name, or the old launcher's window).
 pub const WINDOW_CLASS: &str = "S1mp1eLauncherWindow";
 
+/// The window class and the single-instance mutex in use: a devtools run may set S1MP1E_INSTANCE to keep apart from
+/// the launcher the player has open.
+pub fn instance_names() -> (String, String) {
+    let suffix = crate::dev::var("S1MP1E_INSTANCE").map(|s| format!("-{s}")).unwrap_or_default();
+    (format!("{WINDOW_CLASS}{suffix}"), format!(r"Local\S1mp1e-Launcher-v2{suffix}"))
+}
+
 #[cfg(windows)]
 mod imp {
     use super::PathBuf;
@@ -22,8 +29,8 @@ mod imp {
         SIGDN_FILESYSPATH,
     };
     use windows::Win32::UI::WindowsAndMessaging::{
-        FindWindowW, IsIconic, SetForegroundWindow, ShowWindow, SystemParametersInfoW, SPI_GETCLIENTAREAANIMATION, SW_RESTORE, SW_SHOW, SW_SHOWNORMAL,
-        SYSTEM_PARAMETERS_INFO_UPDATE_FLAGS,
+        FindWindowW, IsHungAppWindow, IsIconic, MessageBoxW, SetForegroundWindow, ShowWindow, SystemParametersInfoW, IDYES, MB_ICONWARNING, MB_SETFOREGROUND,
+        MB_YESNO, SPI_GETCLIENTAREAANIMATION, SW_RESTORE, SW_SHOW, SW_SHOWNORMAL, SYSTEM_PARAMETERS_INFO_UPDATE_FLAGS,
     };
 
     /// Longest clipboard text taken (UTF-16 units).
@@ -219,21 +226,146 @@ mod imp {
         }
     }
 
-    /// None when another launcher is already open (that window is brought to the front, restored if minimized).
+    /// None when another launcher is already open: its window is brought to the front (restored if minimized). One
+    /// that has stopped answering (Windows calls a window hung after 5 s without handling messages), or that never
+    /// made its window, would keep every later start from opening: the player is asked whether to end it, and on yes
+    /// it is ended and this start goes on.
     pub fn single_instance() -> Option<Instance> {
-        // SAFETY: a named mutex owned by the returned guard; the window found by class name belongs to the other
-        // launcher and is only shown and brought forward.
-        unsafe {
-            let h = CreateMutexW(None, true, w!("Local\\S1mp1e-Launcher-v2")).ok()?;
-            if GetLastError() == ERROR_ALREADY_EXISTS {
-                if let Ok(hwnd) = FindWindowW(&HSTRING::from(super::WINDOW_CLASS), PCWSTR::null()) {
-                    let _ = ShowWindow(hwnd, if IsIconic(hwnd).as_bool() { SW_RESTORE } else { SW_SHOW });
-                    let _ = SetForegroundWindow(hwnd);
-                }
+        let (class, mutex) = super::instance_names();
+        for attempt in 0..2 {
+            // SAFETY: a named mutex, owned by the returned guard or closed here.
+            let h = unsafe { CreateMutexW(None, true, &HSTRING::from(mutex.as_str())) }.ok()?;
+            // SAFETY: reads the calling thread's last error, set by CreateMutexW just above.
+            if unsafe { GetLastError() } != ERROR_ALREADY_EXISTS {
+                return Some(Instance(h));
+            }
+            // SAFETY: the handle just opened, closed once.
+            unsafe {
                 let _ = CloseHandle(h);
+            }
+            if attempt == 1 {
                 return None;
             }
-            Some(Instance(h))
+            // the other start may still be making its window
+            let mut window = None;
+            for _ in 0..30 {
+                // SAFETY: a lookup by class name; no pointers are kept.
+                if let Ok(hwnd) = unsafe { FindWindowW(&HSTRING::from(class.as_str()), PCWSTR::null()) } {
+                    window = Some(hwnd);
+                    break;
+                }
+                std::thread::sleep(std::time::Duration::from_millis(100));
+            }
+            match window {
+                // SAFETY: the other launcher's window, only asked whether it answers, shown and brought forward.
+                Some(hwnd) if !unsafe { IsHungAppWindow(hwnd) }.as_bool() => unsafe {
+                    let _ = ShowWindow(hwnd, if IsIconic(hwnd).as_bool() { SW_RESTORE } else { SW_SHOW });
+                    let _ = SetForegroundWindow(hwnd);
+                    return None;
+                },
+                found => {
+                    let ask = "S1mp1e 已經在執行，但沒有回應。\n\n要結束它，重新開啟 S1mp1e 嗎？";
+                    // SAFETY: two strings that outlive the call; no owner window.
+                    let answer =
+                        unsafe { MessageBoxW(HWND::default(), &HSTRING::from(ask), w!("S1mp1e"), MB_YESNO | MB_ICONWARNING | MB_SETFOREGROUND) };
+                    if answer != IDYES || !end_other_launchers(found) {
+                        return None;
+                    }
+                }
+            }
+        }
+        None
+    }
+
+    /// End the launcher that does not answer: the one owning `window`, or — with no window — every other process of
+    /// this same executable. True when they are gone.
+    fn end_other_launchers(window: Option<HWND>) -> bool {
+        use windows::Win32::System::ProcessStatus::EnumProcesses;
+        use windows::Win32::System::Threading::{
+            GetCurrentProcessId, OpenProcess, QueryFullProcessImageNameW, TerminateProcess, WaitForSingleObject, PROCESS_NAME_WIN32,
+            PROCESS_QUERY_LIMITED_INFORMATION, PROCESS_SYNCHRONIZE, PROCESS_TERMINATE,
+        };
+        use windows::Win32::UI::WindowsAndMessaging::GetWindowThreadProcessId;
+        let pids: Vec<u32> = match window {
+            Some(hwnd) => {
+                let mut pid = 0u32;
+                // SAFETY: writes the owning process id into `pid`, which outlives the call.
+                unsafe { GetWindowThreadProcessId(hwnd, Some(&mut pid)) };
+                vec![pid]
+            }
+            None => {
+                let Ok(me) = std::env::current_exe() else { return false };
+                let mut all = vec![0u32; 4096];
+                let mut bytes = 0u32;
+                // SAFETY: `all` holds 4096 ids and its size in bytes is passed; `bytes` receives how many were written.
+                if unsafe { EnumProcesses(all.as_mut_ptr(), (all.len() * 4) as u32, &mut bytes) }.is_err() {
+                    return false;
+                }
+                all.truncate(bytes as usize / 4);
+                // SAFETY: reads this process's id.
+                let mine = unsafe { GetCurrentProcessId() };
+                all.into_iter()
+                    .filter(|&pid| pid != mine && pid != 0)
+                    .filter(|&pid| {
+                        // SAFETY: a query-only handle, closed below; the name buffer and its length are passed together.
+                        unsafe {
+                            let Ok(h) = OpenProcess(PROCESS_QUERY_LIMITED_INFORMATION, false, pid) else { return false };
+                            let mut buf = [0u16; 1024];
+                            let mut len = buf.len() as u32;
+                            let named = QueryFullProcessImageNameW(h, PROCESS_NAME_WIN32, windows::core::PWSTR(buf.as_mut_ptr()), &mut len).is_ok();
+                            let _ = CloseHandle(h);
+                            named && me == std::path::Path::new(&String::from_utf16_lossy(&buf[..len as usize]))
+                        }
+                    })
+                    .collect()
+            }
+        };
+        let mut ended = !pids.is_empty();
+        for pid in pids.into_iter().filter(|&p| p != 0) {
+            // SAFETY: a terminate + wait handle on the process the player agreed to end, closed once.
+            unsafe {
+                match OpenProcess(PROCESS_TERMINATE | PROCESS_SYNCHRONIZE, false, pid) {
+                    Ok(h) => {
+                        let gone = TerminateProcess(h, 1).is_ok() && WaitForSingleObject(h, 5000) == windows::Win32::Foundation::WAIT_OBJECT_0;
+                        ended &= gone;
+                        let _ = CloseHandle(h);
+                    }
+                    Err(_) => ended = false,
+                }
+            }
+        }
+        ended
+    }
+
+    /// The start-up picture, painted with GDI while the renderer is made on its own thread: the window in the
+    /// appearance's background colour with the app icon in the middle.
+    pub fn paint_splash(hwnd: isize, dark: bool, scale: f32) {
+        use windows::Win32::Foundation::{COLORREF, LPARAM, RECT, WPARAM};
+        use windows::Win32::Graphics::Gdi::{CreateSolidBrush, DeleteObject, FillRect, GetDC, ReleaseDC};
+        use windows::Win32::UI::WindowsAndMessaging::{DrawIconEx, GetClientRect, SendMessageW, DI_NORMAL, HICON, ICON_SMALL, WM_GETICON};
+        let hwnd = HWND(hwnd as *mut _);
+        // SAFETY: GDI on this process's own window: its client rectangle, a device context released below, a brush
+        // deleted below, and the icon the window was given (owned by the window, only drawn).
+        unsafe {
+            let mut rc = RECT::default();
+            if GetClientRect(hwnd, &mut rc).is_err() {
+                return;
+            }
+            let dc = GetDC(hwnd);
+            if dc.is_invalid() {
+                return;
+            }
+            // BGR: black, or iOS's grouped background (242, 242, 247)
+            let brush = CreateSolidBrush(COLORREF(if dark { 0x0000_0000 } else { 0x00F7_F2F2 }));
+            FillRect(dc, &rc, brush);
+            let _ = DeleteObject(brush);
+            let icon = SendMessageW(hwnd, WM_GETICON, WPARAM(ICON_SMALL as usize), LPARAM(0));
+            if icon.0 != 0 {
+                let side = (64.0 * scale).round() as i32;
+                let (x, y) = ((rc.right - side) / 2, (rc.bottom - side) / 2);
+                let _ = DrawIconEx(dc, x, y, HICON(icon.0 as *mut _), side, side, 0, None, DI_NORMAL);
+            }
+            ReleaseDC(hwnd, dc);
         }
     }
 }
@@ -277,11 +409,12 @@ mod imp {
     pub fn single_instance() -> Option<Instance> {
         Some(Instance)
     }
+    pub fn paint_splash(_: isize, _: bool, _: f32) {}
 }
 
 pub use imp::{
-    clipboard_text, fatal, open_url, pick_files, pick_folder, reduce_motion, relaunched_outside_redirection_guard, set_clipboard_text, single_instance,
-    title_bar_dark,
+    clipboard_text, fatal, open_url, paint_splash, pick_files, pick_folder, reduce_motion, relaunched_outside_redirection_guard, set_clipboard_text,
+    single_instance, title_bar_dark,
 };
 
 #[cfg(test)]
