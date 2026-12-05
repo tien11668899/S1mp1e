@@ -1,0 +1,8 @@
+target-dev/
+target-release/
+target-clippy/
+reference/
+# the root .gitignore drops every bin/ folder (.NET outputs); this one is source
+!src/bin/
+# an application keeps its lock file (reproducible builds)
+!Cargo.lock

@@ -1,0 +1,5 @@
+# unwrap / expect / prints are fine in tests; shipping code handles every error (Cargo.toml [lints])
+allow-unwrap-in-tests = true
+allow-expect-in-tests = true
+allow-print-in-tests = true
+allow-dbg-in-tests = true
