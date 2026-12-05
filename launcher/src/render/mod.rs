@@ -155,7 +155,16 @@ impl Instances {
 }
 
 pub struct Renderer {
+    /// kept to make the surface again when Windows takes it away (CurrentSurfaceTexture::Lost)
+    instance: wgpu::Instance,
+    window: Arc<Window>,
     surface: wgpu::Surface<'static>,
+    /// a GPU error wgpu reported outside any error scope, or the device lost (a driver reset): the window cannot be
+    /// drawn on this device any more, so `render` hands it back and main.rs makes a renderer on the software adapter
+    trouble: Arc<std::sync::Mutex<Option<String>>>,
+    /// which adapter draws (for the log), and whether it is Windows' software renderer
+    info: String,
+    software: bool,
     device: wgpu::Device,
     queue: wgpu::Queue,
     config: wgpu::SurfaceConfiguration,
@@ -190,28 +199,40 @@ pub struct Renderer {
 }
 
 impl Renderer {
-    pub async fn new(window: Arc<Window>, background: &image::RgbaImage) -> Result<Self> {
+    /// A renderer for the window on the GPU — DX12 or Vulkan, whichever adapter Windows offers — or, with `software`,
+    /// on Windows' software adapter (WARP: the CPU draws; slower, but it runs where a GPU or its driver cannot run our
+    /// shaders). Anything the GPU refuses while everything is made (pipelines its driver cannot compile, memory) is an
+    /// error here, so the caller can try the software adapter instead of the launcher closing.
+    /// `S1MP1E_BACKEND` = vulkan / dx12 / warp picks one by hand.
+    pub async fn new(window: Arc<Window>, background: &image::RgbaImage, software: bool) -> Result<Self> {
         let size = window.inner_size();
         let scale = window.scale_factor() as f32;
         let mut desc = wgpu::InstanceDescriptor::new_without_display_handle();
-        desc.backends = match std::env::var("S1MP1E_BACKEND").as_deref() {
-            Ok("vulkan") => wgpu::Backends::VULKAN,
-            Ok("dx12") => wgpu::Backends::DX12,
+        let backend = std::env::var("S1MP1E_BACKEND").unwrap_or_default();
+        let software = software || backend == "warp";
+        desc.backends = match backend.as_str() {
+            "vulkan" if !software => wgpu::Backends::VULKAN,
+            "dx12" | "warp" => wgpu::Backends::DX12,
+            // WARP is a DX12 adapter
+            _ if software => wgpu::Backends::DX12,
             _ => wgpu::Backends::DX12 | wgpu::Backends::VULKAN,
         };
+        if !software && crate::dev::var("S1MP1E_GPU_FAIL").as_deref() == Some("init") {
+            return Err(anyhow!("測試：顯示卡初始化失敗（S1MP1E_GPU_FAIL=init）"));
+        }
         let instance = wgpu::Instance::new(desc);
-        let surface = instance.create_surface(window).context("無法建立視窗的繪圖表面")?;
-        // the GPU first; without a usable one (a remote desktop, a VM, a broken driver) Windows' software adapter
-        let options = |fallback| wgpu::RequestAdapterOptions {
-            power_preference: wgpu::PowerPreference::LowPower,
-            compatible_surface: Some(&surface),
-            force_fallback_adapter: fallback,
-            apply_limit_buckets: false,
-        };
-        let adapter = match instance.request_adapter(&options(false)).await {
-            Ok(a) => a,
-            Err(_) => instance.request_adapter(&options(true)).await.context("找不到可以用的顯示卡，也無法改用軟體繪圖")?,
-        };
+        let surface = instance.create_surface(window.clone()).context("無法建立視窗的繪圖表面")?;
+        let adapter = instance
+            .request_adapter(&wgpu::RequestAdapterOptions {
+                power_preference: wgpu::PowerPreference::LowPower,
+                compatible_surface: Some(&surface),
+                force_fallback_adapter: software,
+                apply_limit_buckets: false,
+            })
+            .await
+            .context(if software { "無法改用 Windows 的軟體繪圖" } else { "找不到可以用的顯示卡" })?;
+        let a = adapter.get_info();
+        let info = format!("{} ({:?}, {:?}, driver {} {})", a.name, a.backend, a.device_type, a.driver, a.driver_info);
         let (device, queue) = adapter
             .request_device(&wgpu::DeviceDescriptor {
                 label: Some("s1mp1e"),
@@ -223,11 +244,29 @@ impl Renderer {
                 ..Default::default()
             })
             .await
-            .context("request device")?;
+            .with_context(|| format!("顯示卡不接受啟動器的設定（{info}）"))?;
+        // wgpu's default reaction to an error outside a scope is to panic, which would close the launcher: keep the
+        // first one instead, and the device being lost (a driver reset), for `render` to hand back
+        let trouble: Arc<std::sync::Mutex<Option<String>>> = Arc::default();
+        let keep = |slot: &Arc<std::sync::Mutex<Option<String>>>, what: String| {
+            if let Ok(mut t) = slot.lock() {
+                t.get_or_insert(what);
+            }
+        };
+        let slot = trouble.clone();
+        device.on_uncaptured_error(Arc::new(move |e: wgpu::Error| keep(&slot, format!("繪圖錯誤：{e}"))));
+        let slot = trouble.clone();
+        device.set_device_lost_callback(move |reason, msg| keep(&slot, format!("顯示卡驅動程式重設了（{reason:?}）：{msg}")));
+        let scopes = [wgpu::ErrorFilter::Validation, wgpu::ErrorFilter::OutOfMemory, wgpu::ErrorFilter::Internal].map(|f| device.push_error_scope(f));
 
         let caps = surface.get_capabilities(&adapter);
-        let format =
-            caps.formats.iter().copied().find(|f| matches!(f, wgpu::TextureFormat::Bgra8Unorm | wgpu::TextureFormat::Rgba8Unorm)).unwrap_or(caps.formats[0]);
+        let format = caps
+            .formats
+            .iter()
+            .copied()
+            .find(|f| matches!(f, wgpu::TextureFormat::Bgra8Unorm | wgpu::TextureFormat::Rgba8Unorm))
+            .or_else(|| caps.formats.first().copied())
+            .with_context(|| format!("這張顯示卡不能畫在這個視窗上（{info}）"))?;
         let config = wgpu::SurfaceConfiguration {
             usage: wgpu::TextureUsages::RENDER_ATTACHMENT,
             format,
@@ -235,7 +274,7 @@ impl Renderer {
             height: size.height.max(1),
             present_mode: wgpu::PresentMode::AutoVsync,
             desired_maximum_frame_latency: 2,
-            alpha_mode: caps.alpha_modes[0],
+            alpha_mode: caps.alpha_modes.first().copied().unwrap_or(wgpu::CompositeAlphaMode::Auto),
             view_formats: vec![],
             color_space: wgpu::SurfaceColorSpace::Auto,
         };
@@ -303,8 +342,23 @@ impl Renderer {
         // rewritten every frame a group is drawn (buffer() adds COPY_DST)
         let ubo = |label| buffer(&device, label, std::mem::size_of::<XformUbo>(), wgpu::BufferUsages::UNIFORM);
         let group_ubos = (0..MAX_GROUPS).map(|_| [ubo("group across"), ubo("group down")]).collect();
+        // the scopes come off in the reverse order they went on; the first error means this device cannot draw us
+        let [validation, memory, internal] = scopes;
+        for scope in [internal, memory, validation] {
+            if let Some(e) = scope.pop().await {
+                return Err(anyhow!("這張顯示卡跑不了啟動器的繪圖（{info}）：{e}"));
+            }
+        }
+        if let Some(t) = trouble.lock().ok().and_then(|mut t| t.take()) {
+            return Err(anyhow!("{t}（{info}）"));
+        }
         Ok(Renderer {
+            instance,
+            window,
             surface,
+            trouble,
+            info,
+            software,
             device,
             queue,
             config,
@@ -377,19 +431,63 @@ impl Renderer {
         self.targets = Targets::new(&self.pipes, &self.device, &self.frame_ubo, &self.vibrant_ubo, sbos, &self.background, width, height);
     }
 
-    pub fn render(&mut self, scene: &Scene, atlas: &IconAtlas) -> Result<()> {
-        let frame = match self.surface.get_current_texture() {
-            wgpu::CurrentSurfaceTexture::Success(f) | wgpu::CurrentSurfaceTexture::Suboptimal(f) => f,
-            wgpu::CurrentSurfaceTexture::Outdated | wgpu::CurrentSurfaceTexture::Lost => {
-                self.surface.configure(&self.device, &self.config);
-                return Ok(());
+    /// Which adapter draws the window (for the log).
+    pub fn info(&self) -> &str {
+        &self.info
+    }
+
+    /// Whether this is Windows' software renderer (the GPU path failed).
+    pub fn software(&self) -> bool {
+        self.software
+    }
+
+    /// Draw a frame. Ok(false) when the window could not take one just now — the GPU still busy with the last one
+    /// (timeout), the window minimised or covered, the surface out of date or lost and made again: as wgpu asks, that
+    /// frame is skipped and the next is tried later. An error only when this device cannot draw any more (a GPU
+    /// error, a driver reset): the caller makes a new renderer.
+    pub fn render(&mut self, scene: &Scene, atlas: &IconAtlas) -> Result<bool> {
+        if !self.software && scene.time > 1.0 {
+            match crate::dev::var("S1MP1E_GPU_FAIL").as_deref() {
+                Some("frame") => {
+                    if let Ok(mut t) = self.trouble.lock() {
+                        t.get_or_insert("測試：顯示卡驅動程式重設了（S1MP1E_GPU_FAIL=frame）".into());
+                    }
+                }
+                Some("timeout") => return Ok(false),
+                _ => {}
             }
-            other => return Err(anyhow!("surface: {other:?}")),
+        }
+        self.check()?;
+        let (frame, suboptimal) = match self.surface.get_current_texture() {
+            wgpu::CurrentSurfaceTexture::Success(f) => (f, false),
+            wgpu::CurrentSurfaceTexture::Suboptimal(f) => (f, true),
+            wgpu::CurrentSurfaceTexture::Timeout | wgpu::CurrentSurfaceTexture::Occluded => return Ok(false),
+            wgpu::CurrentSurfaceTexture::Outdated | wgpu::CurrentSurfaceTexture::Validation => {
+                self.surface.configure(&self.device, &self.config);
+                return Ok(false);
+            }
+            wgpu::CurrentSurfaceTexture::Lost => {
+                self.surface = self.instance.create_surface(self.window.clone()).context("無法重新建立視窗的繪圖表面")?;
+                self.surface.configure(&self.device, &self.config);
+                return Ok(false);
+            }
         };
         let view = frame.texture.create_view(&wgpu::TextureViewDescriptor::default());
         self.draw(scene, atlas, &view)?;
         self.queue.present(frame);
-        Ok(())
+        if suboptimal {
+            self.surface.configure(&self.device, &self.config);
+        }
+        self.check()?;
+        Ok(true)
+    }
+
+    /// A GPU error or a lost device since the last look: this renderer is done.
+    fn check(&self) -> Result<()> {
+        match self.trouble.lock().ok().and_then(|t| t.clone()) {
+            Some(t) => Err(anyhow!("{t}（{}）", self.info)),
+            None => Ok(()),
+        }
     }
 
     /// Render one frame into an offscreen texture and save it as PNG (the launcher's own screenshot; no screen capture).

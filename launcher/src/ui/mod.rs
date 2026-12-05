@@ -982,6 +982,12 @@ impl Ui {
         }
     }
 
+    /// The renderer was made again (Windows' software renderer took over): the pictures the old one held are made
+    /// and asked of the core again.
+    pub fn gpu_reset(&mut self) {
+        self.images = images::ImageAtlas::default();
+    }
+
     /// Anything still moving (keep drawing).
     pub fn animating(&self) -> bool {
         self.tabbar.animating()

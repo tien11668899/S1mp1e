@@ -1,6 +1,6 @@
 [package]
 name = "s1mp1e-launcher"
-version = "0.3.0"
+version = "0.3.1"
 edition = "2021"
 description = "S1mp1e launcher — Rust + wgpu, Liquid Glass from iOS 26's own numbers"
 

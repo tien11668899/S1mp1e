@@ -121,7 +121,15 @@ struct App {
     title_press: Option<(Instant, [f32; 2])>,
     /// the window edge under the pointer (its resize cursor is showing)
     edge: Option<ResizeDirection>,
+    /// since when no frame could be shown in the window (the GPU timing out every time): after UNSHOWN_LIMIT the
+    /// software renderer takes over
+    unshown_since: Option<Instant>,
+    /// lines for the launcher's log until the core runs (which adapter draws, why the software renderer took over)
+    notes: Vec<String>,
 }
+
+/// A window that has shown no frame for this long (s) is on a GPU that will not draw it.
+const UNSHOWN_LIMIT: f32 = 5.0;
 
 /// How close to the window's edge (pt) a press resizes it, and how far a corner reaches along each side.
 const EDGE: f32 = 5.0;
@@ -186,6 +194,40 @@ impl App {
     fn fail(&mut self, el: &ActiveEventLoop, e: anyhow::Error) {
         self.error = Some(e);
         el.exit();
+    }
+
+    /// The renderer cannot draw any more (a GPU error, a driver reset, frames that never come): carry on with one on
+    /// Windows' software renderer. Only when that one fails too does the launcher have to close.
+    fn fall_back(&mut self, el: &ActiveEventLoop, window: &Arc<Window>, why: anyhow::Error) {
+        let was_software = self.renderer.as_ref().is_some_and(|r| r.software());
+        // the device and the window's surface go first, so the new one can take the window
+        self.renderer = None;
+        self.unshown_since = None;
+        if was_software {
+            return self.fail(el, why);
+        }
+        self.notes.push(format!("顯示卡無法繼續繪圖，改用 Windows 軟體繪圖：{why:#}"));
+        let made = background().and_then(|bg| pollster::block_on(render::Renderer::new(window.clone(), &bg, true)));
+        match made {
+            Ok(r) => {
+                self.notes.push(format!("繪圖（軟體）：{}", r.info()));
+                self.renderer = Some(r);
+                // the pictures lived in the old device's memory: they are made and asked for again
+                self.ui.gpu_reset();
+                self.flush_notes();
+                window.request_redraw();
+            }
+            Err(e) => self.fail(el, why.context(format!("改用軟體繪圖也失敗：{e:#}"))),
+        }
+    }
+
+    /// The log lines kept until the core runs.
+    fn flush_notes(&mut self) {
+        if let Some(core) = &self.core {
+            for n in self.notes.drain(..) {
+                core.send(core::Command::Note(n));
+            }
+        }
     }
 
     fn to_pt(&self, x: f64, y: f64) -> [f32; 2] {
@@ -301,9 +343,11 @@ impl ApplicationHandler<UserEvent> for App {
         let (sw, sh) = dev::var("S1MP1E_SIZE")
             .and_then(|s| s.split_once('x').and_then(|(a, b)| Some((a.parse::<f64>().ok()?, b.parse::<f64>().ok()?))))
             .unwrap_or((1180.0, 760.0));
-        // no system title bar: the launcher draws its own (ui/chrome.rs), as the old one did
+        // no system title bar: the launcher draws its own (ui/chrome.rs), as the old one did; hidden until it can be
+        // drawn (no blank window while the GPU compiles the shaders)
         let mut attrs = Window::default_attributes()
             .with_title("S1mp1e")
+            .with_visible(false)
             .with_decorations(false)
             .with_inner_size(winit::dpi::LogicalSize::new(sw, sh))
             .with_min_inner_size(winit::dpi::LogicalSize::new(760.0, 560.0));
@@ -323,8 +367,18 @@ impl ApplicationHandler<UserEvent> for App {
         self.ui.system_light = window.theme() == Some(winit::window::Theme::Light);
         set_title_bar(&window, !self.ui.light());
         let Some(bg) = self.background.take() else { return self.fail(el, anyhow::anyhow!("背景圖片沒有載入")) };
-        match pollster::block_on(render::Renderer::new(window.clone(), &bg)) {
+        // the GPU first; when it cannot draw the launcher (no DX12 / Vulkan, a driver that cannot compile the
+        // shaders, too little memory), Windows' software renderer: slower, but the launcher opens
+        let made = match pollster::block_on(render::Renderer::new(window.clone(), &bg, false)) {
+            Ok(r) => Ok(r),
+            Err(e) => {
+                self.notes.push(format!("顯示卡無法繪圖，改用 Windows 軟體繪圖：{e:#}"));
+                pollster::block_on(render::Renderer::new(window.clone(), &bg, true)).map_err(|soft| e.context(format!("改用軟體繪圖也失敗：{soft:#}")))
+            }
+        };
+        match made {
             Ok(r) => {
+                self.notes.push(format!("繪圖：{}{}", r.info(), if r.software() { "（軟體）" } else { "" }));
                 let size = r.size();
                 self.ui.scale = r.scale();
                 self.ui.size = [size[0] as f32 / r.scale(), size[1] as f32 / r.scale()];
@@ -332,6 +386,7 @@ impl ApplicationHandler<UserEvent> for App {
             }
             Err(e) => return self.fail(el, e),
         }
+        window.set_visible(true);
         if self.core.is_none() && !dev::on("S1MP1E_FAKE") && self.script.is_none() && self.shot.is_none() && self.seq.is_none() {
             let proxy = self.proxy.clone();
             match core::Core::start(move || {
@@ -340,6 +395,7 @@ impl ApplicationHandler<UserEvent> for App {
                 Ok(c) => self.core = Some(c),
                 Err(e) => return self.fail(el, anyhow::Error::new(e).context("無法啟動啟動器核心")),
             }
+            self.flush_notes();
         }
         window.request_redraw();
         self.window = Some(window);
@@ -585,10 +641,29 @@ impl ApplicationHandler<UserEvent> for App {
                         return;
                     }
                 }
-                if let Err(e) = r.render(&scene, &self.atlas) {
-                    return self.fail(el, e);
+                let shown = r.render(&scene, &self.atlas);
+                let software = r.software();
+                let minimized = window.is_minimized() == Some(true);
+                match shown {
+                    Ok(true) => self.unshown_since = None,
+                    // a frame the window could not take just now (the GPU still busy, minimised, the surface made
+                    // again) is tried again; when none comes for long, this GPU will not draw the window
+                    Ok(false) if !minimized => {
+                        let since = *self.unshown_since.get_or_insert(now);
+                        if !software && since.elapsed().as_secs_f32() > UNSHOWN_LIMIT {
+                            return self.fall_back(el, &window, anyhow::anyhow!("{UNSHOWN_LIMIT} 秒都沒有畫面可以顯示"));
+                        }
+                        window.request_redraw();
+                    }
+                    Ok(false) => self.unshown_since = None,
+                    Err(e) => return self.fall_back(el, &window, e),
                 }
                 self.flush(el, &window);
+                if minimized {
+                    // nothing to show until it is restored (Resized asks for a frame then)
+                    self.last = None;
+                    return;
+                }
                 let t = self.started.elapsed().as_secs_f32();
                 let mut again = self.shot.is_some() || self.ui.animating();
                 if let Some(limit) = self.exit_after {
@@ -862,6 +937,8 @@ fn run() -> Result<()> {
         gesture_from: None,
         title_press: None,
         edge: None,
+        unshown_since: None,
+        notes: Vec::new(),
     };
     event_loop.run_app(&mut app)?;
     if let Some(e) = app.error {

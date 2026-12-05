@@ -615,6 +615,8 @@ pub enum Command {
     /// a mod description in Traditional Chinese (Settings::translate); answered by `Event::Translated`
     Translate(String),
     Open(Place),
+    /// a line for the launcher's log from the UI (which GPU draws the window, a switch to software drawing)
+    Note(String),
 }
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Hash, Default)]

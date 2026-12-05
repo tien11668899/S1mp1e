@@ -899,6 +899,7 @@ impl Engine {
             | Command::Icon(_)
             | Command::Translate(_)) => self.mod_command(c),
             Command::Open(place) => self.open(place),
+            Command::Note(line) => self.log.info(&line),
         }
     }
 

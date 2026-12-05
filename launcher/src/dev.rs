@@ -3,7 +3,10 @@
 //!
 //! Only builds with the `devtools` feature read them (`cargo build --features devtools`). A release build sees none of
 //! them, so nothing in a player's environment can change what the launcher does. The one switch every build reads is
-//! `S1MP1E_BACKEND` (dx12 | vulkan), for a graphics driver that misbehaves.
+//! `S1MP1E_BACKEND` (dx12 | vulkan | warp), for a graphics driver that misbehaves.
+//!
+//! `S1MP1E_GPU_FAIL` = init | frame | timeout makes the GPU renderer fail the way a player's might (refused at start,
+//! a device error after a second, no frame ever ready), to check that Windows' software renderer takes over.
 
 /// The switch's value in a `devtools` build; always None otherwise.
 pub fn var(name: &str) -> Option<String> {
