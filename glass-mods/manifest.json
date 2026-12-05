@@ -1,0 +1,96 @@
+{
+  "format": 1,
+  "sequence": 1796425818,
+  "jars": {
+    "glass-1.12.2.jar": {
+      "sha256": "df56e69c5d8897176f882bd1174b3447f7fb60eb3af6eb0ae5aebeec584182e4",
+      "size": 10658190
+    },
+    "glass-1.13.2.jar": {
+      "sha256": "8693f2ca59c019f1c9ad0f4bfd08b2dff47f1ee10a79c4dc69b4b5b0042722f9",
+      "size": 9990101
+    },
+    "glass-1.14.4.jar": {
+      "sha256": "e3274e49b74147588513d19bceb7ee8dfb4a7d67b9a1687200da64c8da7d67ec",
+      "size": 9998415
+    },
+    "glass-1.15.2.jar": {
+      "sha256": "5c4e65d502229ea4bef2f8fc467ee1fcaa42960f31448ac196b5dd8152bf46a8",
+      "size": 10025388
+    },
+    "glass-1.16.5.jar": {
+      "sha256": "2873da0bb7edcbe557e302cff4a434740f7f201539eee0f38e956f3da65e11fd",
+      "size": 10066896
+    },
+    "glass-1.17.1.jar": {
+      "sha256": "dc63f6c6f3b012f3693f8792e4c755ecc9ace2cf91d946eed10e04d7ced506a8",
+      "size": 10087788
+    },
+    "glass-1.18.2.jar": {
+      "sha256": "7451cf75e5313581b80f184fbf2033564f1cd5984a6a87f23e4ac28af8e72043",
+      "size": 10220314
+    },
+    "glass-1.19.2.jar": {
+      "sha256": "4654cd68c8d879f5e93ebcb5fbc2602cc1b0470bced436f454bf0f375f9f1fea",
+      "size": 10218376
+    },
+    "glass-1.20.1.jar": {
+      "sha256": "e4859f7489d60fd362a73cacf583dc9417a68b5556541e9e5646ec48b5d4245a",
+      "size": 10204092
+    },
+    "glass-1.21.1.jar": {
+      "sha256": "c59a57f626cb34b9fadc4705271dde04e7b87d35593d9585e4cf4951b6ff1dce",
+      "size": 10169167
+    },
+    "glass-1.21.10.jar": {
+      "sha256": "e80e5c5ff12af224be77c46a7cbb677c1ca7c24d263ebf5354d6ab973fbe3d37",
+      "size": 10026455
+    },
+    "glass-1.21.11.jar": {
+      "sha256": "233a5de180512c54cf942eafed12ec223f6c68ec23e9f929e976dc49ea105eea",
+      "size": 10027687
+    },
+    "glass-1.21.3.jar": {
+      "sha256": "7dca304c553f76a69538cd05c581c12cb2348b4c37a749fe2f9966506febc8f0",
+      "size": 10170452
+    },
+    "glass-1.21.4.jar": {
+      "sha256": "b3ef700a7b51afa4b9d28762144447a3c0792733d936aa6a1de330724c92312d",
+      "size": 10158918
+    },
+    "glass-1.21.5.jar": {
+      "sha256": "7d47cc45db25ee7ec0488b85e091e853076da2cf62486274c2a661cdbbc4d2ac",
+      "size": 10162158
+    },
+    "glass-1.21.8.jar": {
+      "sha256": "a133cb4f0d20ca8829dbfcc226be4a174c637f55d4568f9b5cbaf39ec7947c17",
+      "size": 10030411
+    },
+    "glass-1.8.9-forgecompat.jar": {
+      "sha256": "15756ef3643e15f4b5bdba572e4fe1f7072bd88d6b6f64c5275538a1ce51007e",
+      "size": 4912312
+    },
+    "glass-1.8.9-ornithe.jar": {
+      "sha256": "c09e0f0548090c092b94a0da8d069bd13bea2c961898e2f753e60666266c4b6e",
+      "size": 11044969
+    },
+    "glass-1.8.9.jar": {
+      "sha256": "f35948cbdba8e7ebfc4012cefca09ae89f5200c642ccd5882d347251d818670e",
+      "size": 10654748
+    },
+    "glass-26.2.jar": {
+      "sha256": "12899f968f90d769be7e89fbf6146d3a9192c6ea347e0c39a314d0527f507196",
+      "size": 10466833
+    },
+    "glass-26.3.jar": {
+      "sha256": "caa6c32c92a8d5e16dcb5860f448e077311728a410069c1c00a2ab45a0c2c168",
+      "size": 12727052
+    }
+  },
+  "modsets": {
+    "modset-26.3.json": {
+      "sha256": "32ceb6ba750a198d9c1007020ef15ad0dda0f52d1877b79a1afd7c97f8a4d58a",
+      "size": 13913
+    }
+  }
+}
