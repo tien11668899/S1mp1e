@@ -4,6 +4,11 @@
   "compatibilityLevel": "JAVA_21",
   "client": [
     "LightBatchMixin",
+    "TitlePanoramaMixin",
+    "PauseInviteMixin",
+    "InviteChatMixin",
+    "InviteServerMixin",
+    "TitleScreenLayoutMixin",
     "HudExtractSkipMixin",
     "KnifeViewmodelMixin",
     "CsArmMixin",

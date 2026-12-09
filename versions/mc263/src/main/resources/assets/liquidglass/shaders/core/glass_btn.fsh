@@ -16,6 +16,17 @@ layout(std140) uniform DynamicTransforms {
 
 layout(location = 0) in vec2 vLocal;
 layout(location = 1) in vec4 vColor;
+layout(location = 2) flat in vec2 vPad;   // the quad's padding as a fraction of the element (glass.vsh)
+
+// The drop shadow fades out over the outer 60 % of the padded quad instead of stopping at its edge: the cut showed as a
+// faint square around glass buttons on light backgrounds (a 6-level step at GUI scale 2).
+float lgPadFade(vec2 padFrac, vec2 elemPx, vec2 halfPx, vec2 p) {
+    vec2 padPx = max(padFrac, vec2(0.0)) * elemPx;
+    float reach = min(padPx.x, padPx.y);
+    if (reach < 0.5) return 1.0;
+    vec2 toEdge = halfPx + padPx - abs(p);
+    return smoothstep(0.0, reach * 0.6, min(toEdge.x, toEdge.y));
+}
 layout(location = 0) out vec4 fragColor;
 
 const float BODY_A      = 0.13;  // resting body opacity (white)
@@ -48,7 +59,7 @@ void main() {
     vec2 ws = abs(ps) - bb;
     float gs2 = max(ws.x, ws.y);
     float ds = (gs2 > 0.0) ? length(max(ws, 0.0)) - radius : gs2 - radius;
-    float shadow = exp(-abs(ds) / SHADOW_EXPAND) * 0.6 * SHADOW_FACTOR;
+    float shadow = exp(-abs(ds) / SHADOW_EXPAND) * 0.6 * SHADOW_FACTOR * lgPadFade(vPad, elemPx, halfPx, p);
 
     if (cov <= 0.001 && shadow <= 0.004) discard;
 

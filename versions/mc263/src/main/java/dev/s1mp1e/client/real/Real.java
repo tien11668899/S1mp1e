@@ -75,6 +75,11 @@ public final class Real {
     private static final GpuTexture[] exposure = new GpuTexture[2];
     private static final GpuTextureView[] exposureView = new GpuTextureView[2];
     private static int exposureIndex;
+    /** 曝光停在現在的值（DevShot 拍全景：六個面要同一個曝光，接縫才不會一邊亮一邊暗）。 */
+    public static volatile boolean exposureFrozen;
+    /** 著色器的時間停在現在（DevShot 拍全景：雲、風、水波停在同一刻，六個面的接縫才對得起來）。 */
+    public static volatile boolean timeFrozen;
+    private static float frozenSeconds = -1.0F;
     private static boolean exposureFresh = true;
     private static GpuBuffer frameUbo;
     /** 大氣常數（atmosphere.glsl 的 RealAtmo：colortex5 第 0 列的前 16 格，每次大氣常數 pass 算完複製過來）。 */
@@ -360,6 +365,7 @@ public final class Real {
      * 只有主世界；效能 / 畫面 A/B 的 oldrain = B 換回原版的直條（我們的 weather.fsh）。
      */
     public static boolean screenWeatherOn() {
+        if (devNoPrecip) return false;
         RealPipelines.Passes p = pipes;
         return p != null && p.dimension == 0 && !rainFailed && activeNow() && !abOn("oldrain");
     }
@@ -1636,8 +1642,8 @@ public final class Real {
                 haveFogPrev = true;
             }
             GpuProfiler.mark("real volumetric");
-            // 眼睛的適應很慢：輪替時只在輪到的那幀更新（經過的時間在 rf_sched.z）
-            if (exposureThisFrame()) {
+            // 眼睛的適應很慢：輪替時只在輪到的那幀更新（經過的時間在 rf_sched.z）；拍全景時鎖住（六個面同一個曝光）
+            if (!exposureFrozen && exposureThisFrame()) {
                 expElapsed = 0.0F;
                 int src = exposureIndex, dst = 1 - exposureIndex;
                 try (RenderPass p = enc.createRenderPass(() -> "s1mp1e real: exposure", exposureView[dst], Optional.empty())) {
@@ -2996,6 +3002,12 @@ public final class Real {
         o = vec(o, w, h, 1.0F / w, 1.0F / h);
         long clock = level != null ? level.getOverworldClockTime() : 0L;
         float seconds = ((now - startNanos) / 1.0E9F) % 3600.0F;
+        if (timeFrozen) {
+            if (frozenSeconds < 0.0F) frozenSeconds = seconds;
+            seconds = frozenSeconds;
+        } else {
+            frozenSeconds = -1.0F;
+        }
         o = vec(o, seconds, dt, frameCounter, (float) Math.floorMod(clock, 24000L));
 
         float rain = level != null ? level.getRainLevel(pt) : 0.0F;
@@ -3447,6 +3459,8 @@ public final class Real {
     private static boolean climValid;
     private static float climHum = 0.5F, climTemp = 0.7F, climSnow, climNone, climLiquid = 1.0F, climCloudHum = 0.5F;
 
+    /** DevShot 全景：降水當成雪（climSnow = 1）；不畫降水本身（雪花由啟動器、主畫面即時畫，拍進全景會定格、接縫對不上）。 */
+    public static volatile boolean devSnow, devNoPrecip;
     /** DevShot：不管機率，這個早上一定有霧海（時間的變化照舊：凌晨三點起凝結、日出後散）。 */
     public static volatile boolean devFogSea;
     /** DevShot：強制一層卷層雲（冰暈、幻日、環天頂弧的測試；rf_invFog.w，clouds.glsl 的 veil）。0 = 照天氣。 */
@@ -3553,6 +3567,10 @@ public final class Real {
         climSnow += (climSnowT - climSnow) * k;
         climNone += (climNoneT - climNone) * k;
         climCloudHum += (climHumT - climCloudHum) * kc;
+        if (devSnow) {   // DevShot 全景：這裡下的是雪（不濕、雪霧），不管鏡頭所在的生態域
+            climSnow = 1.0F;
+            climNone = 0.0F;
+        }
         climLiquid = Math.max(0.0F, 1.0F - climSnow - climNone);
     }
 

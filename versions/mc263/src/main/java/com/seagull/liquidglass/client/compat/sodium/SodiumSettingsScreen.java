@@ -61,11 +61,7 @@ public final class SodiumSettingsScreen extends IosSplitScreen {
 
     /** Applies every pending change now (storage, reloads), as iOS Settings does. */
     private void apply() {
-        try {
-            cfg.applyAllOptions();
-        } catch (Throwable t) {
-            System.out.println("[S1mp1e] Sodium settings: apply failed: " + t);
-        }
+        SodiumInline.apply(cfg);
     }
 
     // ---- the sidebar: mods -> pages ----
@@ -134,11 +130,7 @@ public final class SodiumSettingsScreen extends IosSplitScreen {
     }
 
     private void resync() {
-        try {
-            if (!cfg.anyOptionChanged()) cfg.resetAllOptionsFromBindings();
-        } catch (Throwable t) {
-            System.out.println("[S1mp1e] Sodium settings: resync failed: " + t);
-        }
+        SodiumInline.resync();
     }
 
     // ---- a page: its groups as sections, its options as rows ----
@@ -159,95 +151,18 @@ public final class SodiumSettingsScreen extends IosSplitScreen {
         }
     }
 
-    /** An option's name. Sodium Extra names 26.x particles in English (its own zh_tw holds English values for some, and
-     *  it builds a literal "Geyser"-style fallback for the rest), so a name that is a particle id in words takes
-     *  S1mp1e's translation (assets/s1mp1e/lang, s1mp1e.particle.<id>) when there is one. */
-    private static String label(Component name) {
-        net.minecraft.locale.Language lang = net.minecraft.locale.Language.getInstance();
-        if (name.getContents() instanceof TranslatableContents tc && tc.getKey().startsWith("options.particles.minecraft.")) {
-            String alt = "s1mp1e.particle." + tc.getKey().substring("options.particles.minecraft.".length());
-            if (lang.has(alt)) return lang.getOrDefault(alt);
-        }
-        String s = name.getString();
-        String alt = "s1mp1e.particle." + s.trim().toLowerCase(Locale.ROOT).replace(' ', '_');
-        return lang.has(alt) ? lang.getOrDefault(alt) : s;
-    }
-
     private Row row(final Option o) {
-        String label = label(o.getName());
-        if (o instanceof BooleanOption) {
-            final BooleanOption b = (BooleanOption) o;
-            return new Row(label, new ToggleWidget(new ToggleWidget.BoolBind() {
-                @Override public boolean get() { return Boolean.TRUE.equals(b.getValidatedValue()); }
-                @Override public void set(boolean v) { b.modifyValue(v); apply(); }
-            }));
-        }
-        if (o instanceof EnumOption) {
-            final EnumOption<?> e = (EnumOption<?>) o;
-            return new Row(label, new PullDownWidget(enumModel(e)));
-        }
-        if (o instanceof IntegerOption) {
-            final IntegerOption io = (IntegerOption) o;
-            return new Row(label, new SliderWidget(new SliderWidget.Model() {
-                private SteppedValidator v() { return io.getSteppedValidator(); }
-                @Override public double min() { return v().min(); }
-                @Override public double max() { return v().max(); }
-                @Override public boolean integer() { return true; }
-                @Override public double get() { Integer x = io.getValidatedValue(); return x == null ? v().min() : x; }
-                @Override public void set(double x) {
-                    SteppedValidator sv = v();
-                    int step = Math.max(1, sv.step());
-                    int snapped = sv.min() + Math.round((float) ((x - sv.min()) / step)) * step;
-                    snapped = Math.max(sv.min(), Math.min(sv.max(), snapped));
-                    Integer cur = io.getValidatedValue();
-                    if (cur == null || cur != snapped) io.modifyValue(snapped);
-                }
-                @Override public String format(double x) { return io.formatValue((int) Math.round(x)).getString(); }
-                @Override public String raw(double x) { return String.valueOf((int) Math.round(x)); }
-                @Override public void commit() { apply(); }
-            }));
-        }
+        String label = SodiumInline.label(o.getName());
         if (o instanceof ExternalButtonOption) {
             final ExternalButtonOption x = (ExternalButtonOption) o;
             return new Row(label, null).open(() -> x.getCurrentScreenConsumer().accept(this));
         }
-        return null;
+        dev.s1mp1e.client.gui.widget.Widget w = SodiumInline.control(cfg, o);
+        return w == null ? null : new Row(label, w);
     }
 
-    /** The enum's allowed values, in declaration order, as a pull-down. */
-    private <E extends Enum<E>> PullDownWidget.Model enumModel(final EnumOption<E> e) {
-        return new PullDownWidget.Model() {
-            private List<E> values() {
-                List<E> out = new ArrayList<E>();
-                Set<E> allowed = e.getAllowedValues() == null ? null : e.getAllowedValues().get(cfg);
-                for (E v : e.getEnumClass().getEnumConstants()) if (allowed == null || allowed.contains(v)) out.add(v);
-                return out;
-            }
-            @Override public String[] labels() {
-                List<E> vs = values();
-                String[] out = new String[vs.size()];
-                for (int i = 0; i < out.length; i++) out[i] = e.getElementName(vs.get(i)).getString();
-                return out;
-            }
-            @Override public int selected() { return values().indexOf(e.getValidatedValue()); }
-            @Override public void pick(int index) {
-                List<E> vs = values();
-                if (index >= 0 && index < vs.size()) { e.modifyValue(vs.get(index)); apply(); }
-            }
-        };
-    }
-
-    /** The option's description and, when Sodium knows it, its performance impact. */
     private static String describe(Option o) {
-        StringBuilder sb = new StringBuilder();
-        Component t = o.getTooltip();
-        if (t != null) sb.append(t.getString());
-        OptionImpact impact = o.getImpact();
-        if (impact != null) {
-            if (sb.length() > 0) sb.append('\n');
-            sb.append(Component.translatable("sodium.options.performance_impact_string", impact.getName()).getString());
-        }
-        return sb.toString();
+        return SodiumInline.describe(o);
     }
 
     // ---- toolbar ----

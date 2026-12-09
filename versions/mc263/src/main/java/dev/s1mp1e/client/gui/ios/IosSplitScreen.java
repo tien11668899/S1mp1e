@@ -121,13 +121,17 @@ public abstract class IosSplitScreen extends Screen {
         boolean on() { return enabled == null || enabled.getAsBoolean(); }
     }
 
-    /** An inset grouped section: an optional header and its rows. */
+    /** An inset grouped section: an optional header, its rows, an optional footer (iOS read: Footnote 12 pt, secondaryLabel, row 26.33). */
     public static final class Section {
         public final String header;
         public final List<Row> rows = new ArrayList<Row>();
+        public Supplier<String> footer;
         public Section(String header) { this.header = header; }
         public Section add(Row r) { rows.add(r); return this; }
+        public Section footer(Supplier<String> f) { this.footer = f; return this; }
     }
+
+    private static final float FOOTER_H = 26.33f, FOOTER_TEXT_Y = 7f, FOOTNOTE_PT = 12f;
 
     /** A toolbar capsule. */
     public static final class BarButton {
@@ -212,7 +216,39 @@ public abstract class IosSplitScreen extends Screen {
         onTick();
     }
 
+    /** The title screen's tab bar under this page (opened from the tabs, not in a world). */
+    private dev.s1mp1e.client.title.TitleWidgets.TabBar tabBar;
+
+    protected boolean tabbed() {
+        return dev.s1mp1e.client.title.TitleTabs.tabbed(parent);
+    }
+
+    /** True once a close has started (Esc / Done): the screen is on its way out. */
+    protected boolean isClosingNow() {
+        return closing;
+    }
+
+    /** false: a form sheet — the detail column alone, centred, no sidebar (a small vanilla screen's one page). */
+    protected boolean sidebar() {
+        return true;
+    }
+
+    /** One of the title screen's tab pages (its tab bar under it): switches to and from it are instant. */
+    public boolean isTabPage() {
+        return tabbed();
+    }
+
+    @Override public void extractBackground(GuiGraphicsExtractor g, int mouseX, int mouseY, float a) {
+        if (!tabbed()) { super.extractBackground(g, mouseX, mouseY, a); return; }
+        // the tab pages' background: the panorama (still turning, snowing) under a 0.62 black veil
+        extractPanorama(g, a);
+        dev.s1mp1e.client.title.TitleLayout.drawSnow(g, width, height);
+        float v = dev.s1mp1e.client.title.TitleTabs.veil(true);
+        if (v > 0.001f) g.fill(0, 0, width, height, (Math.round(v * 255f) << 24));
+    }
+
     @Override protected void init() {
+        tabBar = tabbed() ? addRenderableWidget(dev.s1mp1e.client.title.TitleTabs.bar(width, height, dev.s1mp1e.client.title.TitleTabs.OPTIONS)) : null;
         onShow();
         if (ScreenOpenFade.held()) { openFade.snap(1f); } else { openFade.snap(0f); openFade.to(1f); }
         int n = sectionCount();
@@ -335,12 +371,15 @@ public abstract class IosSplitScreen extends Screen {
     private void layout() {
         ensureSections();
         // the block: sidebar + gap + detail column, centred
-        float availW = width - 2f * MARGIN, availH = height - 2f * MARGIN;
-        float sideW = Math.max(150f, Math.min(px(320f), availW * 0.30f));
-        float gap = px(IosSpec.LIST_INSET) + MARGIN;
+        // opened from the title screen's tabs: the shared tab bar sits under the block (99 pt: 21 + 62 + 16)
+        float bottom = tabbed() ? px(99f) : MARGIN;
+        float availW = width - 2f * MARGIN, availH = height - MARGIN - bottom;
+        boolean side = sidebar();
+        float sideW = side ? Math.max(150f, Math.min(px(320f), availW * 0.30f)) : 0f;
+        float gap = side ? px(IosSpec.LIST_INSET) + MARGIN : 0f;
         float detW = Math.max(120f, Math.min(px(560f), availW - sideW - gap));
         float bw = sideW + gap + detW, bh = Math.min(availH, MAX_H);
-        bx0 = Math.round((width - bw) / 2f); by0 = Math.round((height - bh) / 2f);
+        bx0 = Math.round((width - bw) / 2f); by0 = Math.round(MARGIN + (availH - bh) / 2f);
         bx1 = bx0 + bw; by1 = by0 + bh;
 
         sx0 = bx0; sy0 = by0; sx1 = bx0 + sideW; sy1 = by1;
@@ -431,6 +470,7 @@ public abstract class IosSplitScreen extends Screen {
                 rowY.add(y);
                 y += rh;
             }
+            if (s.footer != null) y += px(FOOTER_H);
         }
         detContentH = y + detScroll - contentY0 + px(IosSpec.SECTION_GAP);
     }
@@ -504,6 +544,11 @@ public abstract class IosSplitScreen extends Screen {
         drawToolbar(g, mouseX, mouseY, a);
         drawDetail(g, mouseX, mouseY, delta, da);
 
+        // the title screen's tab bar (this screen draws its own widgets, not the vanilla renderables)
+        if (tabBar != null) {
+            tabBar.extractRenderState(g, mouseX, mouseY, delta);
+            dev.s1mp1e.client.title.TitleTabs.frame();
+        }
         // the pull-down menu: its own promoted top strata (glass + content), above everything on the screen
         if (menu != null) {
             menu.render(g, mouseX, mouseY);
@@ -515,6 +560,7 @@ public abstract class IosSplitScreen extends Screen {
     }
 
     private void drawSidebar(GuiGraphicsExtractor g, int mx, int my, float a) {
+        if (!sidebar()) return;
         float radius = px(IosSpec.SECTION_RADIUS);
         GlassWidgets.panel(g, sx0, sy0, sx1, sy1, a, radius, 0.16f);
 
@@ -677,6 +723,19 @@ public abstract class IosSplitScreen extends Screen {
                 }
                 if (my >= ry && my < ry + rh && mx >= cellX0 && mx < cellX1 && my >= contentY0 && my < contentY1) hover = r;
             }
+            if (s.footer != null) {   // the footer: Footnote 12 pt, secondaryLabel, 16 pt in, 7 pt under the section
+                String ft = s.footer.get();
+                if (ft != null && !ft.isEmpty()) {
+                    float k = px(FOOTNOTE_PT) / GlassFont.Size.BODY.px;
+                    float fy = y + s.rows.size() * rh + px(FOOTER_TEXT_Y);
+                    g.pose().pushMatrix();
+                    g.pose().translate(cellX0 + px(IosSpec.HEADER_TEXT_X), fy);
+                    g.pose().scale(k, k);
+                    GlassFont.draw(g, ellipsize(ft, (cellX1 - cellX0 - 2f * px(IosSpec.HEADER_TEXT_X)) / k, GlassFont.Size.BODY), 0f, 0f,
+                            sec & 0xFFFFFF, da * (sec >>> 24) / 255f, false);
+                    g.pose().popMatrix();
+                }
+            }
         }
         GlassWidgets.disableScissor(g);
         float view = contentY1 - contentY0, maxScroll = Math.max(0f, detContentH - view);
@@ -790,6 +849,7 @@ public abstract class IosSplitScreen extends Screen {
     @Override public boolean mouseDragged(MouseButtonEvent event, double dx, double dy) {
         int b = dev.s1mp1e.client.KeyCodes.legacyButton(event.button());
         for (Widget w : widgets) w.mouseDraggedPrecise(event.x(), event.y(), b);
+        if (tabBar != null) super.mouseDragged(event, dx, dy);   // a drag along the tab bar
         return true;
     }
 

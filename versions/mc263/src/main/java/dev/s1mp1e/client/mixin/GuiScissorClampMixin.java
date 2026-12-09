@@ -24,6 +24,14 @@ public class GuiScissorClampMixin {
         int tw = t.width, th = t.height;
         int x0 = Math.clamp(x, 0, tw), y0 = Math.clamp(y, 0, th);
         int x1 = Math.clamp((long) x + w, 0, tw), y1 = Math.clamp((long) y + h, 0, th);
-        original.call(pass, x0, y0, Math.max(0, x1 - x0), Math.max(0, y1 - y0));
+        // an empty rectangle (a GUI clip rounded to nothing, or clamped away) also throws ("Scissor size must be >0"):
+        // keep one pixel inside the target instead, the element it clips is all but invisible anyway
+        if (x1 - x0 <= 0 || y1 - y0 <= 0) {
+            x0 = Math.min(x0, Math.max(0, tw - 1));
+            y0 = Math.min(y0, Math.max(0, th - 1));
+            original.call(pass, x0, y0, 1, 1);
+            return;
+        }
+        original.call(pass, x0, y0, x1 - x0, y1 - y0);
     }
 }

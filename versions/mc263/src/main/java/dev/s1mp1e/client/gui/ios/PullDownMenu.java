@@ -24,6 +24,9 @@ public final class PullDownMenu {
 
     private final String[] labels;
     private final int selected;
+    /** Grouped menus ({@link #sections}): a check on each of these, every row's top / height (pt). */
+    private boolean[] checked;
+    private float[] tops, heights;
     private final IntConsumer onPick;
     private final TriggerPainter triggerPainter;
     private final MorphPopover pop;
@@ -55,8 +58,76 @@ public final class PullDownMenu {
         pop = new MorphPopover(tx0, ty0, tx1, ty1, w, h, px(IosSpec.MENU_RADIUS), screenW, screenH);
     }
 
+    /**
+     * A menu in groups, as the launcher's (the title screen's background picker): "—" is a group separator (9 pt, a
+     * 0.5 pt line inset 16 pt), "~ 文字" an item that cannot be picked now (tertiaryLabel), "! 文字" a destructive one
+     * (systemRed); {@code checked} marks the chosen ones (one per group).
+     */
+    public static PullDownMenu sections(String[] items, boolean[] checked, IntConsumer onPick, float tx0, float ty0,
+                                        float tx1, float ty1, TriggerPainter painter, float screenW, float screenH) {
+        float[] tops = new float[items.length], heights = new float[items.length];
+        float y = 0f, need = 0f;
+        for (int i = 0; i < items.length; i++) {
+            String it = items[i];
+            heights[i] = it.equals("—") ? 9f : IosSpec.MENU_ROW;
+            tops[i] = y;
+            y += heights[i];
+            need = Math.max(need, GlassWidgets.strW(strip(it)));
+        }
+        return new PullDownMenu(items, checked, tops, heights, y, need, onPick, tx0, ty0, tx1, ty1, painter, screenW, screenH);
+    }
+
+    private PullDownMenu(String[] items, boolean[] checked, float[] tops, float[] heights, float contentPt, float need,
+                         IntConsumer onPick, float tx0, float ty0, float tx1, float ty1, TriggerPainter painter, float screenW, float screenH) {
+        this.labels = items;
+        this.selected = -1;
+        this.onPick = onPick;
+        this.triggerPainter = painter;
+        this.checked = checked;
+        this.tops = tops;
+        this.heights = heights;
+        float w = Math.max(px(IosSpec.MENU_W), px(IosSpec.MENU_LABEL_X + IosSpec.MENU_TRAILING) + need);
+        float h = px(2f * IosSpec.MENU_INSET_V + contentPt);
+        pop = new MorphPopover(tx0, ty0, tx1, ty1, w, h, px(IosSpec.MENU_RADIUS), screenW, screenH);
+    }
+
+    private static String strip(String s) {
+        return s.startsWith("~ ") || s.startsWith("! ") ? s.substring(2) : s;
+    }
+
+    private boolean pickable(int i) {
+        String it = labels[i];
+        return !it.equals("—") && !it.startsWith("~ ");
+    }
+
+    private float rowTop(int i) {
+        return tops != null ? px(tops[i]) : i * px(IosSpec.MENU_ROW);
+    }
+
+    private float rowH(int i) {
+        return heights != null ? px(heights[i]) : px(IosSpec.MENU_ROW);
+    }
+
+    /** The trigger is a glass capsule: the morph starts and ends as its glass (the launcher's glass_trigger). */
+    public PullDownMenu glassTrigger() {
+        pop.triggerGlass = 1f;
+        return this;
+    }
+
     /** True until a close has finished. */
     public boolean visible() { return pop.visible(); }
+
+    /** This frame's morph progress (0 = the trigger, 1 = the open menu). */
+    public float progress() { return pop.progress(); }
+
+    /** Advance the morph to this frame now (before the screen draws its widgets): see {@link MorphPopover#update}. */
+    public void update() { pop.update(); }
+
+    /** This frame's trigger shape (x0, y0, x1, y1, GUI px): where the morph has the trigger's glass right now. */
+    public float[] triggerBox() {
+        float w = pop.triggerW() / 2f, h = pop.triggerH() / 2f;
+        return new float[] {pop.triggerX() - w, pop.triggerY() - h, pop.triggerX() + w, pop.triggerY() + h};
+    }
 
     /** True while the morph draws the trigger (the cell must not draw its own trigger then). */
     public boolean coversTrigger() { return pop.visible(); }
@@ -84,13 +155,20 @@ public final class PullDownMenu {
     private int rowAt(double mx, double my) {
         float left = pop.left(), top = pop.top();
         if (mx < left || mx >= left + pop.width() || my < top || my >= top + pop.height()) return -1;
-        int i = (int) Math.floor((my - top - px(IosSpec.MENU_INSET_V)) / px(IosSpec.MENU_ROW));
-        return i >= 0 && i < labels.length ? i : -1;
+        if (tops == null) {
+            int i = (int) Math.floor((my - top - px(IosSpec.MENU_INSET_V)) / px(IosSpec.MENU_ROW));
+            return i >= 0 && i < labels.length ? i : -1;
+        }
+        double y = my - top - px(IosSpec.MENU_INSET_V);
+        for (int i = 0; i < labels.length; i++) {
+            if (y >= rowTop(i) && y < rowTop(i) + rowH(i)) return pickable(i) ? i : -1;
+        }
+        return -1;
     }
 
     /** Dev/tests: the centre of row {@code i} once the menu is open, GUI px. */
     public double[] rowCenter(int i) {
-        return new double[] {pop.left() + pop.width() * 0.5, pop.top() + px(IosSpec.MENU_INSET_V) + px(IosSpec.MENU_ROW) * (i + 0.5)};
+        return new double[] {pop.left() + pop.width() * 0.5, pop.top() + px(IosSpec.MENU_INSET_V) + rowTop(i) + rowH(i) * 0.5};
     }
 
     /** Draw this frame: the merged glass and the content above it (a promoted top stratum). */
@@ -112,7 +190,7 @@ public final class PullDownMenu {
         // pointer highlight (settled menu only): a platter under the row, gliding between rows
         int h = pop.settled() ? rowAt(mx, my) : -1;
         if (h >= 0) {
-            float target = inset + h * rowH;
+            float target = inset + rowTop(h);
             if (!hoverPlaced || hover < 0) { hoverY.snap(target); hoverPlaced = true; }
             hoverY.retarget(target);
             hoverA.retarget(1f);
@@ -130,13 +208,25 @@ public final class PullDownMenu {
         float a = p * IosSpec.MENU_LABEL_ALPHA;
         float fh = GlassWidgets.fontH();
         for (int i = 0; i < labels.length; i++) {
-            float ry = inset + i * rowH, cy = ry + rowH / 2f;
-            if (i == selected) {
+            String it = labels[i];
+            float ry = inset + rowTop(i), rh = rowH(i), cy = ry + rh / 2f;
+            if (it.equals("—")) {
+                // separator (dark): 545458 at 0.5, 0.5 pt (at least one screen pixel), inset 16 pt
+                float onePx = 1f / (float) net.minecraft.client.Minecraft.getInstance().getWindow().getGuiScale();
+                float sh = Math.max(px(0.5f), onePx);
+                GlassWidgets.fillRound(g, px(16f), cy - sh / 2f, w - px(16f), cy + sh / 2f, ((int) (p * 0.5f * 255f) << 24) | 0x545458, 0f);
+                continue;
+            }
+            boolean off = it.startsWith("~ "), red = it.startsWith("! ");
+            // unavailable: tertiaryLabel (EBEBF5 at 0.298); destructive: systemRed (dark, read: FF4245)
+            float la = off ? p * 0.298f : a;
+            int rgb = off ? 0xEBEBF5 : red ? 0xFF4245 : 0xFFFFFF;
+            if (i == selected || (checked != null && i < checked.length && checked[i])) {
                 float cs = px(13f), cx = px(IosSpec.MENU_ICON_CX);
                 SfIcons.drawGlyph(g, "checkmark", cx - cs / 2f, cy - cs / 2f, cx + cs / 2f, cy + cs / 2f,
-                        ((int) (a * 255f) << 24) | 0xFFFFFF);
+                        ((int) (la * 255f) << 24) | 0xFFFFFF);
             }
-            GlassFont.draw(g, labels[i], px(IosSpec.MENU_LABEL_X), cy - fh / 2f, 0xFFFFFF, a, false);
+            GlassFont.draw(g, strip(it), px(IosSpec.MENU_LABEL_X), cy - fh / 2f, rgb, la, false);
         }
     }
 }

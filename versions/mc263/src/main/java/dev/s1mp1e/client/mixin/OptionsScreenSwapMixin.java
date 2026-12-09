@@ -23,6 +23,7 @@ public abstract class OptionsScreenSwapMixin {
 
     @ModifyVariable(method = "setScreen", at = @At("HEAD"), argsOnly = true)
     private Screen s1mp1e$optionsScreen(Screen screen) {
-        return VanillaOptionsScreen.wrap(screen);
+        // 原版自己打開的世界／伺服器清單 → 主畫面分頁的那一頁（TitleTabs）
+        return VanillaOptionsScreen.wrap(dev.s1mp1e.client.title.TitleTabs.redirect(screen));
     }
 }

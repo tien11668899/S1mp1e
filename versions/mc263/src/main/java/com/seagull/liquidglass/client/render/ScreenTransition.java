@@ -41,6 +41,16 @@ public final class ScreenTransition {
    /** {@code Gui.setScreen} HEAD: {@code from} is still the current screen, {@code to} the incoming one. */
    public static void onSetScreen(Screen from, Screen to) {
       if (from == to) return;
+      // S1mp1e's title tabs (dev.s1mp1e.client.title.TitleTabs): a tab switch is instant like UITabBarController's — the
+      // content swaps and the tab bar stays put. No snapshot dissolve (it laid the whole old page, tab bar included, over
+      // the new one for half a second: the bar looked doubled and seemed to hitch), and the new page's glass is complete
+      // from its first frame (open fade held until its blur-in spring would have settled).
+      if (dev.s1mp1e.client.title.TitleTabs.isTabSwitch(from, to)) {
+         active = false;
+         pendingGrab = false;
+         ScreenOpenFade.holdUntil(net.minecraft.util.Util.getNanos() + (long) (Ios.settleTime(Ios.BLUR_IN, 0.004F) * 1.0e9F));
+         return;
+      }
       if (excluded(from) || excluded(to)) return;
       // Never during a resource (re)load: vanilla sets the title screen under the startup LoadingOverlay, and drawing
       // glass_fade then compiles it against half-loaded shader sources — the shared liquidglass:core/glass vertex shader
@@ -105,8 +115,11 @@ public final class ScreenTransition {
     * the screen instance is unchanged, so its glass widgets never restarted their open fade and are already fully drawn
     * underneath (holding would be a no-op here anyway). Called from {@code TabManager.setCurrentTab} HEAD.
     */
+   /** Set while a wrapper switches a hidden vanilla screen's tab itself (S1mp1e's iOS create-world): nothing to dissolve. */
+   public static boolean holdTabDissolve;
+
    public static void onTabSwitch() {
-      if (!canDissolve() || GlassPipeline.fade() == null) return;
+      if (holdTabDissolve || !canDissolve() || GlassPipeline.fade() == null) return;
       GlassPipeline.grabSnapshot();
       if (!GlassPipeline.fadeUsable()) return;
       RenderTarget main = Minecraft.getInstance().gameRenderer.mainRenderTarget();

@@ -47,6 +47,27 @@ public final class TooltipLayer {
    private static final ArrayList<Object> cards = new ArrayList<>(4);
    /** GuiRenderer draw index the first card starts at (-1 = no card this frame). */
    private static int splitDrawIndex = -1;
+   /** Layered glass quads (GlassWidgets.beginLayer): the first one drawn splits the GUI for the layer backdrop copy. */
+   private static final ArrayList<Object> layerCards = new ArrayList<>(16);
+   private static int layerSplitIndex = -1;
+
+   /** A glass quad of a layer (it samples {@link GlassPipeline#layerView()}). */
+   public static void addLayerCard(Object quad) {
+      if (layerCards.size() < 64) {
+         layerCards.add(quad);
+      }
+   }
+
+   /** The draw index of the layer split, or -1. */
+   public static int layerSplitIndex() {
+      return layerSplitIndex;
+   }
+
+   /** GuiRenderer.draw: the layer split is being executed — copy the GUI drawn so far into the layer backdrop. */
+   public static void grabLayerAtSplit() {
+      layerSplitIndex = -1;   // one copy per frame: every layered quad after it reads the same copy
+      GlassPipeline.grabLayer();
+   }
 
    /** Dev/probe readouts of the last drawn frame. */
    public static volatile int lastSplitDrawIndex = -1;
@@ -112,6 +133,9 @@ public final class TooltipLayer {
       if (splitDrawIndex < 0 && !cards.isEmpty() && indexOf(cards, element) >= 0) {
          splitDrawIndex = drawCount;
       }
+      if (layerSplitIndex < 0 && !layerCards.isEmpty() && indexOf(layerCards, element) >= 0) {
+         layerSplitIndex = drawCount;
+      }
    }
 
    /** The draw index to split the GUI pass at, or -1. */
@@ -136,6 +160,8 @@ public final class TooltipLayer {
       strata.clear();
       cards.clear();
       splitDrawIndex = -1;
+      layerCards.clear();
+      layerSplitIndex = -1;
       MorphGlass.frameReset();
    }
 

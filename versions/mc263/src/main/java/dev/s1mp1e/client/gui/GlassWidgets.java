@@ -66,6 +66,40 @@ public final class GlassWidgets {
     /** Screens call this at the start of every extract so a throw mid-frame can't leave a stale clip. */
     public static void resetScissorMirror() { SCISSOR.clear(); }
 
+    // ---- layered glass: refracts what the GUI drew under it ----
+
+    private static int layerDepth;
+
+    /**
+     * Glass drawn until {@link #endLayer} refracts what the GUI has already drawn under it (the page, the veil, the snow)
+     * instead of the clean base backdrop: it goes into a promoted stratum of its own, and the GUI draw is split right before
+     * the first such quad to copy the frame so far ({@code GlassPipeline.layerView}). For glass that sits over GUI content:
+     * the title screen's tab bar, capsules and page buttons.
+     */
+    public static void beginLayer(GuiGraphicsExtractor g) {
+        com.seagull.liquidglass.client.render.TooltipLayer.begin(g);
+        layerDepth++;
+    }
+
+    public static void endLayer(GuiGraphicsExtractor g) {
+        if (layerDepth > 0) layerDepth--;
+        com.seagull.liquidglass.client.render.TooltipLayer.end(g);
+    }
+
+    /** A backdrop-reading glass texture setup, switched to the layer backdrop inside a layer. */
+    private static TextureSetup bd(TextureSetup ts) {
+        if (layerDepth <= 0) return ts;
+        com.mojang.renderpearl.api.textures.GpuTextureView v = GlassPipeline.layerView();
+        return v == null ? ts : TextureSetup.singleTexture(v, GlassPipeline.sampler());
+    }
+
+    /** Adds a backdrop-reading glass quad (and, inside a layer, registers it for the layer split). */
+    private static void addGlass(GuiGraphicsExtractor g, QuadState q) {
+        if (q.bounds() == null) return;
+        add(g, q);
+        if (layerDepth > 0) com.seagull.liquidglass.client.render.TooltipLayer.addLayerCard(q);
+    }
+
     private static ScreenRectangle scissor() { return SCISSOR.peek(); }
 
     // ---- rounded fills ----
@@ -102,12 +136,46 @@ public final class GlassWidgets {
         float r = Math.min(radiusPx, minSide / 2f);
         if (GlassPipeline.ensureReady() && GlassPipeline.usable()) {
             int knobs = (0x00 << 24) | (clampByte(Math.min(1f, 4f * r / minSide)) << 16) | (0xFF << 8) | clampByte(alpha);
-            TextureSetup ts = com.seagull.liquidglass.client.render.IosMaterial.THICK_DARK.textureSetup();   // iOS thick material: the full menu surface
-            add(g, new QuadState(GlassPipeline.glass(), ts, g.pose(), x0, y0, x1, y1, 12f, com.seagull.liquidglass.client.render.IosMaterial.THICK_DARK.apply(knobs), scissor()));
+            TextureSetup ts = bd(com.seagull.liquidglass.client.render.IosMaterial.THICK_DARK.textureSetup());   // iOS thick material: the full menu surface
+            addGlass(g, new QuadState(GlassPipeline.glass(), ts, g.pose(), x0, y0, x1, y1, 12f, com.seagull.liquidglass.client.render.IosMaterial.THICK_DARK.apply(knobs), scissor()));
             if (scrim > 0f) roundRect(g, x0, y0, x1, y1, r, (clampByte(alpha * scrim) << 24) | 0x1C1C1E);
             return;
         }
         roundRect(g, x0, y0, x1, y1, r, (clampByte(alpha * 0.58f) << 24) | 0x1C1C1E);
+    }
+
+    /**
+     * {@link #panel(GuiGraphicsExtractor, float, float, float, float, float, float, float)} in another iOS material
+     * (a tab bar: {@link com.seagull.liquidglass.client.render.IosMaterial#CHROME_DARK}, a selected pill:
+     * {@link com.seagull.liquidglass.client.render.IosMaterial#CONTENT_GLASS}).
+     */
+    public static void panel(GuiGraphicsExtractor g, float x0, float y0, float x1, float y1, float alpha, float radiusPx,
+                             float scrim, com.seagull.liquidglass.client.render.IosMaterial material) {
+        float minSide = Math.min(x1 - x0, y1 - y0);
+        if (minSide <= 0f) return;
+        float r = Math.min(radiusPx, minSide / 2f);
+        if (GlassPipeline.ensureReady() && GlassPipeline.usable()) {
+            int knobs = (0x00 << 24) | (clampByte(Math.min(1f, 4f * r / minSide)) << 16) | (0xFF << 8) | clampByte(alpha);
+            addGlass(g, new QuadState(GlassPipeline.glass(), bd(material.textureSetup()), g.pose(), x0, y0, x1, y1, 12f, material.apply(knobs), scissor()));
+            if (scrim > 0f) roundRect(g, x0, y0, x1, y1, r, (clampByte(alpha * scrim) << 24) | 0x1C1C1E);
+            return;
+        }
+        roundRect(g, x0, y0, x1, y1, r, (clampByte(alpha * 0.58f) << 24) | 0x1C1C1E);
+    }
+
+    /**
+     * The lifted liquid lens alone (the {@link #knobLens} lens, clear glass bending what is behind it): a capsule over
+     * (x0, y0)-(x1, y1) at opacity {@code alpha} (a tab bar's selection lifting).
+     */
+    public static void lens(GuiGraphicsExtractor g, float x0, float y0, float x1, float y1, float alpha) {
+        if (alpha <= 0.004f || x1 <= x0 || y1 <= y0) return;
+        if (GlassPipeline.ensureReady() && GlassPipeline.lensUsable()) {
+            int lensCol = (clampByte(0.65f) << 24) | (0xFF << 16) | (0xFF << 8) | clampByte(alpha);
+            TextureSetup ts = bd(TextureSetup.singleTexture(GlassPipeline.backdropView(), GlassPipeline.sampler()));
+            addGlass(g, new QuadState(GlassPipeline.lens(), ts, g.pose(), x0, y0, x1, y1, 10f, lensCol, scissor()));
+        } else {
+            fillRound(g, x0, y0, x1, y1, (clampByte(alpha * 0.34f) << 24) | 0xF2F3F5, Math.min(x1 - x0, y1 - y0) / 2f);
+        }
     }
 
     /**
@@ -143,13 +211,34 @@ public final class GlassWidgets {
                 com.seagull.liquidglass.client.render.IosMaterial m = lift >= 0.5f
                         ? com.seagull.liquidglass.client.render.IosMaterial.CONTENT_GLASS
                         : com.seagull.liquidglass.client.render.IosMaterial.TOOLBAR_BUTTON;
-                add(g, new QuadState(GlassPipeline.capsule(), m.textureSetup(), g.pose(), x0, y0, x1, y1, 10f,
+                addGlass(g, new QuadState(GlassPipeline.capsule(), bd(m.textureSetup()), g.pose(), x0, y0, x1, y1, 10f,
                         m.color((clampByte(corner) << 16) | 0xFF00 | clampByte(alpha)), scissor()));
             }
             add(g, new QuadState(GlassPipeline.btn(), TextureSetup.noTexture(), g.pose(), x0, y0, x1, y1, 10f, col, scissor()));
         } else {
             int a = clampByte(alpha * (0.12f + 0.18f * lift));
             roundRect(g, x0, y0, x1, y1, (y1 - y0) / 2f * corner, (a << 24) | 0xFFFFFF);
+        }
+    }
+
+    /**
+     * A true capsule (radius = half the short side) of an iOS material, through the capsule pipeline that
+     * {@link #capsule(GuiGraphicsExtractor, float, float, float, float, float, float, float, boolean)} uses — the tab bar's
+     * platter ({@code CHROME_DARK}) and its resting selection ({@code CONTENT_GLASS}). {@code rim}: also the glass rim /
+     * highlight layer of a button.
+     */
+    public static void capsule(GuiGraphicsExtractor g, float x0, float y0, float x1, float y1, float alpha,
+                               com.seagull.liquidglass.client.render.IosMaterial material, boolean rim) {
+        if (x1 <= x0 || y1 <= y0 || alpha <= 0.004f) return;
+        if (GlassPipeline.ensureReady() && GlassPipeline.btnUsable() && GlassPipeline.capsuleUsable()) {
+            addGlass(g, new QuadState(GlassPipeline.capsule(), bd(material.textureSetup()), g.pose(), x0, y0, x1, y1, 10f,
+                    material.color((0xFF << 16) | 0xFF00 | clampByte(alpha)), scissor()));
+            if (rim) {
+                add(g, new QuadState(GlassPipeline.btn(), TextureSetup.noTexture(), g.pose(), x0, y0, x1, y1, 10f,
+                        (255 << 24) | (0xFF << 16) | (0xFF << 8) | clampByte(alpha), scissor()));
+            }
+        } else {
+            roundRect(g, x0, y0, x1, y1, Math.min(x1 - x0, y1 - y0) / 2f, (clampByte(alpha * 0.58f) << 24) | 0x1C1C1E);
         }
     }
 

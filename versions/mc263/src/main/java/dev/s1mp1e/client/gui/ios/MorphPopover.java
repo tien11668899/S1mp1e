@@ -26,6 +26,13 @@ public final class MorphPopover {
     /** Dev only (DevShot pulldown): slows the morph down so a frame-by-frame capture can follow it. */
     public static float devTimeScale = 1f;
 
+    /**
+     * How much glass the trigger itself has: 0 for a plain text control (the glass grows in with the morph), 1 for a glass
+     * capsule (the launcher's glass_trigger): the morph starts and ends AS the capsule's glass, so a close lands on the
+     * capsule with nothing missing in between.
+     */
+    public float triggerGlass = 0f;
+
     /** One frame of the morph: p = main progress; the panel shape S (scale), H (unscaled height), Cx / Cy (centre),
      *  R (unscaled corner before the h / 2 cap); the trigger shape Bw (unscaled width; its height is the trigger's),
      *  Bs (scale), Bx / By (centre); G = merge radius. GUI pixels. */
@@ -175,6 +182,9 @@ public final class MorphPopover {
     public float triggerX() { return cur.bx; }
     public float triggerY() { return cur.by; }
     public float triggerScale() { return Math.max(0.05f, Math.min(1f, cur.bw * cur.bs / tw)); }
+    /** This frame's trigger shape size (GUI px): width Bw x Bs, height the trigger's x Bs. */
+    public float triggerW() { return cur.bw * cur.bs; }
+    public float triggerH() { return th * cur.bs; }
 
     /** Start closing (from wherever the morph is). */
     public void close() {
@@ -182,10 +192,19 @@ public final class MorphPopover {
         start(false);
     }
 
-    /** Advance one frame and submit the glass. False once a close has finished (nothing to draw, skip {@link #end}). */
-    public boolean begin(GuiGraphicsExtractor g) {
-        if (done) return false;
-        float t = (net.minecraft.util.Util.getNanos() - t0) / 1.0e9f * devTimeScale;
+    private long updatedNs;
+
+    /**
+     * Advance to this frame (once per frame: a second call within 2 ms keeps the same state). A screen that hides the
+     * trigger while the morph shows it calls this BEFORE drawing its widgets, so the frame a close finishes on draws the
+     * trigger itself — not one frame with neither.
+     */
+    public void update() {
+        if (done) return;
+        long now = net.minecraft.util.Util.getNanos();
+        if (now - updatedNs < 2_000_000L) return;
+        updatedNs = now;
+        float t = (now - t0) / 1.0e9f * devTimeScale;
         cur = at(t);
         if (finished(cur, t)) {
             if (opening) {
@@ -193,9 +212,14 @@ public final class MorphPopover {
                 settledOpen = true;
             } else {
                 done = true;
-                return false;
             }
         }
+    }
+
+    /** Advance one frame and submit the glass. False once a close has finished (nothing to draw, skip {@link #end}). */
+    public boolean begin(GuiGraphicsExtractor g) {
+        update();
+        if (done) return false;
         St m = cur;
         float W = Math.max(1f, w);
         // the panel shape: W x h at scale s, corner min(h / 2, W / 2, R) x s
@@ -214,7 +238,7 @@ public final class MorphPopover {
             f.bx0 = bx0; f.by0 = by0; f.bx1 = bx0 + bw; f.by1 = by0 + bh; f.br = Math.min(bw, bh) / 2f;
             f.merge = m.g;
             f.p = m.p;
-            f.triggerGlass = 0f;   // a plain control: the glass grows in with the morph
+            f.triggerGlass = triggerGlass;
             f.pxPerPt = IosSpec.U;
             MorphGlass.submit(g, f);
         }

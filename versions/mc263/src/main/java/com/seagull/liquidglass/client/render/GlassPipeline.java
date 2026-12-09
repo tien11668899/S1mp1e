@@ -997,6 +997,67 @@ public final class GlassPipeline {
       }
    }
 
+   // ---- the layer backdrop: what the GUI has drawn under a glass element (S1mp1e's tab bar and page glass) ----
+
+   private static GpuTexture layerTex;
+   private static GpuTextureView layerView;
+   private static int lw, lh;
+   private static boolean layerFailed;
+
+   /**
+    * The backdrop of glass drawn inside a {@code GlassWidgets.beginLayer} … {@code endLayer} (the title screen's tab bar,
+    * its capsules and page buttons): a mid-draw copy of everything the GUI drew before it, so it refracts the page and the
+    * veil under it — not the clean panorama the base backdrop holds. (Re)created at extraction time at the main target's
+    * size; its content is copied at the layer split ({@link #grabLayer}). Null when unavailable (the base backdrop is used).
+    */
+   public static GpuTextureView layerView() {
+      if (state != 1 || layerFailed) {
+         return null;
+      }
+      try {
+         RenderTarget main = Minecraft.getInstance().gameRenderer.mainRenderTarget();
+         int w = main.width;
+         int h = main.height;
+         if (w <= 0 || h <= 0) {
+            return null;
+         }
+         if (layerTex == null || lw != w || lh != h) {
+            retire(layerView, layerTex);
+            layerView = null;
+            layerTex = null;
+            GpuDevice dev = RenderSystem.getDevice();
+            layerTex = dev.createTexture("liquidglass_layer_backdrop", 5, main.getColorTexture().getFormat(), w, h, 1, 1);
+            layerView = dev.createTextureView(layerTex);
+            lw = w;
+            lh = h;
+         }
+         return layerView;
+      } catch (Throwable t) {
+         layerFailed = true;
+         LiquidGlassClient.LOG.warn("[LiquidGlass] layer backdrop unavailable, layered glass refracts the base backdrop: {}", t.toString());
+         return null;
+      }
+   }
+
+   /** At the layer split (between two GUI render passes): copy everything drawn so far into the layer backdrop. */
+   public static boolean grabLayer() {
+      if (state != 1 || layerTex == null) {
+         return false;
+      }
+      try {
+         RenderTarget main = Minecraft.getInstance().gameRenderer.mainRenderTarget();
+         if (main.width != lw || main.height != lh) {
+            return false;
+         }
+         RenderSystem.getDevice().createCommandEncoder().copyTextureToTexture(main.getColorTexture(), layerTex, 0, 0, 0, 0, 0, lw, lh);
+         return true;
+      } catch (Throwable t) {
+         layerFailed = true;
+         LiquidGlassClient.LOG.warn("[LiquidGlass] layer backdrop grab failed: {}", t.toString());
+         return false;
+      }
+   }
+
    public static boolean usable() {
       return state == 1 && grabView != null && sampler != null;
    }

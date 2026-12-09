@@ -21,6 +21,10 @@ public abstract class RealWeatherMixin {
     @Inject(method = "prepare(Lnet/minecraft/world/phys/Vec3;Lnet/minecraft/client/renderer/state/level/WeatherRenderState;)V",
             at = @At("HEAD"), cancellable = true, require = 0)
     private void s1mp1e$prepareRain(Vec3 cameraPos, WeatherRenderState state, CallbackInfo ci) {
+        if (Real.devNoPrecip) {   // DevShot 全景：不畫降水
+            ci.cancel();
+            return;
+        }
         if (Real.screenWeatherOn()) {
             RealRain.prepare(cameraPos, state);
             ci.cancel();
@@ -30,6 +34,10 @@ public abstract class RealWeatherMixin {
     @Inject(method = "render(Lnet/minecraft/client/renderer/state/level/WeatherRenderState;Lcom/mojang/renderpearl/api/commands/RenderPass;)V",
             at = @At("HEAD"), cancellable = true, require = 0)
     private void s1mp1e$drawRain(WeatherRenderState state, RenderPass pass, CallbackInfo ci) {
+        if (Real.devNoPrecip) {
+            ci.cancel();
+            return;
+        }
         if (RealRain.replaced()) {
             if (Real.screenWeatherOn()) RealRain.draw(pass);
             else RealRain.skip();
@@ -40,6 +48,6 @@ public abstract class RealWeatherMixin {
     /** 進階透明（OIT）的路徑：原版的頂點緩衝這一幀沒有更新，不畫（Real 不走這條路）。 */
     @Inject(method = "renderOit", at = @At("HEAD"), cancellable = true, require = 0)
     private void s1mp1e$oitRain(CallbackInfo ci) {
-        if (RealRain.replaced()) ci.cancel();
+        if (RealRain.replaced() || Real.devNoPrecip) ci.cancel();
     }
 }

@@ -16,6 +16,8 @@ public class LiquidGlassClient implements ClientModInitializer {
       // The render (main) thread gets a physical core of its own (never throws).
       dev.s1mp1e.client.perf.CoreIsolation.start();
       dev.s1mp1e.client.perf.ThreadPriorities.start();
+      // the title screen's panorama (the launcher's, picked in either one's bottom-right menu): decode it now
+      try { dev.s1mp1e.client.title.TitlePanorama.preload(); } catch (Throwable t) { LOG.warn("[S1mp1e] title panorama preload failed", t); }
       // The menu key (RightShift) is polled by dev.s1mp1e.client.mixin.MenuKeyMixin at Minecraft.tick() RETURN.
 
       // DEV ONLY (set by `runClient` via -Ds1mp1e.preloadMixinTargets=true, never in production): force every mixin

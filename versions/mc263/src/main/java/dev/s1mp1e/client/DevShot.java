@@ -141,7 +141,7 @@ public final class DevShot {
                              P_TOOLTIPS = 26, P_EFFECTS = 27, P_COMBAT = 28, P_TRANS = 29, P_INGAME = 30, P_LISTS = 31,
                              P_LOOPPREV = 32, P_AUDIT = 34, P_GLASSHUD = 35, P_ESSENTIAL = 36, P_OPTCLICK = 37, P_SLIDERDRAG = 38,
                              P_NAMETAGS = 39, P_KEYGUARD = 40,
-                             P_KNIFE = 41, P_LOCKER = 42, P_KANIM = 43, P_KHOLD = 44, P_LOCKANIM = 45, P_CSARM = 46, P_SEEDS = 47, P_CSROLL = 48, P_XHAIR = 49, P_MINIMAP = 50, P_WINGS = 51, P_SENS = 52, P_CMDS = 53, P_MBLUR = 54, P_TTF = 55, P_TNT = 56, P_CAPE = 57, P_CARD = 58, P_HOTBAR = 59, P_PULLDOWN = 60, P_SODIUM = 61, P_SHADER = 62, P_SHADERPROF = 63;
+                             P_KNIFE = 41, P_LOCKER = 42, P_KANIM = 43, P_KHOLD = 44, P_LOCKANIM = 45, P_CSARM = 46, P_SEEDS = 47, P_CSROLL = 48, P_XHAIR = 49, P_MINIMAP = 50, P_WINGS = 51, P_SENS = 52, P_CMDS = 53, P_MBLUR = 54, P_TTF = 55, P_TNT = 56, P_CAPE = 57, P_CARD = 58, P_HOTBAR = 59, P_PULLDOWN = 60, P_SODIUM = 61, P_SHADER = 62, P_SHADERPROF = 63, P_PANO = 64, P_INVITE = 65;
 
     /** Per-screen shot timing for the {@code screens} sweep. */
     private static final int SCREEN_SETTLE = 45;   // frames rendered before the capture request
@@ -267,6 +267,26 @@ public final class DevShot {
      *  held up ~3.9 s by {@link com.seagull.liquidglass.client.mixin.LoadingOverlayIntroMixin}) into {@code intro_NNN.png},
      *  time-sampled ~33 fps, then quit. Lets the ported intro shader be compared against the prototype. */
     private static boolean introMode;
+    /** S1MP1E_SHOT_MODE=panorama：找群山環繞的湖，四個時段各拍一組六面全景（{@link PanoShot}）。 */
+    private static boolean panoMode;
+    /** S1MP1E_SHOT_MODE=title：新的主畫面（啟動器樣式），再打開右下角的背景選單，各拍一張就結束。 */
+    private static boolean titleMode;
+    private static int closeShots, doneShots;
+    private static int titleStep;
+    private static long titleT0, optT0, swapT0;
+
+    /** 選項頁（IosListScreen）：點一列（展開／收起）並記下看得到的列。 */
+    private static void optTap(Minecraft client, String id) {
+        if (currentScreen(client) instanceof dev.s1mp1e.client.gui.ios.IosListScreen ls) {
+            ocLog("options tap " + id + " -> " + ls.testTap(id));
+        } else {
+            ocLog("options tap " + id + ": not on the list screen (" + currentScreen(client) + ")");
+        }
+    }
+
+    private static void optRows(Minecraft client, String tag) {
+        if (currentScreen(client) instanceof dev.s1mp1e.client.gui.ios.IosListScreen ls) ocLog("options rows " + tag + ": " + ls.testRows());
+    }
     private static int     introCount;
     private static long    introLastMs;
     private static long    introFirstMs;
@@ -367,6 +387,9 @@ public final class DevShot {
                     // "options"：同一套逐頁截圖，打開的是原版的選項（換成新的分欄介面，VanillaOptionsScreen）
                     vanillaOptionsMode = mode != null && mode.trim().equalsIgnoreCase("options");
                     introMode = mode != null && mode.trim().equalsIgnoreCase("intro");
+                    panoMode = mode != null && mode.trim().equalsIgnoreCase("panorama");
+                    titleMode = mode != null && mode.trim().equalsIgnoreCase("title");
+                    inviteMode = mode != null && mode.trim().equalsIgnoreCase("invite");
                     try {   // S1MP1E_SHOT_INGAME_FROM=<stage>: start the ingame sweep at that stage (e.g. 7 = typing only)
                         String from = System.getenv("S1MP1E_SHOT_INGAME_FROM");
                         if (from != null && !from.isBlank()) ingStage = Integer.parseInt(from.trim());
@@ -415,7 +438,7 @@ public final class DevShot {
         }
 
         // Global watchdog — never hang.
-        final long watchdogMs = (shaderMode || shaderProfMode) ? 560_000L : WATCHDOG_MS;
+        final long watchdogMs = (shaderMode || shaderProfMode) ? 560_000L : panoMode ? 3_600_000L : WATCHDOG_MS;
         if (phase != P_DONE && startMs > 0 && System.currentTimeMillis() - startMs > watchdogMs) {
             System.out.println("[S1mp1e][DevShot] watchdog fired (" + (watchdogMs / 1000)
                     + "s) at phase " + phase + " — quitting.");
@@ -478,8 +501,10 @@ public final class DevShot {
                 case P_MBLUR:        stepMblur(client);                    break;
                 case P_SHADER:       stepShader(client);                   break;
                 case P_SHADERPROF:   stepShaderProf(client);               break;
+                case P_PANO:         if (PanoShot.step(client, outDir)) { frames = 0; phase = P_DRAIN; } break;
                 case P_TTF:          stepTtf(client);                      break;
                 case P_TNT:          stepTnt(client);                      break;
+                case P_INVITE:       stepInvite(client);                   break;
                 case P_CAPE:         stepCape(client);                     break;
                 case P_CARD:         stepCard(client);                     break;
                 case P_HOTBAR:       stepHotbar(client);                   break;
@@ -520,6 +545,7 @@ public final class DevShot {
     private static int shForcedW, shForcedH;
 
     private static void forceSize(Minecraft client) {
+        if (panoMode) return;   // PanoShot 自己管視窗大小
         if (shaderMode || shaderProfMode) {
             // 光影測試：只在設定了固定大小時保持那個大小（系統把視窗縮回去時自己修回來）
             if (shForcedW <= 0) return;
@@ -662,6 +688,142 @@ public final class DevShot {
                 frames = 0; lpLastMs = 0L; lpCount = 0; phase = P_LOOPPREV;
                 return;
             }
+            if (titleMode) {
+                // 主畫面（排版、飄雪、全景；原版的淡入 2 秒）→ 打開背景選單 → 選單開好 → 結束
+                long ms = System.currentTimeMillis();
+                if (titleT0 == 0L) titleT0 = ms;
+                long since = ms - titleT0;
+                // 按住分頁列第 4 格（透鏡移過去、浮起）→ 取消；按住背景膠囊（UIFlexInteraction）→ 放開；主畫面；選單
+                switch (titleStep) {
+                    case 0 -> { if (since >= 2600L) { dev.s1mp1e.client.title.TitleLayout.pressTabForTest(3); titleStep = 10; } }
+                    case 10 -> { if (since >= 2700L) { capture(client, "title-travel.png"); titleStep = 1; } }
+                    case 1 -> { if (since >= 2950L) { capture(client, "title-press.png"); titleStep = 2; } }
+                    case 2 -> { if (since >= 3000L) { dev.s1mp1e.client.title.TitleLayout.cancelTabForTest(); titleStep = 3; } }
+                    case 3 -> { if (since >= 3150L) { dev.s1mp1e.client.title.TitleLayout.pressPickerForTest(true); titleStep = 4; } }
+                    case 4 -> { if (since >= 3400L) { capture(client, "title-flex.png"); titleStep = 5; } }
+                    case 5 -> { if (since >= 3450L) { dev.s1mp1e.client.title.TitleLayout.pressPickerForTest(false); titleStep = 6; } }
+                    case 6 -> { if (since >= 4300L) { capture(client, "title.png"); titleStep = 7; } }
+                    case 7 -> { if (since >= 4500L) { dev.s1mp1e.client.gui.ios.MorphPopover.devTimeScale = 0.1f;
+                            dev.s1mp1e.client.title.TitleLayout.openMenuForTest(); closeShots = 0; titleStep = 75; } }
+                    // 背景選單打開的頭幾幀（慢動作）：膠囊的玻璃和字要一起變進選單
+                    case 75 -> {
+                        float pm = dev.s1mp1e.client.title.TitleLayout.menuProgressForTest();
+                        if (pm >= 0f && pm < 0.3f && closeShots < 8) capture(client, String.format("open-start-%02d.png", closeShots++));
+                        if (pm >= 0.3f || closeShots >= 8 || since > 15000L) {
+                            dev.s1mp1e.client.gui.ios.MorphPopover.devTimeScale = 1f;
+                            titleT0 += Math.max(0L, since - 4550L);
+                            titleStep = 8;
+                        }
+                    }
+                    case 8 -> { if (since >= 5600L) { capture(client, "title-menu.png"); titleStep = 70; } }
+                    // 背景選單收回：慢動作（0.1 倍）逐幀截最後一段和收完的頭三幀（膠囊上的字不能有一幀不見）
+                    case 70 -> { if (since >= 5700L) { dev.s1mp1e.client.gui.ios.MorphPopover.devTimeScale = 0.1f;
+                            dev.s1mp1e.client.title.TitleLayout.escape(); closeShots = 0; doneShots = 0; titleStep = 71; } }
+                    case 71 -> {
+                        float pm = dev.s1mp1e.client.title.TitleLayout.menuProgressForTest();
+                        if (pm >= 0f && pm < 0.05f && closeShots < 12) capture(client, String.format("close-end-%02d.png", closeShots++));
+                        if (pm < 0f) {
+                            if (doneShots < 3) capture(client, String.format("close-done-%d.png", doneShots++));
+                            else { dev.s1mp1e.client.gui.ios.MorphPopover.devTimeScale = 1f; titleT0 += Math.max(0L, since - 6250L); titleStep = 11; }
+                        }
+                        if (since > 20000L) { dev.s1mp1e.client.gui.ios.MorphPopover.devTimeScale = 1f; titleT0 += Math.max(0L, since - 6250L); titleStep = 11; }
+                    }
+                    // 世界選單；然後每一個分頁（分頁列在每一頁底下）
+                    case 11 -> { if (since >= 6300L) { dev.s1mp1e.client.title.TitleLayout.openWorldMenuForTest(); titleStep = 12; } }
+                    case 12 -> { if (since >= 7400L) { capture(client, "title-more.png"); titleStep = 120; } }
+                    // D2：關掉 ⋯ 選單，點「最近」的第一列：hero 的字淡出往下、換成那個世界再淡入（中間一幀 + 結束）
+                    case 120 -> { if (since >= 7500L) { dev.s1mp1e.client.title.TitleLayout.escape(); titleStep = 121; } }
+                    case 121 -> { if (since >= 8200L) { dev.s1mp1e.client.title.TitleLayout.pickRecentForTest(0); swapT0 = ms; titleStep = 122; } }
+                    case 122 -> { if (ms - swapT0 >= 90L) { capture(client, "title-swap-mid.png"); titleStep = 123; } }
+                    case 123 -> { if (ms - swapT0 >= 800L) { capture(client, "title-swap.png"); titleT0 = ms - 7900L; titleStep = 13; } }
+                    case 13 -> { if (since >= 8000L) { dev.s1mp1e.client.title.TitleTabs.open(1); titleStep = 14; } }
+                    case 14 -> { if (since >= 9500L) { capture(client, "page-worlds.png"); titleStep = 80; } }
+                    // 單人遊戲頁往下捲三格：捲動邊緣、小標題
+                    case 80 -> { if (since >= 9550L) { net.minecraft.client.gui.screens.Screen sc = currentScreen(client);
+                            if (sc != null) sc.mouseScrolled(sc.width / 2.0, sc.height / 2.0, 0.0, -3.0); titleStep = 81; } }
+                    case 81 -> { if (since >= 10300L) { capture(client, "page-worlds-scrolled.png"); titleStep = 130; } }
+                    // D2：縮小的分頁列旁邊的世界膠囊：切換世界的選單、世界的 sheet（打開中、開好、關掉）
+                    case 130 -> { if (since >= 10400L) { dev.s1mp1e.client.title.TitleAccessory.switchMenuForTest(); titleStep = 131; } }
+                    case 131 -> { if (since >= 11300L) { capture(client, "acc-menu.png"); dev.s1mp1e.client.title.TitleAccessory.closeMenuForTest(); titleStep = 132; } }
+                    case 132 -> { if (since >= 11900L) { dev.s1mp1e.client.title.TitleAccessory.sheetForTest(true); swapT0 = ms; titleStep = 133; } }
+                    case 133 -> { if (ms - swapT0 >= 110L) { capture(client, "sheet-mid.png"); titleStep = 134; } }
+                    case 134 -> { if (ms - swapT0 >= 1000L) { capture(client, "sheet.png"); dev.s1mp1e.client.title.TitleAccessory.sheetForTest(false); titleStep = 135; } }
+                    case 135 -> { if (ms - swapT0 >= 1800L) { capture(client, "sheet-closed.png"); dev.s1mp1e.client.title.TitleAccessory.minimizeForTest(false); titleStep = 136; } }
+                    case 136 -> { if (ms - swapT0 >= 2500L) { capture(client, "page-worlds-expanded.png"); titleT0 = ms - 10600L; titleStep = 15; } }
+                    case 15 -> { if (since >= 10700L) { dev.s1mp1e.client.title.TitleTabs.open(2); titleStep = 16; } }
+                    case 16 -> { if (since >= 12500L) { capture(client, "page-servers.png"); titleStep = 17; } }
+                    case 17 -> { if (since >= 12800L) { dev.s1mp1e.client.title.TitleTabs.open(3); titleStep = 18; } }
+                    case 18 -> { if (since >= 14300L) { capture(client, "page-mods.png"); titleStep = 19; } }
+                    case 19 -> { if (since >= 14600L) { dev.s1mp1e.client.title.TitleTabs.open(4); titleStep = 20; } }
+                    case 20 -> { if (since >= 16300L) { capture(client, "page-options.png"); optRows(client, "collapsed"); optT0 = ms; titleStep = 90; } }
+                    // 選項頁：分類原地展開（顯示設定 → Sodium 的頁 → 一頁的選項；音樂和音效；資源包；鳴謝；按鍵綁定）
+                    case 90 -> { if (ms - optT0 >= 300L) { optTap(client, "options.video"); titleStep = 91; } }
+                    case 91 -> { if (ms - optT0 >= 420L) { capture(client, "opt-video-mid.png"); titleStep = 92; } }
+                    case 92 -> { if (ms - optT0 >= 1400L) { capture(client, "opt-video.png"); optRows(client, "video"); titleStep = 93; } }
+                    case 93 -> { if (ms - optT0 >= 1500L) { optTap(client, "options.video/sodium#1"); titleStep = 94; } }
+                    case 94 -> { if (ms - optT0 >= 2600L) { capture(client, "opt-video-page.png"); optRows(client, "video page"); titleStep = 95; } }
+                    case 95 -> { if (ms - optT0 >= 2700L) { optTap(client, "options.video/sodium#1"); optTap(client, "options.video"); titleStep = 96; } }
+                    case 96 -> { if (ms - optT0 >= 3500L) { optTap(client, "options.sounds"); titleStep = 97; } }
+                    case 97 -> { if (ms - optT0 >= 4500L) { capture(client, "opt-sounds.png"); titleStep = 98; } }
+                    case 98 -> { if (ms - optT0 >= 4600L) { optTap(client, "options.sounds"); optTap(client, "options.resourcepack"); titleStep = 99; } }
+                    case 99 -> { if (ms - optT0 >= 5800L) { capture(client, "opt-packs.png"); optRows(client, "packs"); titleStep = 100; } }
+                    case 100 -> { if (ms - optT0 >= 5900L) { optTap(client, "options.resourcepack"); optTap(client, "options.credits_and_attribution"); titleStep = 101; } }
+                    case 101 -> { if (ms - optT0 >= 7000L) { capture(client, "opt-credits.png"); optRows(client, "credits"); titleStep = 102; } }
+                    case 102 -> { if (ms - optT0 >= 7100L) { optTap(client, "options.credits_and_attribution"); optTap(client, "controls.keybinds"); titleStep = 103; } }
+                    case 103 -> { if (ms - optT0 >= 7900L) { optTap(client, "controls.keybinds/0"); titleStep = 104; } }
+                    case 104 -> { if (ms - optT0 >= 8900L) { capture(client, "opt-keys.png"); optRows(client, "keys"); titleStep = 105; } }
+                    case 105 -> { if (ms - optT0 >= 9000L) { optTap(client, "controls.keybinds/0"); optTap(client, "controls.keybinds"); titleStep = 106; } }
+                    // 不是從分頁打開的（遊戲裡那樣）：沒有分頁列、右上角關閉鈕
+                    case 106 -> { if (ms - optT0 >= 9800L) { client.gui.setScreen(new net.minecraft.client.gui.screens.options.OptionsScreen(
+                            new net.minecraft.client.gui.screens.GenericMessageScreen(net.minecraft.network.chat.Component.literal("")), client.options)); titleStep = 107; } }
+                    case 107 -> { if (ms - optT0 >= 11300L) { capture(client, "opt-sheet.png"); titleStep = 108; } }
+                    case 108 -> { if (ms - optT0 >= 11400L) { client.gui.setScreen(dev.s1mp1e.client.title.TitleTabs.homeScreen());
+                            titleT0 += Math.max(0L, ms - optT0); titleStep = 21; } }
+                    case 21 -> { if (since >= 16600L) { dev.s1mp1e.client.title.TitleTabs.open(0); titleStep = 22; } }
+                    case 22 -> { if (since >= 17800L) { capture(client, "title-back.png"); titleStep = 60; } }
+                    // 第二次換到「選項」（沿用上一個，不重建）再回主畫面：量那一幀
+                    case 60 -> { if (since >= 18000L) { dev.s1mp1e.client.title.TitleTabs.open(4); titleStep = 61; } }
+                    case 61 -> { if (since >= 18800L) { dev.s1mp1e.client.title.TitleTabs.open(0); titleStep = 23; } }
+                    // 帳號選單（Essential 的主選單收在這裡），再直接打開 Essential 的社交、衣櫃看反射有沒有接上
+                    case 23 -> { if (since >= 18300L) { dev.s1mp1e.client.title.TitleLayout.openAccountMenuForTest(); titleStep = 24; } }
+                    case 24 -> { if (since >= 19400L) { capture(client, "title-account.png"); titleStep = 25; } }
+                    case 25 -> { if (since >= 19700L) { dev.s1mp1e.client.title.TitleLayout.escape(); titleStep = 26; } }
+                    case 26 -> { if (since >= 20600L) { dev.s1mp1e.client.title.TitleLayout.essentialForTest("social"); titleStep = 27; } }
+                    case 27 -> { if (since >= 23000L) { capture(client, "ess-social.png"); titleStep = 28; } }
+                    case 28 -> { if (since >= 23300L) { dev.s1mp1e.client.title.TitleTabs.open(0); titleStep = 29; } }
+                    case 29 -> { if (since >= 24300L) { dev.s1mp1e.client.title.TitleLayout.essentialForTest("wardrobe"); titleStep = 30; } }
+                    case 30 -> { if (since >= 27500L) { capture(client, "ess-wardrobe.png"); titleStep = 31; } }
+                    // 建立新的世界（iOS 的分欄表單）：遊戲、世界、更多三頁
+                    case 31 -> { if (since >= 27800L) { net.minecraft.client.gui.screens.worldselection.CreateWorldScreen.openFresh(client,
+                            () -> client.gui.setScreen(dev.s1mp1e.client.title.TitleTabs.homeScreen())); titleStep = 32; } }
+                    case 32 -> { if (since >= 29800L) { capture(client, "create-game.png"); titleStep = 33; } }
+                    case 33 -> { if (since >= 30000L) { if (currentScreen(client) instanceof dev.s1mp1e.client.title.CreateWorldIosScreen cw) cw.showTabForTest(1); titleStep = 34; } }
+                    case 34 -> { if (since >= 31200L) { capture(client, "create-world.png"); titleStep = 35; } }
+                    case 35 -> { if (since >= 31400L) { if (currentScreen(client) instanceof dev.s1mp1e.client.title.CreateWorldIosScreen cw) cw.showTabForTest(2); titleStep = 36; } }
+                    case 36 -> { if (since >= 32600L) { capture(client, "create-more.png"); titleStep = 50; } }
+                    // 更多 → 遊戲規則（iOS 分欄）
+                    case 50 -> { if (since >= 32800L) { if (currentScreen(client) instanceof dev.s1mp1e.client.title.CreateWorldIosScreen cw) cw.pressForTest("gameRules"); titleStep = 51; } }
+                    case 51 -> { if (since >= 34200L) { capture(client, "rules.png"); titleStep = 37; } }
+                    // 原版的小表單（iOS 表單）：新增伺服器、直接連線；左上角的語言 → iOS 選項的語言頁
+                    case 37 -> { if (since >= 34500L) { net.minecraft.client.gui.screens.Screen home = dev.s1mp1e.client.title.TitleTabs.homeScreen();
+                            client.gui.setScreen(new net.minecraft.client.gui.screens.ManageServerScreen(home,
+                                    net.minecraft.network.chat.Component.translatable("manageServer.add.title"), ok -> client.gui.setScreen(home),
+                                    new net.minecraft.client.multiplayer.ServerData("Minecraft Server", "", net.minecraft.client.multiplayer.ServerData.Type.OTHER)));
+                            titleStep = 38; } }
+                    case 38 -> { if (since >= 36000L) { capture(client, "form-server.png"); titleStep = 39; } }
+                    case 39 -> { if (since >= 36300L) { net.minecraft.client.gui.screens.Screen home = dev.s1mp1e.client.title.TitleTabs.homeScreen();
+                            client.gui.setScreen(new net.minecraft.client.gui.screens.DirectJoinServerScreen(home, ok -> client.gui.setScreen(home),
+                                    new net.minecraft.client.multiplayer.ServerData("Minecraft Server", "", net.minecraft.client.multiplayer.ServerData.Type.OTHER)));
+                            titleStep = 40; } }
+                    case 40 -> { if (since >= 37800L) { capture(client, "form-direct.png"); titleStep = 41; } }
+                    case 41 -> { if (since >= 38100L) { client.gui.setScreen(dev.s1mp1e.client.title.TitleTabs.homeScreen()); titleStep = 42; } }
+                    case 42 -> { if (since >= 38900L) { client.gui.setScreen(new net.minecraft.client.gui.screens.options.LanguageSelectScreen(
+                            dev.s1mp1e.client.title.TitleTabs.homeScreen(), client.options, client.getLanguageManager())); titleStep = 43; } }
+                    case 43 -> { if (since >= 40400L) { capture(client, "options-language.png"); titleStep = 44; frames = 0; phase = P_DRAIN; } }
+                    default -> { frames = 0; phase = P_DRAIN; }
+                }
+                return;
+            }
             if (transMode) { frames = 0; transStep = 0; phase = P_TRANS; return; }   // menus only, no world
             if (listsMode) { frames = 0; phase = P_LISTS; return; }
             if (essentialMode) { frames = 0; phase = P_ESSENTIAL; return; }   // menus only, no world
@@ -669,7 +831,7 @@ public final class DevShot {
             if (sliderDragMode) { frames = 0; phase = P_SLIDERDRAG; return; }   // menus only, no world
             if (pullDownMode) { frames = 0; phase = P_PULLDOWN; return; }       // menus only, no world
             if (sodiumMode) { frames = 0; phase = P_SODIUM; return; }           // menus only, no world
-            if (glassHudMode || auditMode || screensMode || hudMode || modulesMode || flickerMode || tabsMode || scrollMode || clicksMode || glideMode || tooltipsMode || effectsMode || combatMode || ingameMode || nameTagsMode || keyGuardMode || knifeMode || lockerMode || kanimMode || kholdMode || lockanimMode || csarmMode || seedsMode || csrollMode || xhairMode || minimapMode || wingsMode || sensMode || cmdsMode || mblurMode || shaderMode || shaderProfMode || ttfMode || hotbarMode) {
+            if (glassHudMode || auditMode || screensMode || hudMode || modulesMode || flickerMode || tabsMode || scrollMode || clicksMode || glideMode || tooltipsMode || effectsMode || combatMode || ingameMode || nameTagsMode || keyGuardMode || knifeMode || lockerMode || kanimMode || kholdMode || lockanimMode || csarmMode || seedsMode || csrollMode || xhairMode || minimapMode || wingsMode || sensMode || cmdsMode || mblurMode || shaderMode || shaderProfMode || ttfMode || hotbarMode || panoMode || inviteMode) {
                 // Screens / HUD / modules / flicker / tabs / scroll / clicks / effects sweep: skip the title/config baseline shots and head straight for the world.
                 if (createWorld(client)) {
                     frames = 0; phase = P_WAIT_WORLD;
@@ -750,7 +912,7 @@ public final class DevShot {
             return;
         }
         applyWorldSetup(client);            // time/weather/position/loadout (own try/catch inside)
-        frames = 0; phase = glassHudMode ? P_GLASSHUD : auditMode ? P_AUDIT : transMode ? P_TRANS : verifyMode ? P_VERIFY : screensMode ? P_SCREENS : hudMode ? P_HUD
+        frames = 0; phase = inviteMode ? P_INVITE : panoMode ? P_PANO : glassHudMode ? P_GLASSHUD : auditMode ? P_AUDIT : transMode ? P_TRANS : verifyMode ? P_VERIFY : screensMode ? P_SCREENS : hudMode ? P_HUD
                 : modulesMode ? P_MODULES : flickerMode ? P_FLICKER : tabsMode ? P_TABS
                 : scrollMode ? P_SCROLL : clicksMode ? P_CLICKS : glideMode ? P_GLIDE : tooltipsMode ? P_TOOLTIPS
                 : effectsMode ? P_EFFECTS : combatMode ? P_COMBAT : ingameMode ? P_INGAME : nameTagsMode ? P_NAMETAGS : keyGuardMode ? P_KEYGUARD : knifeMode ? P_KNIFE : lockerMode ? P_LOCKER : kanimMode ? P_KANIM : kholdMode ? P_KHOLD : lockanimMode ? P_LOCKANIM : csarmMode ? P_CSARM : seedsMode ? P_SEEDS : csrollMode ? P_CSROLL : xhairMode ? P_XHAIR : minimapMode ? P_MINIMAP : wingsMode ? P_WINGS : sensMode ? P_SENS : cmdsMode ? P_CMDS : mblurMode ? P_MBLUR : shaderMode ? P_SHADER : shaderProfMode ? P_SHADERPROF : ttfMode ? P_TTF : tntMode ? P_TNT : capeMode ? P_CAPE : cardMode ? P_CARD : hotbarMode ? P_HOTBAR : P_WORLD;
@@ -5305,10 +5467,10 @@ public final class DevShot {
                     new LevelSettings.DifficultySettings(minimapMode ? Difficulty.EASY : Difficulty.PEACEFUL, false, false),   // minimap: hostiles for the radar
                     true /* allowCommands / cheats */, WorldDataConfiguration.DEFAULT);
             // The minimap check needs real terrain (slopes, water, trees); every other sweep keeps the flat plain.
-            WorldOptions opts = new WorldOptions(minimapMode || shaderMode || shaderProfMode ? 20261003L : 12345L, false /* structures */, false /* bonus chest */);
+            WorldOptions opts = new WorldOptions(panoMode ? PanoShot.seed() : minimapMode || shaderMode || shaderProfMode ? 20261003L : 12345L, false /* structures */, false /* bonus chest */);
             Function<HolderLookup.Provider, WorldDimensions> dims = provider ->
                     provider.lookupOrThrow(Registries.WORLD_PRESET)
-                            .getOrThrow(minimapMode || shaderMode || shaderProfMode ? WorldPresets.NORMAL : WorldPresets.FLAT).value().createWorldDimensions();
+                            .getOrThrow(panoMode ? PanoShot.preset() : minimapMode || shaderMode || shaderProfMode ? WorldPresets.NORMAL : WorldPresets.FLAT).value().createWorldDimensions();
             WorldOpenFlows flows = client.createWorldOpenFlows();
             flows.createFreshLevel("devshot", settings, opts, dims, new TitleScreen());
             return true;
@@ -7643,6 +7805,52 @@ public final class DevShot {
 
     // ---- TNT countdown + item cooldown rings (S1MP1E_SHOT_MODE=tnt) ----
     private static boolean tntMode;
+
+    // ---- invite (S1MP1E_SHOT_MODE=invite)：暫停選單的「邀請朋友」→ e4mc 的網址 → 外面 ping 它 → 停止邀請 ----
+
+    private static boolean inviteMode;
+    private static int invStep;
+    private static long invT0, invMark;
+
+    /**
+     * 邀請朋友的測試：暫停選單（右上角的膠囊）→ 打開邀請的 sheet（世界對外開放、e4mc 開中繼）→ 等到網址（最多 40 秒）→ 網址、
+     * 基岩版連接埠寫到 invite-domain.txt，等 40 秒讓外面的程式 ping（Java 的伺服器清單 ping 走 e4mc、基岩版的 unconnected
+     * ping 打 Geyser）→ UPnP 只問路由器和外網 IP（不開連接埠）→ 停止邀請 → 結束。
+     */
+    private static void stepInvite(Minecraft client) {
+        long ms = System.currentTimeMillis();
+        if (invT0 == 0L) invT0 = ms;
+        long t = ms - invT0;
+        try {
+            switch (invStep) {
+                case 0 -> { client.gui.setScreen(new net.minecraft.client.gui.screens.PauseScreen(true)); invStep = 1; }
+                case 1 -> { if (t >= 1500L) { capture(client, "invite-pause.png"); invStep = 2; } }
+                case 2 -> { if (t >= 1700L) {
+                        client.gui.setScreen(new dev.s1mp1e.client.invite.InviteScreen(currentScreen(client)));
+                        invMark = ms; invStep = 3; } }
+                case 3 -> { if (ms - invMark >= 400L) { capture(client, "invite-open.png"); invStep = 4; } }
+                case 4 -> {
+                    String d = dev.s1mp1e.client.invite.Invite.domain();
+                    if (d != null || ms - invMark > 40000L) {
+                        System.out.println("[S1mp1e][DevShot] invite: relay " + dev.s1mp1e.client.invite.Invite.relay() + " after " + (ms - invMark) + " ms");
+                        java.nio.file.Files.write(new File(outDir, "invite-domain.txt").toPath(), java.util.List.of(
+                                d == null ? "" : d, String.valueOf(dev.s1mp1e.client.invite.Invite.bedrockPort()),
+                                String.valueOf(dev.s1mp1e.client.invite.Invite.lanIp()), String.valueOf(dev.s1mp1e.client.invite.Invite.lanPort())),
+                                java.nio.charset.StandardCharsets.UTF_8);
+                        invMark = ms; invStep = 5;
+                    }
+                }
+                case 5 -> { if (ms - invMark >= 800L) { capture(client, "invite.png"); dev.s1mp1e.client.invite.Invite.probeUpnpForTest(); invStep = 6; } }
+                case 6 -> { if (ms - invMark >= 40000L) { capture(client, "invite-later.png");
+                        dev.s1mp1e.client.invite.Invite.stop(); invMark = ms; invStep = 7; } }
+                case 7 -> { if (ms - invMark >= 1500L) { capture(client, "invite-stopped.png"); frames = 0; phase = P_DRAIN; } }
+                default -> { }
+            }
+        } catch (Throwable e) {
+            skip("invite step " + invStep, e);
+            frames = 0; phase = P_DRAIN;
+        }
+    }
     private static int tntStage, tntSetup;
     private static long tntT0;
 

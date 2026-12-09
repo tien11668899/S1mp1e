@@ -1,0 +1,7 @@
+{
+  "seed": 366457020295246091,
+  "x": -1987.5, "z": 3228.5, "eyeY": 120.00, "water": 106, "yaw0": 214.0,
+  "score": 0.0619, "biome": "cherry_grove",
+  "faces": "0 yaw0, 1 yaw0+90, 2 yaw0+180, 3 yaw0-90, 4 up (pitch -90), 5 down (pitch +90); FOV 90, Minecraft yaw (0 = +Z south, 90 = -X west)",
+  "times": {"day": 4000, "dusk": 12650, "night": 18000, "dawn": 215450}
+}

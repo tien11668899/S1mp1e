@@ -82,14 +82,30 @@ public class GuiRendererGrabMixin {
    private void lg$splitAtTooltip(GuiRenderer self, Supplier<String> label, RenderTarget target, GpuBufferSlice transforms,
                                   int from, int to, Operation<Void> original) {
       int split = TooltipLayer.splitDrawIndex();
-      if (split < from || split >= to) {
+      int layer = TooltipLayer.layerSplitIndex();
+      boolean hasSplit = split >= from && split < to, hasLayer = layer >= from && layer < to;
+      if (!hasSplit && !hasLayer) {
          original.call(self, label, target, transforms, from, to);
          return;
       }
-      if (split > from) {
-         original.call(self, label, target, transforms, from, split);   // every layer below the tooltip
+      int cursor = from;
+      // the layer split (S1mp1e's tab bar / page glass: what is drawn under them) and the tooltip / menu split, in draw order
+      for (int pass = 0; pass < 2; pass++) {
+         boolean layerFirst = hasLayer && (!hasSplit || layer <= split);
+         int at = layerFirst ? layer : (hasSplit ? split : -1);
+         if (at < 0) break;
+         if (at > cursor) {
+            original.call(self, label, target, transforms, cursor, at);
+            cursor = at;
+         }
+         if (layerFirst) {
+            TooltipLayer.grabLayerAtSplit();
+            hasLayer = false;
+         } else {
+            TooltipLayer.grabAtSplit(this.draws.size());                  // framebuffer -> tooltip card / menu backdrop
+            hasSplit = false;
+         }
       }
-      TooltipLayer.grabAtSplit(this.draws.size());                       // framebuffer -> tooltip card backdrop
-      original.call(self, label, target, transforms, split, to);        // the tooltip (and nothing else: it is last)
+      if (to > cursor) original.call(self, label, target, transforms, cursor, to);
    }
 }

@@ -101,7 +101,8 @@ public final class IosSpec {
     /** Slider track (1, 1, 1, 0.1) and fill = the app tint (0, 0.569, 1). */
     public static final int SLIDER_TRACK = 0x1AFFFFFF, TINT = 0xFF0091FF;
     /** systemRed（深色，和上面的 systemGreen 同一套）：破壞性的動作列、衝突的按鍵。 */
-    public static final int RED = 0xFFFF453A;
+    /** systemRed (dark), read from the user's iOS colour table (launcher style.rs, rL3 2026-12-05). */
+    public static final int RED = 0xFFFF4245;
 
     // ---- the button -> menu morph (home-screen Edit menu, measured frame by frame) ----
     /** Menu: 250 wide, rows 35.67, 10 pt top / bottom inset, label at x 58, icon column centred at 37.25, corner 32. */

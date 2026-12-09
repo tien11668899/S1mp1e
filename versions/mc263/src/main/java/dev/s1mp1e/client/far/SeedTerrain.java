@@ -60,6 +60,22 @@ public final class SeedTerrain {
         }
     }
 
+    /**
+     * 現在這個維度、但換成另一個種子的生成器（DevShot 全景比較好幾個種子的地形用）：同一套噪聲地形設定，種子算出來的雜訊換掉。
+     * 不是噪聲地形的維度（平坦、除錯世界）、不是單人世界時 null。
+     */
+    public static Source forSeed(Minecraft mc, long seed) {
+        MinecraftServer server = mc.getSingleplayerServer();
+        if (server == null || mc.level == null) return null;
+        ServerLevel sl = server.getLevel(mc.level.dimension());
+        if (sl == null) return null;
+        ChunkGenerator gen = sl.getChunkSource().getGenerator();
+        if (!(gen instanceof net.minecraft.world.level.levelgen.NoiseBasedChunkGenerator noise)) return null;
+        RandomState rs = RandomState.create(server.registryAccess().lookupOrThrow(net.minecraft.core.registries.Registries.NOISE), seed,
+                noise.generatorSettings().value());
+        return new Source(sl, gen, rs);
+    }
+
     /** 現在這個維度的生成器；不是單人世界（多人伺服器、還在載入）時 null。 */
     public static Source source(Minecraft mc) {
         MinecraftServer server = mc.getSingleplayerServer();
