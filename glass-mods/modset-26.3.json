@@ -2,8 +2,8 @@
     "format":  1,
     "mc":  "26.3",
     "loader":  "fabric",
-    "updated":  "2026-12-04",
-    "tested_with_glass_sha256":  "caa6c32c92a8d5e16dcb5860f448e077311728a410069c1c00a2ab45a0c2c168",
+    "updated":  "2026-12-09",
+    "tested_with_glass_sha256":  "59623f43a324ad738b5fb1ed9bb4c059eff757b9f62cc10a4a22446b5bb25e57",
     "mods":  [
                  {
                      "id":  "cloth-config",
@@ -30,6 +30,19 @@
                      "sha1":  "63d51781b2c87e3b4b4ca98a133db8c98d3f2afb",
                      "sha512":  "1ec1e3b2f73c26b19445d664822a8936e9076f4d8855a2ed5fac19786daa8da42da8fdc9526c4a53c227a82819a87ad8e73d5b4fc003f6519c50454c33014f04",
                      "size":  1002033
+                 },
+                 {
+                     "id":  "e4mc",
+                     "name":  "e4mc",
+                     "slug":  "e4mc",
+                     "project":  "qANg5Jrr",
+                     "version":  "RNDvrMAd",
+                     "version_number":  "6.2.3-fabric-modern",
+                     "file":  "e4mc-fabric-6.2.3-modern.jar",
+                     "url":  "https://cdn.modrinth.com/data/qANg5Jrr/versions/RNDvrMAd/e4mc-fabric-6.2.3-modern.jar",
+                     "sha1":  "78a4feb50b8cb67a80ca172a56e85c9cd79d9fbb",
+                     "sha512":  "4e5dac0458cd533346d7a9572582a19f2f775371027ff0bfe445e025c2fa16ce22d9da924e73f64806373f82257e32b0e264cb0c29feaaa40fb03b6ff2cae8c9",
+                     "size":  663905
                  },
                  {
                      "id":  "entityculling",
@@ -95,6 +108,32 @@
                      "sha1":  "eac76ff0f3753422c61b2c44487d0d195d88d4bc",
                      "sha512":  "d81fa97e11784c19d42f89c2f433831d007603dd7193cee45fa177e4a6a9c52b384b198586e04a0f7f63cd996fed713322578bde9a8db57e1188854ae5cbe584",
                      "size":  72677
+                 },
+                 {
+                     "id":  "floodgate",
+                     "name":  "Floodgate",
+                     "slug":  "floodgate",
+                     "project":  "bWrNNfkb",
+                     "version":  "m9eO07Zi",
+                     "version_number":  "2.2.7-b69",
+                     "file":  "Floodgate-Fabric-2.2.7-b69.jar",
+                     "url":  "https://cdn.modrinth.com/data/bWrNNfkb/versions/m9eO07Zi/Floodgate-Fabric-2.2.7-b69.jar",
+                     "sha1":  "4ab50be457208b6b3067219f577c4414ff043209",
+                     "sha512":  "9185fc96c0f301ee0867d83065c210277062ad3d1536e9d4231263fa32ed3223d008268c48de9e00f0e9a2240a2c45c438934d01efa40b1b523b0d072eb322d5",
+                     "size":  2606580
+                 },
+                 {
+                     "id":  "geyser-fabric",
+                     "name":  "Geyser-Fabric",
+                     "slug":  "geyser",
+                     "project":  "wKkoqHrH",
+                     "version":  "iHxrrOag",
+                     "version_number":  "2.12.2-b1328",
+                     "file":  "Geyser-Fabric-2.12.2-b1328.jar",
+                     "url":  "https://cdn.modrinth.com/data/wKkoqHrH/versions/iHxrrOag/Geyser-Fabric-2.12.2-b1328.jar",
+                     "sha1":  "ca834a4a068e154b714a8d3cc776da4062ed1dde",
+                     "sha512":  "cd7bdec4b98527d688a70e44fb14ff7f761e87fce962f09a432efe2a9f00687022d6d8023961e133549d65dfda84a59ca18f802012e3820bd409dd06ceb37e32",
+                     "size":  46100906
                  },
                  {
                      "id":  "immediatelyfast",

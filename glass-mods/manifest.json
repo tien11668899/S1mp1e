@@ -1,6 +1,6 @@
 {
   "format": 1,
-  "sequence": 1796425818,
+  "sequence": 1796820841,
   "jars": {
     "glass-1.12.2.jar": {
       "sha256": "df56e69c5d8897176f882bd1174b3447f7fb60eb3af6eb0ae5aebeec584182e4",
@@ -83,14 +83,14 @@
       "size": 10466833
     },
     "glass-26.3.jar": {
-      "sha256": "caa6c32c92a8d5e16dcb5860f448e077311728a410069c1c00a2ab45a0c2c168",
-      "size": 12727052
+      "sha256": "59623f43a324ad738b5fb1ed9bb4c059eff757b9f62cc10a4a22446b5bb25e57",
+      "size": 27055994
     }
   },
   "modsets": {
     "modset-26.3.json": {
-      "sha256": "32ceb6ba750a198d9c1007020ef15ad0dda0f52d1877b79a1afd7c97f8a4d58a",
-      "size": 13913
+      "sha256": "b770bba0e0b57b589221fde600fe9e66ad83996f9b076fb0d8e5ffc6d4834889",
+      "size": 15990
     }
   }
 }
