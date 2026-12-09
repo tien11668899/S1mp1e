@@ -3,7 +3,7 @@
     "mc":  "26.3",
     "loader":  "fabric",
     "updated":  "2026-12-09",
-    "tested_with_glass_sha256":  "59623f43a324ad738b5fb1ed9bb4c059eff757b9f62cc10a4a22446b5bb25e57",
+    "tested_with_glass_sha256":  "ee231036492cef1102b8ed474c4e57479f0835b66d35a8ae6e84dee81c4d99c0",
     "mods":  [
                  {
                      "id":  "cloth-config",
