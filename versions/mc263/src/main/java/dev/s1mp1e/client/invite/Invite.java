@@ -56,7 +56,7 @@ public final class Invite {
     // UPnP（基岩版的 UDP 連接埠）
     private static volatile boolean upnpWanted;
     private static volatile String upnpText = "";
-    private static Upnp.Mapping upnpMapping;
+    private static final java.util.List<Upnp.Mapping> upnpMappings = new java.util.ArrayList<>();
     private static boolean hookAdded;
 
     // ================================================================ 狀態
@@ -131,6 +131,29 @@ public final class Invite {
         return domain;
     }
 
+    // ================================================================ Geyser 的設定
+
+    /**
+     * 有 Floodgate 時，Geyser 的 {@code java.auth-type} 要是 floodgate（基岩版玩家用 Xbox 帳號就能進來，不需要 Java 版帳號；
+     * Geyser 預設 online、不會自己換）。Geyser 在遊戲開始時寫設定檔：在 preLaunch 和每次開放世界之前改。只動那一行。
+     */
+    public static void ensureGeyserConfig() {
+        try {
+            if (!geyser() || !floodgate()) return;
+            java.nio.file.Path p = FabricLoader.getInstance().getConfigDir().resolve("Geyser-Fabric").resolve("config.yml");
+            if (!java.nio.file.Files.isRegularFile(p)) return;
+            String s = java.nio.file.Files.readString(p, java.nio.charset.StandardCharsets.UTF_8);
+            // 「  auth-type: online」那一行（行尾可能有 \r）：換成 floodgate，縮排和換行照舊
+            String t = s.replaceFirst("(?m)^([ \\t]+auth-type:[ \\t]*)(?:online|offline)([ \\t]*\\r?)$", "$1floodgate$2");
+            if (!t.equals(s)) {
+                java.nio.file.Files.writeString(p, t, java.nio.charset.StandardCharsets.UTF_8);
+                System.out.println("[S1mp1e] invite: Geyser auth-type set to floodgate");
+            }
+        } catch (Throwable t) {
+            System.out.println("[S1mp1e] invite: could not update Geyser's config: " + t);
+        }
+    }
+
     // ================================================================ 開放 / 停止
 
     /** 對外開放（原版「對區域網路開放」那一步；正版驗證照舊開著）。已經開放或成功 = true。 */
@@ -140,6 +163,7 @@ public final class Invite {
         if (s == null) return false;
         if (s.isPublished()) return true;
         domain = null;
+        ensureGeyserConfig();
         int port = HttpUtil.getAvailablePort();
         if (!s.publishServer(MinecraftServer.MultiplayerScope.LAN, port)) {
             mc.gui.hud.getChat().addClientSystemMessage(Component.translatable("commands.publish.failed"));
@@ -279,13 +303,23 @@ public final class Invite {
                         return;
                     }
                     String ext = Upnp.externalIp(g);
-                    Upnp.Mapping mp = Upnp.add(g, port, "UDP", "S1mp1e Bedrock");
+                    // 基岩版的 NetherNet：信令走 TCP、連線（WebRTC）走 UDP，同一個連接埠
+                    Upnp.Mapping udp = Upnp.add(g, port, "UDP", "S1mp1e Bedrock");
+                    Upnp.Mapping tcp;
+                    try {
+                        tcp = Upnp.add(g, port, "TCP", "S1mp1e Bedrock signaling");
+                    } catch (Throwable e) {
+                        Upnp.remove(udp);
+                        throw e;
+                    }
                     synchronized (Invite.class) {
                         if (!upnpWanted) {
-                            Upnp.remove(mp);
+                            Upnp.remove(udp);
+                            Upnp.remove(tcp);
                             return;
                         }
-                        upnpMapping = mp;
+                        upnpMappings.add(udp);
+                        upnpMappings.add(tcp);
                     }
                     if (ext == null || ext.isBlank()) upnpText = "已開連接埠，但路由器沒有給外網位址";
                     else if (Upnp.isPrivate(ext)) upnpText = "路由器的外網位址是私有的（兩層路由器或電信業者的 NAT），外網進不來";
@@ -298,10 +332,10 @@ public final class Invite {
             t.start();
         } else {
             upnpText = "";
-            final Upnp.Mapping mp = upnpMapping;
-            upnpMapping = null;
-            if (mp != null) {
-                Thread t = new Thread(() -> Upnp.remove(mp), "S1mp1e UPnP close");
+            final java.util.List<Upnp.Mapping> mp = new java.util.ArrayList<>(upnpMappings);
+            upnpMappings.clear();
+            if (!mp.isEmpty()) {
+                Thread t = new Thread(() -> mp.forEach(Upnp::remove), "S1mp1e UPnP close");
                 t.setDaemon(false);   // 離開遊戲時也等它關完
                 t.start();
             }
@@ -313,12 +347,12 @@ public final class Invite {
         if (hookAdded) return;
         hookAdded = true;
         Runtime.getRuntime().addShutdownHook(new Thread(() -> {
-            Upnp.Mapping mp;
+            java.util.List<Upnp.Mapping> mp;
             synchronized (Invite.class) {
-                mp = upnpMapping;
-                upnpMapping = null;
+                mp = new java.util.ArrayList<>(upnpMappings);
+                upnpMappings.clear();
             }
-            if (mp != null) Upnp.remove(mp);
+            mp.forEach(Upnp::remove);
         }, "S1mp1e UPnP shutdown"));
     }
 

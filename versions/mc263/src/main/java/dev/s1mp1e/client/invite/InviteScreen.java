@@ -118,8 +118,8 @@ public final class InviteScreen extends IosListScreen {
     private static String bedrockFooter() {
         String s = "手機、主機、Windows 版的朋友用 Xbox 帳號登入就能進來";
         s += Invite.floodgate() ? "，不需要 Java 版。" : "（沒有安裝 Floodgate：他們還需要 Java 版帳號）。";
-        s += "同一個網路：在「好友」分頁的區域網路遊戲裡選你的世界。外網：打開開關，用路由器的 UPnP 開 UDP 連接埠，停止邀請或離開世界時會關回去。"
-                + "第一次會跳出 Windows 防火牆的詢問，請按「允許存取」。";
+        s += "同一個網路：在「伺服器」分頁新增伺服器，位址和連接埠填上面那一行。外網：打開開關，用路由器的 UPnP 開這個連接埠"
+                + "（TCP 和 UDP），停止邀請或離開世界時會關回去。第一次會跳出 Windows 防火牆的詢問，請按「允許存取」。";
         return s;
     }
 }

@@ -14,7 +14,8 @@
       "com.seagull.liquidglass.client.LiquidGlassClient"
     ],
     "preLaunch": [
-      "com.seagull.liquidglass.client.compat.essential.EssentialPreLaunch"
+      "com.seagull.liquidglass.client.compat.essential.EssentialPreLaunch",
+      "dev.s1mp1e.client.invite.InvitePreLaunch"
     ]
   },
   "mixins": [
