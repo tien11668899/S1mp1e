@@ -26,6 +26,24 @@ layout(std140) uniform Globals {
 
 uniform sampler2D Sampler0;   // grabbed scene backdrop
 
+#if defined(LG_GLOBAL_LIGHT) || defined(LG_LIGHT_UBO)
+// x: global light angle, y: opacity, z: cos spread, w: framebuffer px per GUI px (GlobalLight.java); then this frame's
+// glass groups (GlassGroups.java): GlassGroupCount.x members, each with its box (centre x, y in framebuffer px from the
+// top, half width, half height px) and record (group id, smoothness px, kind 1 button / 2 bar, the material member's slot)
+layout(std140) uniform LiquidLight {
+    vec4 GlobalLight;
+    vec4 GlassGroupCount;
+    vec4 GlassGroupBox[64];
+    vec4 GlassGroupMeta[64];
+    vec4 GlassGroupLook[64];
+};
+#define LG_GROUPS 1
+#else
+const vec4 GlobalLight = vec4(0.0, 0.0, 1.0, 2.0);
+#endif
+
+//@include ios_glass
+
 layout(location = 0) in vec2 vLocal;
 layout(location = 1) in vec4 vColor;
 layout(location = 2) flat in vec2 vPad;   // the quad's padding as a fraction of the element (glass.vsh)
@@ -63,7 +81,8 @@ void main() {
     vec2 p = (vLocal - 0.5) * elemPx;
     // vertex RED channel scales the corner radius (r=1 -> the default rounded
     // rect; smaller r -> tighter corners for big panels like the inventory)
-    float radius = min(halfPx.x, halfPx.y) * CORNER_FRAC * vColor.r;
+    // (the tab selection's red carries the platter it sits in, not a corner knob: always a capsule)
+    float radius = min(halfPx.x, halfPx.y) * CORNER_FRAC * (iosMaterialId(vColor.a) >= 19 ? 1.0 : vColor.r);   // (21, 22: capsules)
 
     // sdgBox (reglass): distance + analytic gradient
     vec2 bb = halfPx - vec2(radius);
@@ -78,6 +97,236 @@ void main() {
 
     float aa = max(fwidth(d), 1e-4);
     float cov = 1.0 - smoothstep(-aa, aa, d);
+
+    // iOS 26 Liquid Glass (include/ios_glass.glsl) for the UIKit-kind materials: toolbar buttons and the dark panels draw
+    // UIKit's button glass, the chrome its bar glass; the selected pill and the old frost path stay as they were
+    int igId = iosMaterialId(vColor.a);
+    if (igId == 19) {
+        // the tab bar's resting selection (ios_glass.glsl igTabSelection): vertex red = the platter's centre right of
+        // the selection's (2 pt steps, 128 = 0), green = its half width (2 pt steps); the bar is 62 pt tall
+        if (cov <= 0.0) discard;
+        float sPpt = max(abs(GlobalLight.w), 1.0) * (9.0 / 14.0);
+        float sDx = (floor(vColor.r * 255.0 + 0.5) - 128.0) * 2.0;
+        float sHw = floor(vColor.g * 255.0 + 0.5) * 2.0;
+        // in the bar's look (its glass group's entry: the tab bar group, id 1)
+        float selLook = 0.0;
+#ifdef LG_GROUPS
+        int selCnt = int(GlassGroupCount.x + 0.5);
+        for (int i = 0; i < 64; i++) {
+            if (i >= selCnt) break;
+            if (abs(GlassGroupMeta[i].x - 1.0) < 0.5) {
+                selLook = clamp(GlassGroupLook[i].x, 0.0, 1.0);
+                break;
+            }
+        }
+#endif
+        fragColor = vec4(igTabSelectionLook(p, sDx, sHw, 31.0, sPpt, selLook), cov) * ColorModulator;
+        fragColor.a *= vColor.b;
+        return;
+    }
+    if (igId == 20) {
+        // a member of a glass group (GlassWidgets.groupCapsule, GlassGroups.java): vertex red = its slot in this frame's
+        // group table. It draws its share of the group's one merged shape - the pixels nearer to it than to any other
+        // member - in the group's one material (its tallest member's, whose place also sets the luma the face follows).
+        float ppt = max(abs(GlobalLight.w), 1.0) * (9.0 / 14.0);
+        // this fragment in framebuffer px from the top-left (the table's space)
+        vec2 fp = vec2(gl_FragCoord.x, LG_Y > 0.0 ? ScreenSize.y - gl_FragCoord.y : gl_FragCoord.y);
+        vec3 f = vec3(d, n);
+        vec2 psO = p - vec2(0.0, 8.0 * ppt);
+        vec2 wsO = abs(psO) - bb;
+        float gsO = max(wsO.x, wsO.y);
+        float dS = (gsO > 0.0) ? length(max(wsO, 0.0)) - radius : gsO - radius;
+        vec2 lumC = fp - p;
+        vec2 lumH = halfPx;
+        float hPt = 2.0 * halfPx.y / ppt;
+        int gKind = 2;
+        bool owner = true;
+        float gLook = 0.0;
+#ifdef LG_GROUPS
+        int slot = int(floor(vColor.r * 255.0 + 0.5));
+        int cnt = int(GlassGroupCount.x + 0.5);
+        if (slot < cnt && slot < 64) {
+            vec4 own = GlassGroupMeta[slot];
+            vec3 fu = vec3(10000.0, 0.0, 0.0);
+            vec3 fsu = vec3(10000.0, 0.0, 0.0);
+            float best = 1e9;
+            int bestSlot = slot;
+            bool first = true;
+            for (int i = 0; i < 64; i++) {
+                if (i >= cnt) break;
+                if (abs(GlassGroupMeta[i].x - own.x) > 0.5) continue;
+                vec4 gb = GlassGroupBox[i];
+                vec3 e = igCapsuleField(fp - gb.xy, gb.zw);
+                vec3 es = igCapsuleField(fp - vec2(0.0, 8.0 * ppt) - gb.xy, gb.zw);
+                if (e.x < best) {
+                    best = e.x;
+                    bestSlot = i;
+                }
+                fu = first ? e : igUnion(e, fu, own.y);
+                fsu = first ? es : igUnion(es, fsu, own.y);
+                first = false;
+            }
+            f = fu;
+            dS = fsu.x;
+            owner = bestSlot == slot;
+            vec4 lb = GlassGroupBox[int(own.w + 0.5)];
+            lumC = lb.xy;
+            lumH = lb.zw;
+            hPt = 2.0 * lb.w / ppt;
+            gKind = int(own.z + 0.5);
+            gLook = clamp(GlassGroupLook[slot].x, 0.0, 1.0);
+        }
+#endif
+        float aaG = max(fwidth(f.x), 1e-4);
+        if (!owner) discard;
+        float covG = 1.0 - smoothstep(-aaG, aaG, f.x);
+        float shA = igShadowAt(dS, hPt, ppt) * lgPadFade(vPad, elemPx, halfPx, p);
+        if (covG <= 0.001 && shA <= 0.002) discard;
+        if (covG <= 0.0) {
+            fragColor = vec4(0.0, 0.0, 0.0, shA) * ColorModulator;
+            fragColor.a *= vColor.b;
+            return;
+        }
+        vec2 baseUV = gl_FragCoord.xy / ScreenSize;
+        vec2 dirUV = vec2(f.y, -LG_Y * f.z) / ScreenSize;
+        vec2 lumUV = vec2(lumC.x, LG_Y > 0.0 ? ScreenSize.y - lumC.y : lumC.y) / ScreenSize;
+        float igL = igLuma(lumUV, lumH / ScreenSize);
+        float dPt = f.x / ppt;
+        vec3 ic = igBodyLook(gKind, baseUV, dirUV, dPt, hPt, ppt, igL, gLook);
+        ic = mix(ic, vec3(1.0), 1.0 - vColor.g);
+        float fwPt = max(aaG / ppt, 1e-4);
+        // the edge light follows the merged shape's normal (iOS lights the one field)
+        vec2 nG = f.yz / max(length(f.yz), 1e-4);
+        float igI;
+#ifdef LG_GLOBAL_LIGHT
+        vec2 igG = vec2(cos(GlobalLight.x), sin(GlobalLight.x));
+        igI = clamp(igLightTerm(-dPt, fwPt, nG, igG, GlobalLight.z) + igLightTerm(-dPt, fwPt, nG, -igG, GlobalLight.z), 0.0, 1.0)
+            * clamp(GlobalLight.y, 0.0, 1.0);
+#else
+        igI = igLocalBand(dPt, fwPt, nG);
+#endif
+        ic = mix(ic, igVibrant(ic), igI);
+        // the light look's clamp opens to 1.06961 once its white has reached 1.03 (rA2)
+        ic = clamp(ic, vec3(-0.75), vec3(mix(1.0, 1.06961, gLook)));
+        fragColor = mix(vec4(0.0, 0.0, 0.0, shA), vec4(ic, 1.0), covG) * ColorModulator;
+        fragColor.a *= vColor.b;
+        return;
+    }
+    if (igId == 22) {
+        // the tab bar's lifted selection lens (ios_glass.glsl igTabLens; GlassWidgets.tabLens): vertex green = its lift.
+        // A black shadow 7 pt down over 8 p at 0.1 p (SDR 0.1114 p), and the innerShadowView (0.12 p, 7 p down, 3 p) inside.
+        float ppt = max(abs(GlobalLight.w), 1.0) * (9.0 / 14.0);
+        float lift = clamp(vColor.g, 0.0, 1.0);
+        vec2 ws = abs(p - vec2(0.0, 7.0 * ppt)) - bb;
+        float gs = max(ws.x, ws.y);
+        float dsPt = ((gs > 0.0) ? length(max(ws, 0.0)) - radius : gs - radius) / ppt;
+        float shA = igSoft(dsPt / max(8.0 * lift, 0.05)) * 0.1 * lift * (1.0 + 0.1114 * lift) * lgPadFade(vPad, elemPx, halfPx, p);
+        if (cov <= 0.001 && shA <= 0.002) discard;
+        if (cov <= 0.0) {
+            fragColor = vec4(0.0, 0.0, 0.0, shA) * ColorModulator;
+            fragColor.a *= vColor.b;
+            return;
+        }
+        vec2 baseUV = gl_FragCoord.xy / ScreenSize;
+        vec2 dirUV = vec2(n.x, -LG_Y * n.y) / ScreenSize;
+        float dPt = d / ppt;
+        // vertex red: 1 = the tab bar's lens (its 70 pt numbers); less = a segmented control's, scaled by its own height
+        float hL = vColor.r > 0.99 ? 70.0 : 2.0 * halfPx.y / ppt;
+        vec3 ic = igTabLens(baseUV, dirUV, dPt, lift, ppt, hL);
+        vec2 wi = abs(p - vec2(0.0, 7.0 * lift * ppt)) - bb;
+        float gi = max(wi.x, wi.y);
+        float diPt = ((gi > 0.0) ? length(max(wi, 0.0)) - radius : gi - radius) / ppt;
+        ic *= 1.0 - 0.12 * lift * igSoft(-diPt / (max(3.0 * lift, 0.05) * 1.41421356));
+        float fwPt = max(aa / ppt, 1e-4);
+        float igI;
+#ifdef LG_GLOBAL_LIGHT
+        vec2 igG = vec2(cos(GlobalLight.x), sin(GlobalLight.x));
+        igI = clamp(igLightTerm(-dPt, fwPt, n, igG, GlobalLight.z) + igLightTerm(-dPt, fwPt, n, -igG, GlobalLight.z), 0.0, 1.0)
+            * clamp(GlobalLight.y, 0.0, 1.0);
+#else
+        igI = igLocalBand(dPt, fwPt, n);
+#endif
+        ic = mix(ic, igVibrant(ic), igI * lift);
+        ic = clamp(ic, vec3(-0.75), vec3(1.0));
+        fragColor = mix(vec4(0.0, 0.0, 0.0, shA), vec4(ic, 1.0), cov) * ColorModulator;
+        fragColor.a *= vColor.b;
+        return;
+    }
+    if (igId == 21) {
+        // the slider's lens (ios_glass.glsl igSliderLens; GlassWidgets.sliderLens): vertex green = its lift (0..1). A
+        // blue-grey shadow (0.34, 0.46, 0.56) 7 pt down over a radius of 8 at 0.18 x lift, and the innerShadowView: the
+        // region outside the lens moved 7 x lift pt down and blurred by 3 x lift, at 0.12 x lift, seen inside it
+        float ppt = max(abs(GlobalLight.w), 1.0) * (9.0 / 14.0);
+        float hPt = 2.0 * halfPx.y / ppt;
+        float lift = clamp(vColor.g, 0.0, 1.0);
+        vec2 ws = abs(p - vec2(0.0, 7.0 * ppt)) - bb;
+        float gs = max(ws.x, ws.y);
+        float dsPt = ((gs > 0.0) ? length(max(ws, 0.0)) - radius : gs - radius) / ppt;
+        float shA = igSoft(dsPt / 8.0) * 0.18 * lift * lgPadFade(vPad, elemPx, halfPx, p);
+        if (cov <= 0.001 && shA <= 0.002) discard;
+        if (cov <= 0.0) {
+            fragColor = vec4(0.34, 0.46, 0.56, shA) * ColorModulator;
+            fragColor.a *= vColor.b;
+            return;
+        }
+        vec2 baseUV = gl_FragCoord.xy / ScreenSize;
+        vec2 dirUV = vec2(n.x, -LG_Y * n.y) / ScreenSize;
+        float dPt = d / ppt;
+        vec3 ic = igSliderLens(baseUV, dirUV, dPt, hPt, ppt);
+        vec2 wi = abs(p - vec2(0.0, 7.0 * lift * ppt)) - bb;
+        float gi = max(wi.x, wi.y);
+        float diPt = ((gi > 0.0) ? length(max(wi, 0.0)) - radius : gi - radius) / ppt;
+        ic *= 1.0 - 0.12 * lift * igSoft(-diPt / (max(3.0 * lift, 0.05) * 1.41421356));
+        float fwPt = max(aa / ppt, 1e-4);
+        float igI;
+#ifdef LG_GLOBAL_LIGHT
+        vec2 igG = vec2(cos(GlobalLight.x), sin(GlobalLight.x));
+        igI = clamp(igLightTerm(-dPt, fwPt, n, igG, GlobalLight.z) + igLightTerm(-dPt, fwPt, n, -igG, GlobalLight.z), 0.0, 1.0)
+            * clamp(GlobalLight.y, 0.0, 1.0);
+#else
+        igI = igLocalBand(dPt, fwPt, n);
+#endif
+        ic = mix(ic, igVibrant(ic), igI);
+        ic = clamp(ic, vec3(-0.75), vec3(1.0));
+        fragColor = mix(vec4(0.34, 0.46, 0.56, shA), vec4(ic, 1.0), cov) * ColorModulator;
+        fragColor.a *= vColor.b;
+        return;
+    }
+    int igKind = (igId == 13 || igId == 1 || igId == 3 || igId == 5 || igId == 7) ? 1 : (igId == 9 ? 2 : (igId == 12 ? 3 : (igId == 23 ? 4 : 0)));
+    if (igKind > 0) {
+        float ppt = max(abs(GlobalLight.w), 1.0) * (9.0 / 14.0);   // framebuffer px per iOS pt (IosSpec.U GUI px per pt)
+        float hPt = 2.0 * halfPx.y / ppt;
+        // the clear glass casts no shadow (its shadow opacity read 0)
+        float igShadowA = igKind == 4 ? 0.0 : igShadow(p, bb, radius, hPt, ppt) * lgPadFade(vPad, elemPx, halfPx, p);
+        if (cov <= 0.001 && igShadowA <= 0.002) discard;
+        if (cov <= 0.0) {
+            fragColor = vec4(0.0, 0.0, 0.0, igShadowA) * ColorModulator;
+            fragColor.a *= vColor.b;
+            return;
+        }
+        vec2 baseUV = gl_FragCoord.xy / ScreenSize;
+        vec2 dirUV = vec2(n.x, -LG_Y * n.y) / ScreenSize;
+        vec2 centreUV = (gl_FragCoord.xy - vec2(p.x, -LG_Y * p.y)) / ScreenSize;
+        float igL = igKind == 4 ? 0.0 : igLuma(centreUV, halfPx / ScreenSize);   // (the clear face does not follow it)
+        float dPt = d / ppt;
+        vec3 ic = igBody(igKind, baseUV, dirUV, dPt, hPt, ppt, igL);
+        ic = mix(ic, vec3(1.0), 1.0 - vColor.g);   // the selection / hover lift, as before
+        float fwPt = max(aa / ppt, 1e-4);
+        float igI;
+#ifdef LG_GLOBAL_LIGHT
+        vec2 igG = vec2(cos(GlobalLight.x), sin(GlobalLight.x));
+        igI = clamp(igLightTerm(-dPt, fwPt, n, igG, GlobalLight.z) + igLightTerm(-dPt, fwPt, n, -igG, GlobalLight.z), 0.0, 1.0)
+            * clamp(GlobalLight.y, 0.0, 1.0);
+#else
+        igI = igLocalBand(dPt, fwPt, n);
+#endif
+        ic = mix(ic, igVibrant(ic), igI);
+        ic = clamp(ic, vec3(-0.75), vec3(igKind == 4 ? 1.375824 : 1.0));
+        fragColor = mix(vec4(0.0, 0.0, 0.0, igShadowA), vec4(ic, 1.0), cov) * ColorModulator;
+        fragColor.a *= vColor.b;
+        return;
+    }
+
 
     // drop shadow: evaluate the SDF shifted by the shadow offset; exp falloff.
     // Drawn where the glass doesn't cover (the padded zone around the shape).

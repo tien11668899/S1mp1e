@@ -62,8 +62,10 @@ public final class Ios {
    // ---- tab bar (_UIFloatingTabBar selection) ---------------------------------------------------------------------
    /** Selection moving while the finger is down / dragging (or a quick run of changes). */
    public static final Spec TAB_TRACK = s(0.85F, 0.2F);
-   /** Selection moving after a tap / when let go. */
-   public static final Spec TAB_SELECT = s(0.9F, 0.4F);
+   /** Selection moving after a tap / when let go: the tab bar lens's travel and UISegmentedControl's selection glide
+    *  (damping 0.848, response 0.401; read frame by frame on the Clock tab bar rC3 and the segmented control rG1 /
+    *  rA1, 2026-12-04/10 — 0.9 / 0.4 was an earlier estimate). */
+   public static final Spec TAB_SELECT = s(0.848F, 0.401F);
 
    // ---- flex interaction (_UIFlexInteraction: press lift, glow, drag stretch of glass controls) --------------------
    public static final class Flex {
@@ -110,6 +112,25 @@ public final class Ios {
 
       public static final Flex SMALL = new Flex(44.0F, 1.0F, 0.3F, 50.0F, 16.0F, 10.0F, s(0.375F, 0.4F), s(0.625F, 0.262F));
       public static final Flex LARGE = new Flex(160.0F, 0.0F, 0.2F, 50.0F, 4.0F, 5.0F, s(0.6F, 0.36F), s(0.625F, 0.314F));
+
+      /**
+       * {@code _UIFlexInteractionSpec dynamicWithSize:} (read 2026-12-10, launcher ui/flex.rs) for a button w x h pt: a
+       * button whose longer side is under 120 pt is ultraSmall (small's numbers, little glow 1); larger ones blend small
+       * -> large by their SHORTER side, 44 -> 160 pt. The lift is measured on the longer side: (M + lift) / M, so
+       * {@link #liftScale()} works with dimensionPt = the longer side. Press tracking (0.625, 0.262) and release
+       * (0.375, 0.4) are what a UIButton glass button does (rA1); larger variants blend toward large's springs.
+       */
+      public static Flex forButton(float wPt, float hPt) {
+         float longer = Math.max(1.0F, Math.max(wPt, hPt));
+         if (longer < 120.0F) {
+            return new Flex(longer, 1.0F, 1.0F, 50.0F, 16.0F, 10.0F, SMALL.scale, SMALL.tracking);
+         }
+         float t = Math.max(0.0F, Math.min(1.0F, (Math.min(wPt, hPt) - SMALL.dimensionPt) / (LARGE.dimensionPt - SMALL.dimensionPt)));
+         return new Flex(longer, lerp(SMALL.bigGlow, LARGE.bigGlow, t), lerp(SMALL.littleGlow, LARGE.littleGlow, t), 50.0F,
+            lerp(SMALL.liftPt, LARGE.liftPt, t), lerp(SMALL.movementPt, LARGE.movementPt, t),
+            s(lerp(SMALL.scale.damping, LARGE.scale.damping, t), lerp(SMALL.scale.response, LARGE.scale.response, t)),
+            s(0.625F, lerp(SMALL.tracking.response, LARGE.tracking.response, t)));
+      }
    }
 
    /** Drag stretch of a flexed element is clamped to this scale range (movementMin/MaxScale). */
@@ -192,6 +213,23 @@ public final class Ios {
 
    // ---- scroll edge effect (ScrollEdgeEffectView: top / bottom pocket) ---------------------------------------------
    public static final float POCKET_LUMA_TRACKING_S = 0.6F;
+
+   // ---- text cursor (UITextCursorView) ---------------------------------------------------------------------------
+   /** The caret's blink: animation key {@code _uitcvba}, a 1 s CAKeyframeAnimation on opacity in discrete mode, restarted
+    *  whenever the caret moves (read rA5 2026-12-11) — on for 0.5 s, down to 0 in four 37.5 ms steps, off until 0.85 s,
+    *  back up in four steps. */
+   private static final float[] CARET_T = {0f, 0.5f, 0.5375f, 0.575f, 0.6125f, 0.65f, 0.85f, 0.8875f, 0.925f, 0.9625f, 1f};
+   private static final float[] CARET_V = {1f, 1f, 0.75f, 0.5f, 0.25f, 0f, 0f, 0.25f, 0.5f, 0.75f, 1f};
+
+   /** The caret's opacity t seconds after it last moved. */
+   public static float caretAlpha(float t) {
+      float p = t <= 0.0F ? 0.0F : t - (float) Math.floor(t);
+      float v = 1.0F;
+      for (int i = 0; i < CARET_T.length; i++) {
+         if (p >= CARET_T[i]) v = CARET_V[i];
+      }
+      return v;
+   }
 
    // ---- conversion ------------------------------------------------------------------------------------------------
    /** iOS points per Minecraft GUI pixel: an 18 px hotbar slot is a 44 pt tab-bar item, a 20 px button 49 pt. */

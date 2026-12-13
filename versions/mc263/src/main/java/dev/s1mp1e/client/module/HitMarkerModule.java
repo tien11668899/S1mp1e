@@ -36,7 +36,7 @@ public final class HitMarkerModule extends Module {
     public final Setting size       = add(Setting.number("Marker size", 5.0D, 3.0D, 10.0D));
     public final Setting duration   = add(Setting.integer("Marker time", 300, 150, 700));
     public final Setting glass      = add(Setting.bool("Glass ticks", true));
-    public final Setting killColour = add(Setting.color("Kill colour", 0xFFFF453A));
+    public final Setting killColour = add(Setting.color("Kill colour", 0xFFFF4245));
     public final Setting shape      = add(Setting.mode("Shape", "X", "X", "Cross"));
     public final Setting gapSet     = add(Setting.number("Gap", 4.0D, 2.0D, 10.0D));
     public final Setting thickness  = add(Setting.number("Thickness", 1.4D, 0.8D, 3.0D));

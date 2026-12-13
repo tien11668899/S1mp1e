@@ -74,8 +74,24 @@ public final class IosSpec {
     public static final float SWITCH_LENS_W = 58f, SWITCH_LENS_H = 38.333f, SWITCH_LIFT_KICK = 18f, SWITCH_MIN_LIFT = 0.18f;
     public static final Ios.Spec SWITCH_UNLIFT = new Ios.Spec(0.70f, 0.485f);
     public static final Ios.Spec SWITCH_WELL_ON = new Ios.Spec(1.0f, 0.68f), SWITCH_WELL_OFF = new Ios.Spec(1.0f, 0.40f);
+    /** Dragged past an end the switch's knob follows UIScrollView's rubber band over this dimension (pt; iOS lab rL9:
+     *  3.1 / 4.6 / 5.8 / 6.5 pt past with the finger 8 / 14 / 20 / 26 pt past); the track does not stretch. */
+    public static final float SWITCH_RUBBER = 12f;
+    /** Held and dragged, the switch's well turns once the finger is this far past the far end (pt). iOS lab rN3, per
+     *  frame: the finger stopped 1 / 2 / 4 pt past — no turn until it was let go; pushed on to 8 / 16 / 30 pt past at
+     *  38 / 48 / 65 pt/s — turned with the finger 4.8 / 6.5 / 7.5 pt past, the moment iOS's knob (which trails the finger
+     *  by ~0.1 s) reached the end. Our knob does not trail, so the rule is on the finger. */
+    public static final float SWITCH_WELL_FLIP_PAST = 4.5f;
     public static final Ios.Spec LENS_JELLY = new Ios.Spec(0.20f, 0.50f);
     public static final float LENS_JELLY_GAIN = 0.000184f;
+    /** The slider lens's jelly (iOS lab rL5, 2026-12-11: three drags, the x-scale fitted to 0.0075 rms): the stretch follows
+     *  the CHANGE of the knob's speed — gain x (v - v_slow), v_slow the speed low-passed over SLIDER_JELLY_TAU s — through a
+     *  spring (damping 0.384, response 0.508), so a steady drag leaves the lens round; x 1 + s, y 1 / (1 + s), and the lens
+     *  slides back SLIDER_JELLY_SHIFT of its width per unit of s (its trailing side stretches). */
+    public static final Ios.Spec SLIDER_JELLY = new Ios.Spec(0.384f, 0.508f);
+    public static final float SLIDER_JELLY_GAIN = 0.000474f, SLIDER_JELLY_TAU = 0.116f, SLIDER_JELLY_SHIFT = 0.174f;
+    /** The slider's lens drops this long after the release (rL5), not sooner than SWITCH_MIN_LIFT after the press. */
+    public static final float SLIDER_UNLIFT_DELAY = 0.036f;
     /** Slider: track 6 pt (corner 3), knob 37 x 24 with a 0.14 / 5 pt / (0, 1) shadow. */
     public static final float SLIDER_TRACK_H = 6f, SLIDER_KNOB_W = 37f, SLIDER_KNOB_H = 24f;
     /**
@@ -86,7 +102,7 @@ public final class IosSpec {
      * all of it returns on the thumb's 0.5 s spring. The fill reaches the lens centre, shrinking to nothing over the
      * first 6 pt of travel and reaching the track's end over the last 6 pt.
      */
-    public static final float SLIDER_LENS_W = 57.333f, SLIDER_LENS_H = 37f, SLIDER_RUBBER = 15f, SLIDER_STRETCH = 0.643f,
+    public static final float SLIDER_LENS_W = 57.333f, SLIDER_LENS_H = 37f, SLIDER_RUBBER = 15f,   /* rL7: 7 pt past (still going) with the finger at most 50 pt past */ SLIDER_STRETCH = 0.643f,
             SLIDER_NEAR_END = 0.354f, SLIDER_THIN = 0.456f, SLIDER_SQUEEZE = 0.003f, SLIDER_FILL_TAPER = 6f;
 
     // ---- colours (dark mode, ARGB) ----
@@ -107,7 +123,12 @@ public final class IosSpec {
     // ---- the button -> menu morph (home-screen Edit menu, measured frame by frame) ----
     /** Menu: 250 wide, rows 35.67, 10 pt top / bottom inset, label at x 58, icon column centred at 37.25, corner 32. */
     public static final float MENU_W = 250f, MENU_ROW = 35.67f, MENU_INSET_V = 10f, MENU_LABEL_X = 58f, MENU_ICON_CX = 37.25f,
-            MENU_RADIUS = 32f, MENU_TRAILING = 16f;
+            MENU_RADIUS = 32f, MENU_TRAILING = 28f;
+    /** UIButton pull-down rows (rK1 btnmenu / rA2 2026-12-10): the text at +28 with no check column, at +40.67 when the
+     *  menu has checks — the checkmark (11.67 x 10) centred at +25.5; the trailing margin 28; group separators inset 24;
+     *  the pointer highlight a capsule inset 10, the row's full height, about +0.12 on the glass under it. */
+    public static final float MENU_TEXT_X = 28f, MENU_TEXT_X_CHECK = 40.67f, MENU_CHECK_CX = 25.5f, MENU_CHECK_W = 11.67f,
+            MENU_SEPARATOR_INSET = 24f, MENU_HIGHLIGHT_INSET = 10f, MENU_HIGHLIGHT_A = 0.16f;
     /** Label at labelColor x 0.96. */
     public static final float MENU_LABEL_ALPHA = 0.96f;
     /** The menu's top sits 15 pt below the trigger, its near edge 2.33 pt outside the trigger's. */

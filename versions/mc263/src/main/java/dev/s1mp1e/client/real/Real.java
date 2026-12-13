@@ -1,5 +1,6 @@
 package dev.s1mp1e.client.real;
 
+import dev.s1mp1e.client.real.vox.VoxFar;
 import dev.s1mp1e.client.perf.DirectPresent;
 import com.mojang.blaze3d.pipeline.RenderTarget;
 import com.mojang.blaze3d.pipeline.TextureTarget;
@@ -430,7 +431,7 @@ public final class Real {
      * 穿透率剩 0.5% 的距離（5.3 / σ）外整塊不畫。晴天是幾千格（不受影響）；雷雨約 1000 格（以前照樣畫到 1536 格，
      * 霧後面那一圈白算）。A/B 的 farnofog = 以前
      */
-    static double farFogLimit(double camY, long dayTime) {
+    public static double farFogLimit(double camY, long dayTime) {
         if (abOn("farnofog") || !climValid) return Double.MAX_VALUE;
         float rain = rainLevelNow;
         float liq = rain * climLiquid, snow = rain * climSnow, hum = climHum;
@@ -858,6 +859,7 @@ public final class Real {
                 System.out.println("[S1mp1e] Real: coloured block light update failed: " + t);
             }
             RealFar.prepare(projection, level);
+            VoxFar.prepare(projection, level);
             writeFrame(projection, level);
             beginOcclusionFrame(camNow.x, camNow.y, camNow.z);
             CommandEncoder enc = dev.createCommandEncoder();
@@ -1244,6 +1246,7 @@ public final class Real {
         if (!inLevel || failed) return;
         try {
             dev.s1mp1e.client.real.bricks.Bricks.draw(pass);
+            VoxFar.draw(pass);
             RealFar.draw(pass);
             GpuProfiler.mark("real far");
             pass.setPipeline(pipes.sky);
@@ -1416,7 +1419,10 @@ public final class Real {
 
     /** 每幀算完相機之後：設定、A/B（noocc = 關）決定要不要剔除。 */
     private static void beginOcclusionFrame(double cx, double cy, double cz) {
-        boolean on = SODIUM && !OCCLUSION_ENV_OFF && !occlusionFailed && (OCCLUSION_ENV_ON || RealShadersModule.occlusionCulling()) && !abOn("noocc");
+        // 視距 20 以下自動不做（2026-12-13：26.4 原生 4K、視距 16 的 A/B 開著多 0.03 ms；視距 14 時剔除率 0%）。A/B 的 J_occany = 照做
+        int occRd = Minecraft.getInstance().options.getEffectiveRenderDistance();
+        boolean on = SODIUM && !OCCLUSION_ENV_OFF && !occlusionFailed && (OCCLUSION_ENV_ON || RealShadersModule.occlusionCulling() && (occRd >= 20 || abOn("occany")))
+                && !abOn("noocc");
         occlusionWanted = on;
         Occlusion.beginFrame(on, cx, cy, cz, pipes != null ? pipes.dimension : 0);
     }
@@ -1960,8 +1966,11 @@ public final class Real {
 
     private static void schedule(float dt) {
         dtSmooth = dtSmooth <= 0.0F ? dt : dtSmooth + (dt - dtSmooth) * 0.04F;
-        boolean three = !abOn("nosched3") && dtSmooth < (schedN >= 3 ? 0.0034F : 0.0029F);
-        boolean four = three && !abOn("nosched4") && dtSmooth < (schedN == 4 ? 0.0025F : 0.0022F);
+        // 2026-12-13（原生 4K）：220 fps 以上就四幀一輪（以前 450 以上才四幀、330 以上三幀）——每一種低頻 pass 照樣每秒更新七十幾次
+        // （都是時間累積、重投影過的）；26.4 同一場 A/B 整幀 3.23 → 2.96 ms。A/B 的 J_sched4old = 以前的門檻
+        boolean wide = !abOn("sched4old");
+        boolean three = !abOn("nosched3") && dtSmooth < (wide ? 0.0045F : schedN >= 3 ? 0.0034F : 0.0029F);
+        boolean four = three && !abOn("nosched4") && dtSmooth < (wide ? 0.0045F : schedN == 4 ? 0.0025F : 0.0022F);
         schedN = !altFrames() ? 1 : four ? 4 : three ? 3 : 2;
         // 會送上螢幕的幀（FastSync 這一幀 acquire 了）不跑低頻 pass：遮蔽、雲霧、泛光、著色率挪到下一個不呈現的幀。那些幀還要多畫
         // 手和介面、TAA 寫交換鏈，是幀時間最長的一群（1% low 就是它們）；不呈現的幀多的是（60 Hz 下九成、240 Hz 下約三分之二）。
@@ -2073,6 +2082,11 @@ public final class Real {
     }
 
     // ---------------------------------------------------------------- 共用
+
+    /** 體素遠景（real.vox.VoxFar）用：和 {@link #bindCommon} 一樣。 */
+    public static void bindCommonPublic(RenderPass p) {
+        bindCommon(p);
+    }
 
     static void bindCommon(RenderPass p) {
         GpuSampler linear = RenderSystem.getSamplerCache().getClampToEdge(FilterMode.LINEAR);
@@ -3298,7 +3312,13 @@ public final class Real {
         // 材質表 rf_mat[12]（terrain.fsh 的 materialOf）
         for (int i = 0; i < 12; i++) o = vec(o, MATERIALS[i * 4], MATERIALS[i * 4 + 1], MATERIALS[i * 4 + 2], MATERIALS[i * 4 + 3]);
         // 遠景地形（RealFar）：x 看得到的最遠距離（邊緣淡出）、y 有遠景、z 載入範圍（格）、w 載入範圍外圈往內幾格開始沉
-        o = vec(o, RealFar.visibleRadius(farBlocks), RealFar.on() ? RealFar.waterCut(mc, farBlocks) : 0.0F, farBlocks, RealFar.RING);
+        if (VoxFar.active()) {
+            // 體素遠景：x 看得到的最遠距離、y/z Sodium 畫到哪裡（近處的水不把那以外的遠景水面當水底）、w 0（沒有下沉的外圈）
+            float vc = VoxFar.cutRadius();
+            o = vec(o, Math.max(farBlocks, VoxFar.visibleRadius()), vc, vc, 0.0F);
+        } else {
+            o = vec(o, RealFar.visibleRadius(farBlocks), RealFar.on() ? RealFar.waterCut(mc, farBlocks) : 0.0F, farBlocks, RealFar.RING);
+        }
         // 遠景的高度貼圖（far.fsh 的方塊化）、地形的長影（RealTerrainShadow、terrain_shadow.glsl）
         float[] f2 = RealFar.far2();
         o = vec(o, f2[0], f2[1], f2[2], f2[3]);

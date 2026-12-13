@@ -94,6 +94,10 @@ public abstract class TabPage extends Screen {
         float u = u(), s = 36f * u;
         int x = Math.round(colX() + colW() - s - slot * (s + 12f * u));
         TitleWidgets.IconButton b = new TitleWidgets.IconButton(x, Math.round((TOP + 2f) * u), Math.round(s), glyph, narration, action);
+        // the title row's items are one glass group, as a navigation bar's (smoothness 12): a pressed one swells into
+        // its neighbour and merges with it
+        b.glassGroup = com.seagull.liquidglass.client.render.GlassGroups.NAV;
+        b.glassSmooth = com.seagull.liquidglass.client.render.GlassGroups.SMOOTH_BAR;
         tops.add(b);
         addRenderableWidget(b);
         return b;

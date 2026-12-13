@@ -86,21 +86,21 @@ public final class S1mp1eHudEditScreen extends Screen {
 
         if (this.minecraft.getDebugOverlay().showDebugScreen()) {
             String h = "關閉 F3 才能編輯 HUD";
-            GlassWidgets.label(g, h, (this.width - GlassWidgets.strW(h)) / 2f, this.height / 2f, 0xFFD60A, fa);
+            GlassWidgets.label(g, h, (this.width - GlassWidgets.strW(h)) / 2f, this.height / 2f, 0xFFD600, fa);
         }
 
         for (HudElement e : elements) {
             float x0 = e.x(), y0 = e.y(), x1 = x0 + e.w(), y1 = y0 + e.h();
             boolean hot = e == dragging || GlassWidgets.inside(mouseX, mouseY, x0, y0, x1, y1);
             GlassWidgets.capsule(g, x0 - 2, y0 - 2, x1 + 2, y1 + 2, 0.2f, hot ? 0.7f : 0.3f, fa, true);
-            GlassWidgets.border(g, x0 - 2, y0 - 2, x1 + 2, y1 + 2, fade(hot ? 0xFF0A84FF : 0x66FFFFFF, fa));
+            GlassWidgets.border(g, x0 - 2, y0 - 2, x1 + 2, y1 + 2, fade(hot ? 0xFF0091FF : 0x66FFFFFF, fa));
             GlassWidgets.label(g, e.label(), x0, y0 - GlassWidgets.fontH() - 2, hot ? 0xFFFFFF : 0xB0B0B8, fa);
         }
 
         // active snap guides while dragging
         if (dragging != null) {
-            if (dragging.guideVX >= 0) GlassWidgets.fill(g, dragging.guideVX, 0, dragging.guideVX + 1, this.height, fade(0x880A84FF, fa));
-            if (dragging.guideHY >= 0) GlassWidgets.fill(g, 0, dragging.guideHY, this.width, dragging.guideHY + 1, fade(0x880A84FF, fa));
+            if (dragging.guideVX >= 0) GlassWidgets.fill(g, dragging.guideVX, 0, dragging.guideVX + 1, this.height, fade(0x880091FF, fa));
+            if (dragging.guideHY >= 0) GlassWidgets.fill(g, 0, dragging.guideHY, this.width, dragging.guideHY + 1, fade(0x880091FF, fa));
         }
 
         // toolbar

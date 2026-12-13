@@ -83,10 +83,21 @@ public abstract class ButtonGlassMixin {
          // under the button's own rim / hover light
          if (GlassPipeline.capsuleUsable()) {
             com.seagull.liquidglass.client.render.IosMaterial m = com.seagull.liquidglass.client.render.IosMaterial.TOOLBAR_BUTTON;
+            // through the glass table, a group of its own keyed by the button: UIKit flips its look (and its label,
+            // ButtonLookLabelMixin) over a very bright backdrop; a full table keeps the plain capsule
+            org.joml.Vector2f pa = g.pose().transformPosition(x, y, new org.joml.Vector2f());
+            org.joml.Vector2f pb = g.pose().transformPosition(x + w, y + h, new org.joml.Vector2f());
+            float gs = (float) Math.max(1, Minecraft.getInstance().getWindow().getGuiScale());
+            int slot = com.seagull.liquidglass.client.render.GlassGroups.add(com.seagull.liquidglass.client.render.GlassGroups.solo(), 0.0F,
+                  com.seagull.liquidglass.client.render.GlassGroups.KIND_BUTTON, Math.min(pa.x, pb.x) * gs, Math.min(pa.y, pb.y) * gs,
+                  Math.max(pa.x, pb.x) * gs, Math.max(pa.y, pb.y) * gs, self);
+            int glassColor = slot >= 0
+                  ? com.seagull.liquidglass.client.render.IosMaterial.GROUP.color(slot << 16 | 0xFF00 | alphaByte)
+                  : m.color(0xFFFF00 | alphaByte);
             ((GuiGraphicsExtractorAccessor)g)
                .liquidglass$guiRenderState()
                .addGuiElement(new GlassRectRenderState(GlassPipeline.capsule(), m.textureSetup(), g.pose(), x, y, x + w, y + h, 10,
-                  m.color(0xFFFF00 | alphaByte), null));
+                  glassColor, null));
          }
          ((GuiGraphicsExtractorAccessor)g)
             .liquidglass$guiRenderState()

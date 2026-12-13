@@ -156,8 +156,8 @@ public final class GlassScrollbar {
         // lens taller and narrower — the mirror of the horizontal slider.
         float hw = Math.max(2.5f, thumbLen * 0.40f);
         float hh = thumbLen / 2f;
-        GlassWidgets.knobLens(g, cx, cy, hw, hh, L, lens[1], lens[0], lens[2],
-                cx, cx, TRACK_HALF_W, Float.NaN, 0xFF0A84FF, 0x4DFFFFFF, alpha * (active ? 1f : 0.7f));
+        // the iOS control lens (GlassWidgets.iosLens), stretched as before
+        GlassWidgets.iosLens(g, cx, cy, hw * (1f + (lens[1] - 1f) * L), hh * (1f + (lens[0] - 1f) * L), L, alpha * (active ? 1f : 0.7f));
     }
 
     // ---- input (optional; screens that skip these still get the wheel glide) ----

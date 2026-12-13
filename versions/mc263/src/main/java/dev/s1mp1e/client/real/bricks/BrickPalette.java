@@ -42,6 +42,116 @@ public final class BrickPalette {
     /** 資源重新載入（貼圖集重排）時清掉。 */
     public static void clear() {
         CACHE.clear();
+        AVG.clear();
+    }
+
+    // ------------------------------------------------------------------------------------------------ 遠處的平均色（體素遠景）
+
+    private static final ConcurrentHashMap<BlockState, int[]> AVG = new ConcurrentHashMap<>();
+
+    /**
+     * 體素遠景（real.vox）：三種面（頂、側、底）的貼圖在遠處的顏色（sRGB 0xRRGGBB，還沒乘生態域的色調）——取原版上傳到貼圖集的
+     * mip 4（16 x 16 的貼圖剩 1 x 1：GPU 在遠處取樣到的就是它），沒有那麼多層就自己平均（線性空間）。不是實心 = 空陣列。
+     * 遠處一格體素是好幾個方塊：降級時照這個顏色平均（{@code VoxMip}），而不是挑一種方塊代表整格（以前森林在遠處變成一格葉子、
+     * 一格草的棋盤格）。
+     */
+    public static int[] publicAvg(BlockState st) {
+        if (st == null) return NONE;
+        int[] e = AVG.get(st);
+        if (e == null) {
+            e = computeAvg(st);
+            AVG.put(st, e);
+        }
+        return e;
+    }
+
+    private static int[] computeAvg(BlockState st) {
+        try {
+            if (of(st).length == 0) return NONE;
+            BlockStateModel model = Minecraft.getInstance().getModelManager().getBlockStateModelSet().get(st);
+            if (model == null) return NONE;
+            List<BlockStateModelPart> parts = new ArrayList<>();
+            model.collectParts(RandomSource.create(42L), parts);
+            TextureAtlasSprite top = sprite(parts, Direction.UP), side = sprite(parts, Direction.NORTH), bot = sprite(parts, Direction.DOWN);
+            if (side == null) side = sprite(parts, Direction.EAST);
+            if (top == null) top = side != null ? side : bot;
+            if (side == null) side = top;
+            if (bot == null) bot = side;
+            if (top == null) return NONE;
+            return new int[] {average(top), average(side), average(bot)};
+        } catch (Throwable t) {
+            return NONE;
+        }
+    }
+
+    /** 和 {@link #face} 同一個挑法：先找貼著那一面的、不染色的底圖優先。 */
+    private static TextureAtlasSprite sprite(List<BlockStateModelPart> parts, Direction dir) {
+        TextureAtlasSprite tinted = null;
+        for (int pass = 0; pass < 2; pass++) {
+            for (BlockStateModelPart p : parts) {
+                List<BakedQuad> quads = p.getQuads(pass == 0 ? dir : null);
+                if (quads == null) continue;
+                for (BakedQuad q : quads) {
+                    if (q.direction() != dir) continue;
+                    TextureAtlasSprite s = q.materialInfo().sprite();
+                    if (s == null) continue;
+                    if (!q.materialInfo().isTinted()) return s;
+                    if (tinted == null) tinted = s;
+                }
+            }
+            if (tinted != null) return tinted;
+        }
+        return null;
+    }
+
+    private static final float[] TO_LIN = new float[256];
+
+    static {
+        for (int i = 0; i < 256; i++) {
+            double c = i / 255.0;
+            TO_LIN[i] = (float) (c <= 0.04045 ? c / 12.92 : Math.pow((c + 0.055) / 1.055, 2.4));
+        }
+    }
+
+    private static int toSrgb8(double lin) {
+        lin = Math.max(0.0, Math.min(1.0, lin));
+        double c = lin <= 0.0031308 ? lin * 12.92 : 1.055 * Math.pow(lin, 1.0 / 2.4) - 0.055;
+        return (int) Math.round(c * 255.0);
+    }
+
+    /** 一張貼圖（第一格動畫）在 mip 4 的平均色（sRGB 0xRRGGBB）。 */
+    private static int average(TextureAtlasSprite s) {
+        net.minecraft.client.renderer.texture.SpriteContents c = s.contents();
+        com.mojang.blaze3d.platform.NativeImage[] mips = null;
+        try {
+            mips = ((dev.s1mp1e.client.mixin.SpriteContentsAccessor) (Object) c).s1mp1e$byMipLevel();
+        } catch (Throwable ignored) {
+        }
+        com.mojang.blaze3d.platform.NativeImage img;
+        int lvl;
+        if (mips != null && mips.length > 0 && mips[mips.length - 1] != null) {
+            lvl = Math.min(4, mips.length - 1);
+            img = mips[lvl];
+        } else {
+            lvl = 0;
+            img = ((dev.s1mp1e.client.mixin.SpriteContentsAccessor) (Object) c).s1mp1e$originalImage();
+        }
+        int w = Math.max(1, c.width() >> lvl), h = Math.max(1, c.height() >> lvl);
+        w = Math.min(w, img.getWidth());
+        h = Math.min(h, img.getHeight());
+        double r = 0, g = 0, b = 0;
+        int n = 0;
+        for (int y = 0; y < h; y++) {
+            for (int x = 0; x < w; x++) {
+                int p = img.getPixel(x, y);
+                r += TO_LIN[(p >> 16) & 0xFF];
+                g += TO_LIN[(p >> 8) & 0xFF];
+                b += TO_LIN[p & 0xFF];
+                n++;
+            }
+        }
+        if (n == 0) return 0x808080;
+        return (toSrgb8(r / n) << 16) | (toSrgb8(g / n) << 8) | toSrgb8(b / n);
     }
 
     /** 除錯：快取裡草方塊的那一筆和現在重算的一不一樣（貼圖集重排過，快取就舊了）。 */
@@ -50,6 +160,11 @@ public final class BrickPalette {
         int[] cached = CACHE.get(g), now = compute(g);
         if (cached == null) return "grass not cached";
         return java.util.Arrays.equals(cached, now) ? "grass palette current" : "grass palette STALE: cached " + java.util.Arrays.toString(cached) + " now " + java.util.Arrays.toString(now);
+    }
+
+    /** 體素遠景（real.vox）用：同一份快取。空陣列 = 不是實心。 */
+    public static int[] publicOf(BlockState st) {
+        return of(st);
     }
 
     static int[] of(BlockState st) {

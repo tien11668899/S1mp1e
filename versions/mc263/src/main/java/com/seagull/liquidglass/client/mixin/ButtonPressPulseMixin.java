@@ -37,11 +37,14 @@ public abstract class ButtonPressPulseMixin {
    @Unique private long lg$keyUntil;
    @Unique private long lg$lastNs;
    @Unique private boolean lg$scaled;
+   /** updateFlex: where the press began (from the centre, GUI px), the stretch per axis and which way it pulls */
+   @Unique private float lg$sx0, lg$sy0, lg$kx, lg$ky, lg$sgx, lg$sgy;
+   @Unique private boolean lg$pointer;
 
    @Unique
    private void lg$press() {
       AbstractButton self = (AbstractButton)(Object)this;
-      this.lg$spec = Ios.Flex.forSize(Math.max(self.getWidth(), self.getHeight()) * Ios.PT_PER_GUI_PX);
+      this.lg$spec = Ios.Flex.forButton(self.getWidth() * Ios.PT_PER_GUI_PX, self.getHeight() * Ios.PT_PER_GUI_PX);
       if (this.lg$flex == null) {
          this.lg$flex = new IosSpring(0.0F, this.lg$spec.tracking.damping, this.lg$spec.tracking.response);
       }
@@ -55,6 +58,11 @@ public abstract class ButtonPressPulseMixin {
    private void lg$pulseOnClick(MouseButtonEvent event, boolean doubleClick, CallbackInfo ci) {
       this.lg$press();
       this.lg$keyUntil = 0L;
+      AbstractButton self = (AbstractButton)(Object)this;
+      this.lg$sx0 = (float)event.x() - (self.getX() + self.getWidth() / 2.0F);
+      this.lg$sy0 = (float)event.y() - (self.getY() + self.getHeight() / 2.0F);
+      this.lg$kx = this.lg$ky = this.lg$sgx = this.lg$sgy = 0.0F;
+      this.lg$pointer = true;
    }
 
    @Inject(method = "keyPressed", at = @At("RETURN"))
@@ -62,6 +70,8 @@ public abstract class ButtonPressPulseMixin {
       if (Boolean.TRUE.equals(cir.getReturnValue())) {
          this.lg$press();
          this.lg$keyUntil = net.minecraft.util.Util.getNanos() + (long)(KEY_TAP_S * 1.0E9F);
+         this.lg$pointer = false;
+         this.lg$kx = this.lg$ky = 0.0F;
       }
    }
 
@@ -91,13 +101,33 @@ public abstract class ButtonPressPulseMixin {
          return;
       }
       com.seagull.liquidglass.client.render.FlexGlow.set(self, Math.max(0.0F, p) * Math.min(1.0F, this.lg$spec.bigGlow + this.lg$spec.littleGlow));
-      float s = 1.0F + (this.lg$spec.liftScale() - 1.0F) * p;
+      float lift = this.lg$spec.liftScale() - 1.0F;
       float cx = self.getX() + self.getWidth() / 2.0F;
       float cy = self.getY() + self.getHeight() / 2.0F;
+      // _UIFlexInteraction updateFlex (launcher ui/flex.rs, rA1): while held the pointer stretches the button toward itself,
+      // k = ((|t| - |t_in|) + 40 |t_in| / size) / threshold per axis (pt), and drags it size * k along; let go, it relaxes
+      // with the press amount
+      if (this.lg$held && this.lg$pointer) {
+         float wPt = self.getWidth() * Ios.PT_PER_GUI_PX, hPt = self.getHeight() * Ios.PT_PER_GUI_PX;
+         float thr = Math.max(wPt, hPt) < 120.0F ? 2000.0F
+               : 6000.0F + 18000.0F * Math.max(0.0F, Math.min(1.0F, (Math.min(wPt, hPt) - 44.0F) / 116.0F));
+         float px = mouseX - cx, py = mouseY - cy, hw = self.getWidth() / 2.0F, hh = self.getHeight() / 2.0F;
+         float tx = (px - this.lg$sx0) * Ios.PT_PER_GUI_PX, ty = (py - this.lg$sy0) * Ios.PT_PER_GUI_PX;
+         float ix = (Math.max(-hw, Math.min(hw, px)) - this.lg$sx0) * Ios.PT_PER_GUI_PX;
+         float iy = (Math.max(-hh, Math.min(hh, py)) - this.lg$sy0) * Ios.PT_PER_GUI_PX;
+         float kMax = 1.0F - Ios.FLEX_MIN_SCALE;   // movementMin/MaxScale 0.9 … 1.1
+         this.lg$kx = tx == 0.0F ? 0.0F : Math.min(kMax, ((Math.abs(tx) - Math.abs(ix)) + 40.0F * Math.abs(ix) / Math.max(1.0F, wPt)) / thr);
+         this.lg$ky = ty == 0.0F ? 0.0F : Math.min(kMax, ((Math.abs(ty) - Math.abs(iy)) + 40.0F * Math.abs(iy) / Math.max(1.0F, hPt)) / thr);
+         this.lg$sgx = Math.signum(tx);
+         this.lg$sgy = Math.signum(ty);
+      }
+      float sx = 1.0F + (lift + this.lg$kx - this.lg$ky) * p, sy = 1.0F + (lift - this.lg$kx + this.lg$ky) * p;
+      float qp = Math.max(0.0F, p);
+      float dx = self.getWidth() * this.lg$kx * this.lg$sgx * qp, dy = self.getHeight() * this.lg$ky * this.lg$sgy * qp;
       Matrix3x2fStack pose = g.pose();
       pose.pushMatrix();
-      pose.translate(cx, cy);
-      pose.scale(s, s);
+      pose.translate(cx + dx, cy + dy);
+      pose.scale(sx, sy);
       pose.translate(-cx, -cy);
       this.lg$scaled = true;
    }

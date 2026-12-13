@@ -47,7 +47,7 @@ public final class RealShadersModule extends Module {
      */
     public final Setting farTerrain = add(Setting.bool("Far terrain", true));
     /** 遠景地形看多遠（區塊）。 */
-    public final Setting farDistance = add(Setting.integer("Far distance", 96, 32, 192));
+    public final Setting farDistance = add(Setting.integer("Far distance", 96, 32, 512));
 
     /**
      * 真實地形的距離（區塊，0 = 和視距一樣）：有遠景地形的世界裡，真正的區塊只畫到這裡，再遠的由遠景接手。
@@ -148,7 +148,7 @@ public final class RealShadersModule extends Module {
     /** 遠景地形的距離（區塊）。 */
     public static int farDistance() {
         RealShadersModule m = instance;
-        return m == null ? 96 : Math.max(32, Math.min(192, m.farDistance.intValue));
+        return m == null ? 96 : Math.max(32, Math.min(512, m.farDistance.intValue));
     }
 
     /** 夜晚的亮度倍率（0.25 .. 3）。 */

@@ -421,10 +421,12 @@ public abstract class IosSplitScreen extends Screen {
         cellX0 = dx0;
         cellX1 = dx1;
         barY0 = by0; barY1 = barY0 + px(IosSpec.BAR_BUTTON);
-        float bbh = px(IosSpec.BAR_BUTTON) * 0.75f, bby0 = barY0 + (barY1 - barY0 - bbh) / 2f;
+        // a navigation bar's text items as real apps draw them (read 2026-12-11 with iOS in Chinese: 「編輯」 Body 17 bold
+        // in a 66 x 44 glass platter — the text + 32)
+        float bbh = px(IosSpec.BAR_BUTTON), bby0 = barY0 + (barY1 - barY0 - bbh) / 2f;
         float x = dx1;
         for (BarButton b : bar) {
-            float w = GlassWidgets.strW(b.label) + px(32f);
+            float w = Math.max(px(44f), GlassFont.width(GlassFont.Size.HEADER, b.label) * 17f * px(1f) / GlassFont.Size.HEADER.px + px(32f));
             b.r[0] = x - w; b.r[1] = bby0; b.r[2] = x; b.r[3] = bby0 + bbh;
             x = b.r[0] - px(8f);
         }
@@ -580,9 +582,10 @@ public abstract class IosSplitScreen extends Screen {
         } else {
             GlassFont.draw(g, query.toString(), tx, scy - fh / 2f, 0xFFFFFF, a, false);
         }
-        if (searchFocused && ((net.minecraft.util.Util.getMillis() - caretT0) / 500L) % 2L == 0L) {
+        float caretA = searchFocused ? com.seagull.liquidglass.client.animation.Ios.caretAlpha((net.minecraft.util.Util.getMillis() - caretT0) / 1000f) : 0f;
+        if (caretA > 0f) {
             float cx = tx + (query.length() == 0 ? 0f : GlassWidgets.strW(query.toString())) + 1f;
-            GlassWidgets.fill(g, cx, scy - fh / 2f, cx + 1f, scy + fh / 2f, ((int) (a * 255f) << 24) | 0x0091FF);
+            GlassWidgets.fill(g, cx, scy - fh / 2f, cx + 1f, scy + fh / 2f, ((int) (a * caretA * 255f) << 24) | 0x0091FF);
         }
 
         // rows: iOS sidebar cells span the search field's width; their text sits 16 pt in
@@ -661,12 +664,16 @@ public abstract class IosSplitScreen extends Screen {
             float[] r = b.r;
             if (r[2] <= r[0]) continue;
             boolean hover = GlassWidgets.inside(mx, my, r[0], r[1], r[2], r[3]);
-            // iOS 26 bar buttons are glass capsules (the 44 pt platter glass), not white chips
+            // iOS 26 bar buttons are glass capsules (the 44 pt platter, toolbarButtonBackground glass — the title screen's top
+            // buttons' too) in the bar's glass group (smoothness 12): through the glass table, so they merge with each
+            // other and flip their look (and their titles) with UIKit
             float hh = (r[3] - r[1]) / 2f;
-            GlassWidgets.panel(g, r[0], r[1], r[2], r[3], a, hh, 0.16f);
+            GlassWidgets.groupCapsule(g, r[0], r[1], r[2], r[3], a, com.seagull.liquidglass.client.render.IosMaterial.TOOLBAR_BUTTON,
+                    com.seagull.liquidglass.client.render.GlassGroups.NAV, com.seagull.liquidglass.client.render.GlassGroups.SMOOTH_BAR, b);
             if (hover) GlassWidgets.fillRound(g, r[0], r[1], r[2], r[3], ((int) (a * 0.08f * 255f) << 24) | 0xFFFFFF, hh);
-            GlassFont.draw(g, b.label, r[0] + (r[2] - r[0] - GlassWidgets.strW(b.label)) / 2f, (r[1] + r[3]) / 2f - GlassWidgets.fontH() / 2f,
-                    0xFFFFFF, a, false);
+            int ink = dev.s1mp1e.client.title.TitleWidgets.lookInk(0xFFFFFF, com.seagull.liquidglass.client.render.GlassGroups.look(b));
+            dev.s1mp1e.client.title.TitleWidgets.textCentered(g, GlassFont.Size.HEADER, b.label, (r[0] + r[2]) / 2f, (r[1] + r[3]) / 2f, 17f,
+                    px(1f), ink, a);
         }
     }
 
@@ -705,7 +712,10 @@ public abstract class IosSplitScreen extends Screen {
                 float la = on ? da : da * 0.3f;
                 float labelRight = r.widget instanceof ToggleWidget ? r.widget.x0 - px(8f)
                         : r.widget != null ? labelCol - px(8f) : cellX1 - px(IosSpec.CHEVRON_RIGHT) - px(IosSpec.CHEVRON_W) - px(8f);
-                GlassFont.draw(g, ellipsize(r.label, labelRight - textX, GlassFont.Size.BODY), textX, ry + rh / 2f - fhh,
+                // a slider's label is its minimum-end item: pulled past that end it moves with the track (iOS lab rL9)
+                float lsx = r.widget instanceof dev.s1mp1e.client.gui.widget.SliderWidget
+                        ? ((dev.s1mp1e.client.gui.widget.SliderWidget) r.widget).minEndShift() : 0f;
+                GlassFont.draw(g, ellipsize(r.label, labelRight - textX, GlassFont.Size.BODY), textX + lsx, ry + rh / 2f - fhh,
                         r.tint != 0 ? r.tint & 0xFFFFFF : 0xFFFFFF, la, false);
                 if (r.widget instanceof PullDownWidget) ((PullDownWidget) r.widget).hidden = menu != null && menuOwner == r.widget && menu.coversTrigger();
                 if (r.widget != null) r.widget.draw(g, mx, my, delta, on ? da : da * 0.35f);
@@ -756,12 +766,14 @@ public abstract class IosSplitScreen extends Screen {
         }
     }
 
-    /** One inset grouped section of {@code rows} rows at {@code y}: glass with the iOS corner, separators between rows. */
+    /** One inset grouped section of {@code rows} rows at {@code y}: iOS's opaque cells (secondarySystemGroupedBackground
+     *  #1C1C1E, as Settings and IosListScreen draw them; the glass is the sidebar's), the iOS corner, separators between rows. */
     private void section(GuiGraphicsExtractor g, float y, int rows, float radius, float a) {
         float rh = rowH(), y1 = y + rows * rh;
-        // 很長的一組（語言清單）只畫看得到的那一段：上下切在畫面外夠遠的地方，切口的圓角和玻璃邊都在裁切外
+        // 很長的一組（語言清單）只畫看得到的那一段：上下切在畫面外夠遠的地方，切口的圓角都在裁切外
         float margin = Math.max(2f * radius, px(40f));
-        GlassWidgets.panel(g, cellX0, Math.max(y, contentY0 - margin), cellX1, Math.min(y1, contentY1 + margin), a, radius, SCRIM);
+        float sy0 = Math.max(y, contentY0 - margin), sy1 = Math.min(y1, contentY1 + margin);
+        if (sy1 > sy0) GlassWidgets.fillRound(g, cellX0, sy0, cellX1, sy1, Math.round(a * 255f) << 24 | 0x1C1C1E, Math.min(radius, (sy1 - sy0) / 2f));
         // 1 pt, on whole physical pixels (a separator straddling two pixels draws faint or not at all)
         float gs = Math.max(1, minecraft.getWindow().getGuiScale());
         float sepH = Math.max(1f, Math.round(px(IosSpec.SEPARATOR_H) * gs)) / gs;
@@ -841,7 +853,8 @@ public abstract class IosSplitScreen extends Screen {
 
     private void openMenu(final PullDownWidget w) {
         float[] b = w.triggerBox();
-        menu = new PullDownMenu(w.itemLabels(), w.selectedIndex(), w::pick, b[0], b[1], b[2], b[3], w::paintLabel, width, height);
+        menu = new PullDownMenu(w.itemLabels(), w.selectedIndex(), w::pick, b[0], b[1], b[2], b[3], w::paintLabel, width, height)
+                .follow(w::triggerBox);
         menuOwner = w;
         w.hidden = true;
     }

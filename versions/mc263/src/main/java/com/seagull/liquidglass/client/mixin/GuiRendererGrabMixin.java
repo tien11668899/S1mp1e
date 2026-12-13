@@ -44,6 +44,10 @@ public class GuiRendererGrabMixin {
       at = {@At("HEAD")}
    )
    private void lg$grabCleanBackdrop(CallbackInfo ci) {
+      // this frame's glass groups (extracted by now, drawn from here on) into the light's uniform block; lumas read back
+      // since the last frame update the look flips first
+      com.seagull.liquidglass.client.render.GlassLuma.poll();
+      com.seagull.liquidglass.client.render.GlassGroups.upload();
       dev.s1mp1e.client.gui.GuiAlpha.reset();   // frame boundary: nothing pushed may leak into the next frame
       com.seagull.liquidglass.client.render.GuiAmbient.clear();
       // the full-screen map is GUI content drawn later: put it into the main target first so the glass over it refracts the map
@@ -66,6 +70,12 @@ public class GuiRendererGrabMixin {
    }
 
 
+
+   /** The GUI is drawn: the glass groups' members' luma, from what their glass refracted (UIKit's look flip). */
+   @Inject(method = {"render()V"}, at = {@At("RETURN")})
+   private void lg$glassLuma(CallbackInfo ci) {
+      com.seagull.liquidglass.client.render.GlassLuma.run();
+   }
 
    @Inject(method = "addElementToMesh", at = @At("HEAD"))
    private void lg$markTooltipSplit(GuiElementRenderState element, CallbackInfo ci) {

@@ -37,6 +37,8 @@ public final class TitleWidgets {
 
     /** systemBlue（深色，從使用者的 iOS 讀出來的色表：0, 0.569, 1）：啟動器的強調色。 */
     static final int TINT = 0x0091FF;
+    /** The tab bar's selected content: 0.5·(the selection, ~0.33 grey over the title panorama) + systemBlue. */
+    static final int TAB_SEL_RGB = 0x2ABBFF;
     /** systemRed（深色，同一份色表）。 */
     static final int RED = 0xFF4245;
     /** secondaryLabel / tertiaryLabel（深色）：EBEBF5，0.6 / 0.298。 */
@@ -198,10 +200,24 @@ public final class TitleWidgets {
             float r = rMax * k / n;
             int col = argb(0xFFFFFF, a);
             if (r <= halfH) {
-                GlassWidgets.fillRound(g, cx - r, cy - r, cx + r, cy + r, col, r);
+                // iOS clips the light to the glass (a sublayer of the button): a ring centred near the edge stays inside the
+                // capsule instead of spilling into its bounding box's corners
+                float capR = Math.min(x1 - x0, y1 - y0) / 2f;
+                float sx = clamp(cx, x0 + capR, Math.max(x0 + capR, x1 - capR)), sy = clamp(cy, y0 + capR, Math.max(y0 + capR, y1 - capR));
+                float ox = cx - sx, oy = cy - sy, od = (float) Math.sqrt(ox * ox + oy * oy), room = Math.max(0f, capR - r);
+                float k2 = od > room && od > 1e-4f ? room / od : 1f;
+                float rx = sx + ox * k2, ry = sy + oy * k2;
+                GlassWidgets.fillRound(g, rx - r, ry - r, rx + r, ry + r, col, r);
             } else {
-                float l = Math.max(x0, cx - r), rr = Math.min(x1, cx + r);
-                if (rr > l) GlassWidgets.fillRound(g, l, y0, rr, y1, col, Math.min(halfH, (rr - l) / 2f));
+                // a full-height ring: a stadium at least as wide as the capsule is tall, so its round ends sit inside the
+                // capsule's (a narrower one had tighter corners that stuck out of the capsule's ends)
+                float l = Math.max(x0, cx - r), rr = Math.min(x1, cx + r), need = Math.min(2f * halfH, x1 - x0);
+                if (rr - l < need) {
+                    float mid = clamp((l + rr) / 2f, x0 + need / 2f, x1 - need / 2f);
+                    l = mid - need / 2f;
+                    rr = mid + need / 2f;
+                }
+                if (rr > l) GlassWidgets.fillRound(g, l, y0, rr, y1, col, halfH);
             }
         }
         GlassWidgets.disableScissor(g);
@@ -222,59 +238,93 @@ public final class TitleWidgets {
 
     // ================================================================ 按壓
 
-    /** glass_button 的按壓（glass-live-values.md "Press (lift)"）。 */
-    static final class Lift {
-        static final float LIFT_R = 0.27f, LIFT_Z = 0.62f, LIFT_V0 = 18f, DELAY = 0.04f, UNLIFT_R = 0.485f, UNLIFT_Z = 0.70f,
-                MIN_HOLD = 0.18f;
-        final Spring q = new Spring(0f, LIFT_R, LIFT_Z);
-        float t, downT;
-        boolean down, up;
 
-        void press() {
-            q.schedule(DELAY, 1f, LIFT_R, LIFT_Z, LIFT_V0);
-            downT = t;
-            down = true;
-            up = false;
-        }
-
-        void release() {
-            if (down) up = true;
-        }
-
-        void step() {
-            t += STEP;
-            if (down && up && t - downT >= DELAY + MIN_HOLD) {
-                down = false;
-                up = false;
-                q.schedule(0f, 0f, UNLIFT_R, UNLIFT_Z, 0f);
-            }
-            q.step(STEP);
-        }
-    }
-
-    /** UIFlexInteraction（主畫面「編輯」膠囊，rM9；啟動器 style.rs 的 FLEX_*、HIGHLIGHT_*）。 */
-    static final class Flex {
-        static final float GROW = 17f, PRESS_R = 0.17f, PRESS_DELAY = 0.037f, RELEASE_R = 0.37f, RELEASE_Z = 0.4f,
-                GLOW_R = 0.12f, GLOW_DELAY = 0.028f, GLOW_RADIUS = 21f, SPREAD_R = 0.44f, SPREAD_DELAY = 0.075f,
-                SPREAD_SCALE = 3.78f, HL_BRIGHTNESS = 0.1f, HL_SATURATION = 1.6f, HL_DELAY = 0.13f, HL_FADE = 0.3f;
-        final Spring press = new Spring(0f, PRESS_R, 1f);
-        Spring glow = new Spring(0f, GLOW_R, 1f), spread = new Spring(0f, SPREAD_R, 1f);
+    /**
+     * iOS 26 玻璃按鈕的按壓：UIKit 的 {@code _UIFlexInteraction}（2026-12-10 從 iOS 26.6.2 讀出，啟動器 ui/flex.rs）。
+     * <ul>
+     *   <li>規格依大小：最長邊 &lt; 120 pt 是 ultraSmall（浮起 16 pt、大光暈 1、小光暈 1）；否則依最短邊 44 → 160 pt 在
+     *       small（16 / 1 / 0.3）和 large（4 / 0 / 0.2）之間內插。</li>
+     *   <li>按下：玻璃和內容一起放大 (最長邊 + 浮起) / 最長邊，按壓彈簧反應 0.262、阻尼 0.625、沒有延遲；放開 0.4 / 0.375
+     *       （先沉到 0.934 再回來）。不會變成透明的透鏡（那是開關旋鈕、分頁列選取的按法）。</li>
+     *   <li>BigGlow：整顆亮（大光暈 × 按壓）；LittleGlow：直徑 1.5 × 高的白色高斯，出現在按下的地方、跟著指標（臨界阻尼
+     *       0.1），強度小光暈 × 按壓；放開時擴散到 × 4 並淡出（臨界阻尼 0.5）。光都裁在膠囊裡。</li>
+     * </ul>
+     */
+    static class Flex {
+        static final float PRESS_R = 0.262f, PRESS_Z = 0.625f, RELEASE_R = 0.4f, RELEASE_Z = 0.375f, GLOW_IN_R = 0.1f,
+                GLOW_OUT_R = 0.5f, FOLLOW_R = 0.1f, GLOW_RADIUS = 0.75f,
+                HL_BRIGHTNESS = 0.1f, HL_SATURATION = 1.6f, HL_DELAY = 0.13f, HL_FADE = 0.3f;
+        final Spring press = new Spring(0f, PRESS_R, PRESS_Z);
+        Spring glow = new Spring(0f, GLOW_IN_R, 1f), spread = new Spring(1f, GLOW_OUT_R, 1f);
+        final Spring gx = new Spring(0f, FOLLOW_R, 1f), gy = new Spring(0f, FOLLOW_R, 1f);
         float t, downT, upT = -1f;
-        boolean touched;
+        boolean touched, held;
+        // updateFlex: where the press began and where the pointer is (from the centre, GUI px); the stretch per axis and
+        // which way it pulls (kept when let go: it relaxes with the press amount)
+        float sx0, sy0, ptrX, ptrY, kx, ky, sgx, sgy;
 
         void press() {
-            press.schedule(PRESS_DELAY, 1f, PRESS_R, 1f, 0f);
-            glow = new Spring(0f, GLOW_R, 1f);
-            glow.schedule(GLOW_DELAY, 1f, GLOW_R, 1f, 0f);
-            spread = new Spring(0f, SPREAD_R, 1f);
+            press(0f, 0f);
+        }
+
+        /** 按下；(fx, fy) 是指標離膠囊中心多遠（GUI px）。 */
+        void press(float fx, float fy) {
+            press.schedule(0f, 1f, PRESS_R, PRESS_Z, 0f);
+            glow = new Spring(0f, GLOW_IN_R, 1f);
+            glow.schedule(0f, 1f, GLOW_IN_R, 1f, 0f);
+            spread = new Spring(1f, GLOW_OUT_R, 1f);
+            gx.x = fx;
+            gx.target = fx;
+            gx.v = 0f;
+            gy.x = fy;
+            gy.target = fy;
+            gy.v = 0f;
             downT = t;
             upT = -1f;
             touched = true;
+            held = true;
+            sx0 = ptrX = fx;
+            sy0 = ptrY = fy;
+            kx = ky = sgx = sgy = 0f;
+        }
+
+        /** 按住時小光暈跟著指標（離中心多遠，GUI px）；手指也把按鈕往它那邊拉（{@link #shape}）。 */
+        void follow(float fx, float fy) {
+            if (!held) return;
+            gx.target = fx;
+            gy.target = fy;
+            ptrX = fx;
+            ptrY = fy;
+        }
+
+        /**
+         * iOS 的 updateFlex（啟動器 ui/flex.rs；rA1：68 × 47 的玻璃鈕往右拖，寬變 1.255、往手指漂）：按住時每一軸
+         * k = ((|t| − |t_in|) + 40·|t_in| / 邊長) / 門檻（t 是按下後移了多少、t_in 是其中在按鈕裡的部分，pt），
+         * 寬 = 1 + (浮起 + kx − ky)·q、高 = 1 + (浮起 − kx + ky)·q，中心往手指漂 邊長·k。放開後 k 留著、跟按壓量一起退。
+         * 回傳 {寬倍數, 高倍數, x 漂移, y 漂移（GUI px）}。
+         */
+        float[] shape(float w, float h, float q) {
+            float u = px(1f), wPt = w / u, hPt = h / u;
+            float lift = flexLiftPt(wPt, hPt) / Math.max(1f, Math.max(wPt, hPt));
+            if (held) {
+                float thr = flexThreshold(wPt, hPt);
+                float tx = (ptrX - sx0) / u, ty = (ptrY - sy0) / u;
+                float ix = (clamp(ptrX, -w / 2f, w / 2f) - sx0) / u, iy = (clamp(ptrY, -h / 2f, h / 2f) - sy0) / u;
+                kx = flexK(tx, ix, wPt, thr);
+                ky = flexK(ty, iy, hPt, thr);
+                sgx = Math.signum(tx);
+                sgy = Math.signum(ty);
+            }
+            float qp = Math.max(0f, q);
+            return new float[] {1f + (lift + kx - ky) * q, 1f + (lift - kx + ky) * q, w * kx * sgx * qp, h * ky * sgy * qp};
         }
 
         void release() {
+            if (!held) return;
+            held = false;
             press.schedule(0f, 0f, RELEASE_R, RELEASE_Z, 0f);
-            spread.schedule(SPREAD_DELAY, 1f, SPREAD_R, 1f, 0f);
+            glow.schedule(0f, 0f, GLOW_OUT_R, 1f, 0f);
+            spread.schedule(0f, 4f, GLOW_OUT_R, 1f, 0f);
             upT = t;
         }
 
@@ -283,6 +333,8 @@ public final class TitleWidgets {
             press.step(STEP);
             glow.step(STEP);
             spread.step(STEP);
+            gx.step(STEP);
+            gy.step(STEP);
         }
 
         /** 內容提亮的程度：按住 130 ms 後亮；放開後 0.3 s easeInEaseOut 退掉（比 130 ms 短的點擊從放開時開始亮）。 */
@@ -291,6 +343,99 @@ public final class TitleWidgets {
             if (upT < 0f) return t >= downT + HL_DELAY ? 1f : 0f;
             return 1f - easeInOut((t - upT) / HL_FADE);
         }
+    }
+
+    /** 玻璃按鈕的按壓（舊名；和 {@link Flex} 一樣是 iOS 的 _UIFlexInteraction）：{@code q} 是按壓量。 */
+    static final class Lift extends Flex {
+        final Spring q = press;
+    }
+
+    /** _UIFlexInteraction 的 scaleDistanceThreshold（pt）：ultraSmall 2000，其他依最短邊 44 → 160 pt 從 6000 到 24000。 */
+    static float flexThreshold(float wPt, float hPt) {
+        if (Math.max(wPt, hPt) < 120f) return 2000f;
+        return 6000f + 18000f * clamp01((Math.min(wPt, hPt) - 44f) / 116f);
+    }
+
+    /** 一軸的拉伸：t 是按下後移了多少、tIn 是其中在按鈕裡的部分（pt）。 */
+    static float flexK(float t, float tIn, float size, float thr) {
+        if (t == 0f) return 0f;
+        // movementMin/MaxScale 0.9 … 1.1: a mouse can go far past where a finger could
+        return Math.min(1f - com.seagull.liquidglass.client.animation.Ios.FLEX_MIN_SCALE,
+                ((Math.abs(t) - Math.abs(tIn)) + 40f * Math.abs(tIn) / Math.max(1f, size)) / thr);
+    }
+
+    /**
+     * 手指拉著按鈕（{@link Flex#shape}）：在呼叫端用等比浮起 {@code fs} 畫的按鈕外面多包一層——先推這個 pose 再畫，畫完 pop。
+     */
+    static void flexPush(GuiGraphicsExtractor g, Flex f, float cx, float cy, float w, float h, float q, float fs) {
+        float[] s = f.shape(w, h, q);
+        float k = Math.max(1e-3f, fs);
+        g.pose().pushMatrix();
+        g.pose().translate(cx + s[2], cy + s[3]);
+        g.pose().scale(s[0] / k, s[1] / k);
+        g.pose().translate(-cx, -cy);
+    }
+
+    /** 這個大小的按鈕（GUI px）按下時浮起多少 pt（_UIFlexInteractionSpec dynamicWithSize:）。 */
+    static float flexLiftPt(float wPt, float hPt) {
+        if (Math.max(wPt, hPt) < 120f) return 16f;
+        return 16f - 12f * clamp01((Math.min(wPt, hPt) - 44f) / 116f);
+    }
+
+    static float flexBig(float wPt, float hPt) {
+        if (Math.max(wPt, hPt) < 120f) return 1f;
+        return 1f - clamp01((Math.min(wPt, hPt) - 44f) / 116f);
+    }
+
+    static float flexLittle(float wPt, float hPt) {
+        if (Math.max(wPt, hPt) < 120f) return 1f;
+        return 0.3f - 0.1f * clamp01((Math.min(wPt, hPt) - 44f) / 116f);
+    }
+
+    /** 按壓量 q 時的縮放（玻璃和內容一起）：1 + q · 浮起 / 最長邊。 */
+    static float flexScale(float w, float h, float q) {
+        float u = px(1f), wPt = w / u, hPt = h / u;
+        return 1f + flexLiftPt(wPt, hPt) / Math.max(1f, Math.max(wPt, hPt)) * q;
+    }
+
+    /** 兩道光，裁在 (x0, y0, x1, y1) 的膠囊裡：BigGlow 整顆、LittleGlow 在指標下（離中心 f.gx / f.gy）。 */
+    static int mixRgb(int a, int b, float t) {
+        if (t <= 0.001f) return a;
+        int r = Math.round(((a >> 16) & 255) + (((b >> 16) & 255) - ((a >> 16) & 255)) * t);
+        int gg = Math.round(((a >> 8) & 255) + (((b >> 8) & 255) - ((a >> 8) & 255)) * t);
+        int bb = Math.round((a & 255) + ((b & 255) - (a & 255)) * t);
+        return (r << 16) | (gg << 8) | bb;
+    }
+
+    /** iOS's labelColor / secondaryLabel on glass in look {@code look} (0 dark: white / EBEBF5 ... 1 light: black / 3C3C43). */
+    public static int lookInk(int darkRgb, float look) {
+        if (look <= 0.001f) return darkRgb;
+        int lightRgb = darkRgb == SECONDARY ? 0x3C3C43 : darkRgb == 0xFFFFFF ? 0x000000 : darkRgb;
+        int r = Math.round(((darkRgb >> 16) & 255) + (((lightRgb >> 16) & 255) - ((darkRgb >> 16) & 255)) * look);
+        int gg = Math.round(((darkRgb >> 8) & 255) + (((lightRgb >> 8) & 255) - ((darkRgb >> 8) & 255)) * look);
+        int b = Math.round((darkRgb & 255) + ((lightRgb & 255) - (darkRgb & 255)) * look);
+        return (r << 16) | (gg << 8) | b;
+    }
+
+    /** A LittleGlow-style light (gaussian, peak alpha) kept inside the capsule / rounded box x0..y1 (iOS alerts, menus). */
+    public static void flexLight(GuiGraphicsExtractor g, float cx, float cy, float sigma, float peak, float x0, float y0, float x1, float y1) {
+        glow(g, cx, cy, sigma, peak, x0, y0, x1, y1);
+    }
+
+    /** DevShot: where the title's glass buttons see the pointer (GUI px), instead of the real cursor; null = the cursor. */
+    static float[] testPointer;
+
+    static void flexGlows(GuiGraphicsExtractor g, Flex f, float x0, float y0, float x1, float y1, float alpha) {
+        float a = clamp01(f.glow.x);
+        if (a <= 0.001f || alpha <= 0.004f) return;
+        float u = px(1f), w = x1 - x0, h = y1 - y0, wPt = w / u, hPt = h / u;
+        float big = flexBig(wPt, hPt) * a, little = flexLittle(wPt, hPt) * a;
+        // BigGlow：vibrantColorMatrix a 1.2、b −0.2、+0.05 → 灰階約 +0.05
+        if (big > 0.001f) GlassWidgets.fillRound(g, x0, y0, x1, y1, argb(0xFFFFFF, 0.06f * big * alpha), Math.min(w, h) / 2f);
+        float cx = (x0 + x1) / 2f, cy = (y0 + y1) / 2f;
+        float lx = clamp(cx + f.gx.x, x0, x1), ly = clamp(cy + f.gy.x, y0, y1);
+        float sigma = 1.127f * Flex.GLOW_RADIUS * Math.min(w, h) * Math.max(1f, f.spread.x);
+        glow(g, lx, ly, sigma, little * 0.3935f * alpha, x0, y0, x1, y1);
     }
 
     // ================================================================ 按鈕
@@ -304,6 +449,9 @@ public final class TitleWidgets {
         final boolean title;
         final Clock clock = new Clock();
         final Lift lift = new Lift();
+        /** The glass group it belongs to (GlassGroups; 0 = none) and that group's smoothness (pt). */
+        public int glassGroup;
+        public float glassSmooth;
 
         public LensButton(int x, int y, int w, int h, Component label, boolean title, Consumer<InputWithModifiers> action) {
             super(x, y, w, h, label);
@@ -323,7 +471,7 @@ public final class TitleWidgets {
 
         @Override
         public void onClick(MouseButtonEvent event, boolean doubleClick) {
-            lift.press();
+            lift.press((float) event.x() - (getX() + getWidth() / 2f), (float) event.y() - (getY() + getHeight() / 2f));
         }
 
         @Override
@@ -359,20 +507,31 @@ public final class TitleWidgets {
                 return;
             }
             float u = px(1f), w = getWidth(), h = getHeight();
-            float q = clamp(lift.q.x, -0.2f, 1.3f), qc = clamp01(q);
-            float gw = w * Math.min(1f + 16f * u / w, 1.22f), gh = h * 1.2f;
-            float cw = w + (gw - w) * q, chh = h + (gh - h) * q;
             float cx = getX() + w / 2f, cy = getY() + h / 2f;
-            float body = this.alpha * (morph >= 0f ? morph : 1f);
-            // 按下：玻璃的面和折射淡掉（看得到清楚的背景），換成浮起的透鏡
-            if (qc < 0.999f && body > 0.004f) GlassWidgets.capsule(g, cx - cw / 2f, cy - chh / 2f, cx + cw / 2f, cy + chh / 2f, 1f, 0f, body * (1f - qc), true);
-            if (qc > 0.001f && body > 0.004f) GlassWidgets.lens(g, cx - cw / 2f, cy - chh / 2f, cx + cw / 2f, cy + chh / 2f, body * qc);
-            if (morph < 0f) content(g, u);
+            if (testPointer != null) lift.follow(testPointer[0] - cx, testPointer[1] - cy);
+            else lift.follow(mouseX - cx, mouseY - cy);
+            float fs = flexScale(w, h, clamp(lift.q.x, -0.3f, 1.3f));
+            float cw = w * fs, chh = h * fs;
+            float body = this.alpha;
+            if (body <= 0.004f) return;
+            // iOS 的玻璃按鈕按下時不會變透明：整顆（玻璃 + 內容）浮起，兩道光照亮
+            float x0 = cx - cw / 2f, y0 = cy - chh / 2f, x1 = cx + cw / 2f, y1 = cy + chh / 2f;
+            flexPush(g, lift, cx, cy, w, h, clamp(lift.q.x, -0.3f, 1.3f), fs);
+            // through the glass table (its group, or one of its own): merges with its group, flips its look with UIKit
+            GlassWidgets.groupCapsule(g, x0, y0, x1, y1, body, IosMaterial.TOOLBAR_BUTTON, glassGroup, glassSmooth, this);
+            flexGlows(g, lift, x0, y0, x1, y1, body);
+            g.pose().pushMatrix();
+            g.pose().translate(cx, cy);
+            g.pose().scale(fs, fs);
+            g.pose().translate(-cx, -cy);
+            content(g, u);
+            g.pose().popMatrix();
+            g.pose().popMatrix();
         }
 
-        /** 內容（不跟著按壓變大）。 */
+        /** 內容（畫在按壓的縮放裡，和玻璃一起變大）。 */
         protected void content(GuiGraphicsExtractor g, float u) {
-            int rgb = active ? 0xFFFFFF : SECONDARY;
+            int rgb = lookInk(active ? 0xFFFFFF : SECONDARY, com.seagull.liquidglass.client.render.GlassGroups.look(this));
             float a = this.alpha * (active ? 1f : TERTIARY_A);
             String label = getMessage().getString();
             float cx = getX() + getWidth() / 2f, cy = getY() + getHeight() / 2f;
@@ -391,10 +550,9 @@ public final class TitleWidgets {
      * 和一般的玻璃鈕一樣變大，顏色變亮。
      */
     static void prominent(GuiGraphicsExtractor g, float x0, float y0, float x1, float y1, float alpha, float q) {
-        float u = px(1f), w = x1 - x0, h = y1 - y0;
-        float qc = clamp(q, -0.2f, 1.3f);
-        float gw = w * Math.min(1f + 16f * u / w, 1.22f), gh = h * 1.2f;
-        float cw = w + (gw - w) * qc, ch = h + (gh - h) * qc, cx = (x0 + x1) / 2f, cy = (y0 + y1) / 2f;
+        float w = x1 - x0, h = y1 - y0;
+        float qc = clamp(q, -0.3f, 1.3f), fs = flexScale(w, h, qc);
+        float cw = w * fs, ch = h * fs, cx = (x0 + x1) / 2f, cy = (y0 + y1) / 2f;
         float a0 = cx - cw / 2f, b0 = cy - ch / 2f, a1 = cx + cw / 2f, b1 = cy + ch / 2f;
         GlassWidgets.capsule(g, a0, b0, a1, b1, alpha, IosMaterial.CONTENT_GLASS, false);
         GlassWidgets.fillRound(g, a0, b0, a1, b1, argb(highlighted(TINT, clamp01(qc)), alpha * 0.88f), Math.min(cw, ch) / 2f);
@@ -415,8 +573,20 @@ public final class TitleWidgets {
             for (int i = clock.steps(); i > 0; i--) lift.step();
             GlassWidgets.beginLayer(g);
             try {
-                prominent(g, getX(), getY(), getX() + getWidth(), getY() + getHeight(), this.alpha * (active ? 1f : 0.5f), lift.q.x);
-                drawLabel(g, getX() + getWidth() / 2f, getY() + getHeight() / 2f, this.alpha);
+                float cx = getX() + getWidth() / 2f, cy = getY() + getHeight() / 2f;
+                lift.follow(mouseX - cx, mouseY - cy);
+                float q = clamp(lift.q.x, -0.3f, 1.3f), fs = flexScale(getWidth(), getHeight(), q);
+                flexPush(g, lift, cx, cy, getWidth(), getHeight(), q, fs);
+                prominent(g, getX(), getY(), getX() + getWidth(), getY() + getHeight(), this.alpha * (active ? 1f : 0.5f), q);
+                float hw = getWidth() * fs / 2f, hh = getHeight() * fs / 2f;
+                flexGlows(g, lift, cx - hw, cy - hh, cx + hw, cy + hh, this.alpha);
+                g.pose().pushMatrix();
+                g.pose().translate(cx, cy);
+                g.pose().scale(fs, fs);
+                g.pose().translate(-cx, -cy);
+                drawLabel(g, cx, cy, this.alpha);
+                g.pose().popMatrix();
+                g.pose().popMatrix();
             } finally {
                 GlassWidgets.endLayer(g);
             }
@@ -461,7 +631,8 @@ public final class TitleWidgets {
         @Override
         protected void content(GuiGraphicsExtractor g, float u) {
             float s = getHeight() / 2f, cx = getX() + getWidth() / 2f, cy = getY() + getHeight() / 2f;
-            SfIcons.drawGlyph(g, glyph, cx - s / 2f, cy - s / 2f, cx + s / 2f, cy + s / 2f, argb(tint, this.alpha * (active ? 1f : TERTIARY_A)));
+            SfIcons.drawGlyph(g, glyph, cx - s / 2f, cy - s / 2f, cx + s / 2f, cy + s / 2f,
+                    argb(lookInk(tint, com.seagull.liquidglass.client.render.GlassGroups.look(this)), this.alpha * (active ? 1f : TERTIARY_A)));
         }
     }
 
@@ -487,7 +658,7 @@ public final class TitleWidgets {
 
         @Override
         public void onClick(MouseButtonEvent event, boolean doubleClick) {
-            flex.press();
+            flex.press((float) event.x() - (getX() + getWidth() / 2f), (float) event.y() - (getY() + getHeight() / 2f));
         }
 
         @Override
@@ -518,39 +689,38 @@ public final class TitleWidgets {
 
         private void drawCapsule(GuiGraphicsExtractor g, int mouseX, int mouseY, float a) {
             for (int i = clock.steps(); i > 0; i--) flex.step();
-            float u = px(1f), w = getWidth(), h = getHeight();
-            float fs = 1f + Flex.GROW * u / w * flex.press.x;
+            float w = getWidth(), h = getHeight();
             float cx = getX() + w / 2f, cy = getY() + h / 2f;
+            flex.follow(mouseX - cx, mouseY - cy);
+            float fs = flexScale(w, h, clamp(flex.press.x, -0.3f, 1.3f));
             if (morph >= 0f) {
                 float[] b = morphBox != null ? morphBox : new float[] {cx - w * fs / 2f, cy - h * fs / 2f, cx + w * fs / 2f, cy + h * fs / 2f};
                 if (morph > 0.004f) GlassWidgets.capsule(g, b[0], b[1], b[2], b[3], 1f, 0f, this.alpha * morph, true);
                 return;
             }
-            GlassWidgets.capsule(g, cx - w * fs / 2f, cy - h * fs / 2f, cx + w * fs / 2f, cy + h * fs / 2f, 1f, 0f, this.alpha, true);
+            flexPush(g, flex, cx, cy, w, h, clamp(flex.press.x, -0.3f, 1.3f), fs);
+            GlassWidgets.groupCapsule(g, cx - w * fs / 2f, cy - h * fs / 2f, cx + w * fs / 2f, cy + h * fs / 2f, this.alpha,
+                    IosMaterial.TOOLBAR_BUTTON, 0, 0f, this);
             g.pose().pushMatrix();
             g.pose().translate(cx, cy);
             g.pose().scale(fs, fs);
             g.pose().translate(-w / 2f, -h / 2f);
             paintContent(g, this.alpha, flex.highlight());
             g.pose().popMatrix();
-            // 小光暈（陰影半徑 21 的白色高斯，峰值 1 − e^−½），在膠囊裡；放開後擴散 ×3.78 淡出
-            float gl = flex.glow.x, sp = clamp01(flex.spread.x);
-            if (gl > 0.001f && sp < 0.999f) {
-                float ga = clamp01(gl) * (float) Math.pow(1f - sp, 0.7) * 0.3935f * this.alpha;
-                float sigma = 1.127f * Flex.GLOW_RADIUS * (1f + (Flex.SPREAD_SCALE - 1f) * sp) * fs * u;
-                glow(g, cx, cy - fs * u, sigma, ga, cx - w * fs / 2f, cy - h * fs / 2f, cx + w * fs / 2f, cy + h * fs / 2f);
-            }
+            flexGlows(g, flex, cx - w * fs / 2f, cy - h * fs / 2f, cx + w * fs / 2f, cy + h * fs / 2f, this.alpha);
+            g.pose().popMatrix();
         }
 
         /** 膠囊的內容，座標從膠囊左上角起算（選單變形時也用這個畫）。 */
         void paintContent(GuiGraphicsExtractor g, float a, float hl) {
             float u = px(1f);
             String label = getMessage().getString();
-            GlassFont.draw(g, label, 16f * u, (getHeight() - GlassWidgets.fontH()) / 2f, highlighted(0xFFFFFF, hl), a, false);
+            float lk = com.seagull.liquidglass.client.render.GlassGroups.look(this);
+            GlassFont.draw(g, label, 16f * u, (getHeight() - GlassWidgets.fontH()) / 2f, highlighted(lookInk(0xFFFFFF, lk), hl), a, false);
             if (trailing != null) {
                 float ts = 15f * u, tcx = getWidth() - 20f * u, tcy = getHeight() / 2f;
                 SfIcons.drawGlyph(g, trailing, tcx - ts / 2f, tcy - ts / 2f, tcx + ts / 2f, tcy + ts / 2f,
-                        argb(highlighted(SECONDARY, hl), a * SECONDARY_A));
+                        argb(highlighted(lookInk(SECONDARY, lk), hl), a * SECONDARY_A));
             }
         }
 
@@ -590,6 +760,15 @@ public final class TitleWidgets {
                 OFFSET_DECAY = 6.278f, SQUISH_R = 0.325f, SQUISH_Z = 0.321f, SQUISH_KV = 0.011708f, SQUISH_KA = -0.0011524f,
                 PRESS_IN_R = 0.094f, PRESS_OUT_R = 0.472f, BIG_GLOW = 0.845f, LITTLE_GLOW = 0.284f, MOVING_R = 0.53f,
                 MOVING_DELAY = 0.235f, GLOW_RELEASE_RATE = 10f, GLOW_FOLLOW_R = 0.1f, PLATTER_LIFT = 0.043f, BUTTON_LIFT = 0.16f;
+        /**
+         * 平台自己的 UIFlexInteraction（iOS 時鐘分頁列 rA9，2026-12-11 逐幀讀：UIKit 按下時把 _UITabBarPlatterView 包進一層
+         * _UIMultiLayer，transform 的呈現修飾器就在那層）。目標 = 浮起 + 手指的拉伸和漂移：每一軸
+         * k = ((|t| − |t_in|) + 40·|t_in| / min(邊長, 160)) / 8793，寬 = 1 + 浮起 + kx − ky、高 = 1 + 浮起 − kx + ky，
+         * 往手指漂 邊長·k，浮起 = 14.14 pt / 長邊；畫出來的值用彈簧跟著目標：按住 (0.314, 0.625)，放開回原狀 (0.36, 0.6)。
+         * 透鏡和內容在平台裡，跟著一起動。
+         */
+        static final float PLAT_LIFT_PT = 14.14f, PLAT_THRESHOLD = 8793f, PLAT_INSIDE_MAX = 160f,
+                PLAT_PRESS_R = 0.314f, PLAT_PRESS_Z = 0.625f, PLAT_RELEASE_R = 0.36f, PLAT_RELEASE_Z = 0.6f;
         /** 小光暈：46.5 pt 的圓模糊同樣半徑 → 峰值 1 − e^−½、sigma 1.127 R。 */
         static final float GLOW_PEAK = 0.3935f, GLOW_SIGMA = 1.127f * 46.5f;
         /** 大光暈的色彩矩陣（1.2·c − 0.2·luma + 0.05）在灰色平台上 = 亮 +0.05：白色疊上去的比例。 */
@@ -606,7 +785,10 @@ public final class TitleWidgets {
         float t;
         // 觸碰
         boolean touch, touchUp, moved;
-        float downT, downX, touchX, upT;
+        float downT, downX, touchX, upT, downY = H / 2f, touchY = H / 2f;
+        /** 平台的 UIFlexInteraction：寬倍數、高倍數、x 漂移、y 漂移（pt），各自跟著手指算出來的目標。 */
+        final Spring platSx = new Spring(1f, PLAT_PRESS_R, PLAT_PRESS_Z), platSy = new Spring(1f, PLAT_PRESS_R, PLAT_PRESS_Z),
+                platDx = new Spring(0f, PLAT_PRESS_R, PLAT_PRESS_Z), platDy = new Spring(0f, PLAT_PRESS_R, PLAT_PRESS_Z);
         int touchTab;
         final Spring lift = new Spring(0f, LIFT_R, 1f), lens;
         boolean follow;
@@ -650,10 +832,39 @@ public final class TitleWidgets {
             return (float) ((mx - getX()) / px(1f));
         }
 
+        private float localY(double my) {
+            return (float) ((my - getY()) / px(1f));
+        }
+
+        /** 平台這一幀的 {寬倍數, 高倍數, x 漂移, y 漂移（pt）}。 */
+        float[] platterFlex() {
+            return new float[] {platSx.x, platSy.x, platDx.x, platDy.x};
+        }
+
+        private static float platK(float t, float tIn, float size) {
+            if (t == 0f) return 0f;
+            // movementMin/MaxScale 0.9 … 1.1: a mouse can go far past where a finger could
+            return Math.min(1f - com.seagull.liquidglass.client.animation.Ios.FLEX_MIN_SCALE, ((Math.abs(t) - Math.abs(tIn)) + 40f * Math.abs(tIn) / Math.min(size, PLAT_INSIDE_MAX)) / PLAT_THRESHOLD);
+        }
+
+        private void platTune(float r, float z) {
+            platSx.retune(r, z);
+            platSy.retune(r, z);
+            platDx.retune(r, z);
+            platDy.retune(r, z);
+        }
+
         // ---- 觸碰（tabbar.rs press / drag / release）
 
         void touchDown(float x) {
+            touchDown(x, H / 2f);
+        }
+
+        void touchDown(float x, float y) {
             if (touch && !touchUp) return;
+            downY = y;
+            touchY = y;
+            platTune(PLAT_PRESS_R, PLAT_PRESS_Z);
             int tab = nearest(x);
             touch = true;
             touchUp = false;
@@ -676,8 +887,13 @@ public final class TitleWidgets {
         }
 
         void touchMove(float x) {
+            touchMove(x, touchY);
+        }
+
+        void touchMove(float x, float y) {
             if (!touch || touchUp) return;
             touchX = x;
+            touchY = y;
             if (!moved && Math.abs(x - downX) > 0.01f) {
                 moved = true;
                 follow = true;
@@ -696,6 +912,11 @@ public final class TitleWidgets {
             lens.target = centre(tab);
             press.retune(PRESS_OUT_R, 1f);
             press.target = 0f;
+            platTune(PLAT_RELEASE_R, PLAT_RELEASE_Z);
+            platSx.target = 1f;
+            platSy.target = 1f;
+            platDx.target = 0f;
+            platDy.target = 0f;
             glowReleased = true;
             glowS0 = 1f + moving.x;
             glowT0 = t;
@@ -745,6 +966,19 @@ public final class TitleWidgets {
             float driveV = follow && touching ? 0f : speed;
             squish.step(SQUISH_KV * driveV + SQUISH_KA * accel, SQUISH_R, SQUISH_Z, STEP);
             press.step(STEP);
+            if (touching) {
+                float bw = barW(), tx = touchX - downX, ty = touchY - downY;
+                float kx = platK(tx, clamp(touchX, 0f, bw) - downX, bw), ky = platK(ty, clamp(touchY, 0f, H) - downY, H);
+                float liftK = PLAT_LIFT_PT / Math.max(bw, H);
+                platSx.target = 1f + liftK + kx - ky;
+                platSy.target = 1f + liftK - kx + ky;
+                platDx.target = bw * kx * Math.signum(tx);
+                platDy.target = H * ky * Math.signum(ty);
+            }
+            platSx.step(STEP);
+            platSy.step(STEP);
+            platDx.step(STEP);
+            platDy.step(STEP);
             if (touching && moved && t - downT >= MOVING_DELAY) moving.target = 1f;
             moving.step(STEP);
             if (touching) glowX.target = touchX;
@@ -763,12 +997,12 @@ public final class TitleWidgets {
                 minimize(false);
                 return;
             }
-            touchDown(localX(event.x()));
+            touchDown(localX(event.x()), localY(event.y()));
         }
 
         @Override
         protected void onDrag(MouseButtonEvent event, double dx, double dy) {
-            touchMove(localX(event.x()));
+            touchMove(localX(event.x()), localY(event.y()));
         }
 
         @Override
@@ -835,25 +1069,30 @@ public final class TitleWidgets {
             lensY += (cc - lensY) * m;
             lensW += (MINI_D - lensW) * m;
             lensH += (MINI_D - lensH) * m;
-            float ps = 1f + PLATTER_LIFT * p, bs = 1f + BUTTON_LIFT * p;
+            float bs = 1f + BUTTON_LIFT * p;
             float lx0 = lensX - lensW / 2f, ly0 = lensY - lensH / 2f, lx1 = lensX + lensW / 2f, ly1 = lensY + lensH / 2f;
             float lr = Math.min(lensW, lensH) / 2f;
             // 以下用列上的 pt：平台以中心放大 ps
-            float cxG = getX() + bw * u / 2f, cyG = getY() + H * u / 2f, s = ps * u;
+            // 平台的 UIFlexInteraction（浮起、手指的拉伸和漂移）：透鏡和內容在平台裡，一起動
+            float[] pf = platterFlex();
+            float cxG = getX() + bw * u / 2f + pf[2] * u, cyG = getY() + H * u / 2f + pf[3] * u, sX = pf[0] * u, sY = pf[1] * u;
             g.pose().pushMatrix();
             g.pose().translate(cxG, cyG);
-            g.pose().scale(s, s);
+            g.pose().scale(sX, sY);
             g.pose().translate(-bw / 2f, -H / 2f);
             // 平台：縮小時往左端的圓縮（bar.rs platter_rect）
             float px0 = MINI_INSET * m, py0 = MINI_INSET * m, px1 = bw + (MINI_INSET + MINI_D - bw) * m, py1 = H + (MINI_INSET + MINI_D - H) * m;
-            GlassWidgets.capsule(g, px0, py0, px1, py1, al, IosMaterial.CHROME_DARK, false);
+            // the bar, its bottom accessory and the minimized bar's circle are one glass group, as UITabBar's container is
+            // (smoothness 6, the bar's material): dragged into each other or passing while the bar minimizes, they merge
+            GlassWidgets.groupCapsule(g, px0, py0, px1, py1, al, IosMaterial.CHROME_DARK,
+                    com.seagull.liquidglass.client.render.GlassGroups.TAB_BAR, com.seagull.liquidglass.client.render.GlassGroups.SMOOTH_TAB_BAR, this);
             // 停著的選取膠囊（浮起時、縮小時淡出）
             float selA = al * (1f - p) * (1f - m);
-            if (selA > 0.001f) GlassWidgets.capsule(g, lx0, ly0, lx1, ly1, selA, IosMaterial.CONTENT_GLASS, false);
+            if (selA > 0.001f) GlassWidgets.tabSelection(g, lx0, ly0, lx1, ly1, selA, px0, px1);
             // 浮起的透鏡（玻璃淡入快 4 倍）
-            if (p > 0.001f) GlassWidgets.lens(g, lx0, ly0, lx1, ly1, al * Math.min(1f, 4f * p));
+            if (p > 0.001f) GlassWidgets.tabLens(g, lx0, ly0, lx1, ly1, p, al);   // Clock's tab bar lens (iOS)
             // 內容：一般那份在透鏡外，選取那份只在透鏡（膠囊形）裡
-            drawContentMasked(g, lx0, ly0, lx1, ly1, bs, al, cxG, cyG, s, m);
+            drawContentMasked(g, lx0, ly0, lx1, ly1, bs, al, cxG, cyG, sX, sY, m);
             // 鍵盤焦點（只在用鍵盤操作時；點擊不畫——之前點過別格後「開始遊戲」留著一塊灰底就是它）
             if (m < 0.01f && isFocused() && focused >= 0 && focused != selected
                     && net.minecraft.client.Minecraft.getInstance().getLastInputType().isKeyboard()) {
@@ -878,7 +1117,7 @@ public final class TitleWidgets {
          * 用裁切畫，邊界是那一排透鏡的寬；碰不到的格子直接畫一次。裁切以 GUI px 算（暫時換成單位矩陣），內容照列上的 pt 畫。
          */
         private void drawContentMasked(GuiGraphicsExtractor g, float lx0, float ly0, float lx1, float ly1, float bs, float al,
-                                       float cxG, float cyG, float s, float m) {
+                                       float cxG, float cyG, float sX, float sY, float m) {
             this.drawMini = m;
             int n = tabs.size();
             float bw = barW();
@@ -894,8 +1133,8 @@ public final class TitleWidgets {
             }
             if (!any) return;
             // 列上 pt → GUI px
-            int far0 = (int) Math.floor(cxG - (bw / 2f + 40f) * s), far1 = (int) Math.ceil(cxG + (bw / 2f + 40f) * s);
-            int top = (int) Math.floor(cyG + (-8f - H / 2f) * s), bottom = (int) Math.ceil(cyG + (H + 8f - H / 2f) * s);
+            int far0 = (int) Math.floor(cxG - (bw / 2f + 40f) * sX), far1 = (int) Math.ceil(cxG + (bw / 2f + 40f) * sX);
+            int top = (int) Math.floor(cyG + (-8f - H / 2f) * sY), bottom = (int) Math.ceil(cyG + (H + 8f - H / 2f) * sY);
             int bandY = top, bandL = Integer.MIN_VALUE, bandR = Integer.MIN_VALUE;
             for (int y = top; y <= bottom; y++) {
                 int left, right;
@@ -903,14 +1142,14 @@ public final class TitleWidgets {
                     left = Integer.MAX_VALUE;   // 收尾：把最後一段畫掉
                     right = Integer.MAX_VALUE;
                 } else {
-                    float yp = (y + 0.5f - cyG) / s + H / 2f;
+                    float yp = (y + 0.5f - cyG) / sY + H / 2f;
                     float ey = Math.max(0f, Math.abs(yp - lcy) - ay);
                     if (ey >= r) {
                         left = right = Integer.MIN_VALUE;   // 這一排沒有透鏡
                     } else {
                         float hw = ax + (float) Math.sqrt(r * r - ey * ey);
-                        left = Math.round(cxG + (lcx - hw - bw / 2f) * s);
-                        right = Math.round(cxG + (lcx + hw - bw / 2f) * s);
+                        left = Math.round(cxG + (lcx - hw - bw / 2f) * sX);
+                        right = Math.round(cxG + (lcx + hw - bw / 2f) * sX);
                     }
                 }
                 if (y > top && (left != bandL || right != bandR)) {
@@ -962,7 +1201,13 @@ public final class TitleWidgets {
             Tab tb = tabs.get(i);
             float m = drawMini, cc = MINI_INSET + MINI_D / 2f;
             float bx = centre(i), by = 31f;
-            int rgb = sel ? TINT : 0xFFFFFF;
+            // the content's vibrancy (UIKit vibrantColorMatrix, Clock rC2, as the launcher's bar): the unselected copy
+            // a 1.0 b −0.95 offset 0.95 = 0.95 white over the glass; the selected copy 0.5·c + systemBlue over the
+            // selection (c ≈ its grey over the title panorama)
+            // the light look's selected copy is the light appearance's systemBlue (007AFF), darker than the dark one's
+            float lk = com.seagull.liquidglass.client.render.GlassGroups.look(this);
+            int rgb = sel ? mixRgb(TAB_SEL_RGB, 0x007AFF, lk) : lookInk(0xFFFFFF, lk);
+            al *= sel ? 1f : 0.95f;
             float iy = by + (23.5f - by) * k, ly = by + (44.5f - by) * k, gs = 26f * k;
             float ix = bx + (cc - bx) * m, lx = ix;
             iy += (cc - iy) * m;

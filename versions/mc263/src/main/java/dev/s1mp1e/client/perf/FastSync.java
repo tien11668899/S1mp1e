@@ -67,6 +67,16 @@ public final class FastSync {
         return ENABLED && (presentMode == 0 || presentMode == 1);
     }
 
+    private static final int FORCE_HZ = parseHz(System.getenv("S1MP1E_PRESENT_HZ"));
+
+    private static int parseHz(String v) {
+        try {
+            return v == null ? 0 : Integer.parseInt(v.trim());
+        } catch (NumberFormatException e) {
+            return 0;
+        }
+    }
+
     /** One monitor refresh (the present spacing; A/B J_fsync2x: half): from the window's monitor, 240 Hz when unknown. */
     private static void updateSpacing(long now) {
         if (now - refreshCheckNs >= 3_000_000_000L) {
@@ -77,6 +87,8 @@ public final class FastSync {
                 if (mon != null && mon.currentMode().getRefreshRate() >= 30.0F) hz = Math.round(mon.currentMode().getRefreshRate());
             } catch (Throwable ignored) {
             }
+            // 測試用：固定成玩家螢幕的更新率（DevShot 的視窗有時被判斷在 60 Hz 的螢幕上，量到的幀率比實際樂觀）
+            if (FORCE_HZ >= 30) hz = FORCE_HZ;
             refreshHz = hz;
         }
         spacingNs = 1_000_000_000L / ((dev.s1mp1e.client.real.Real.abOn("fsync2x") ? 2L : 1L) * refreshHz);

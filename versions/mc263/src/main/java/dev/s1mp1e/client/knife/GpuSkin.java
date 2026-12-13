@@ -213,6 +213,13 @@ final class GpuSkin {
     /** Core draw: {@code g} may be a full or side-filtered {@link Mesh} of {@code m}. */
     static void draw(Mesh g, KMesh m, float[] joints, Matrix4f M, Matrix3f N, int light, boolean mirrored,
                      PartTexture tex) {
+        // a resource reload (resource packs, language, F3+T, Real switches) closes every pipeline the cache handed out;
+        // Vulkan then crashes in the NVIDIA driver on the next bind / push-descriptor call (12-09 crashes): fetch it again from the current cache
+        if (compiled == null || compiled.isClosed()) {
+            CompiledRenderPipeline c = pipeline == null ? null : RenderSystem.getCompiledPipelineNullable(pipeline);
+            if (c == null || c.isClosed()) return;
+            compiled = c;
+        }
 
         ByteBuffer u = g.uboData;
         u.clear();

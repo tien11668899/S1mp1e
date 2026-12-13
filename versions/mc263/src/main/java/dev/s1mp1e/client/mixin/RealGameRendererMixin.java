@@ -46,6 +46,7 @@ public abstract class RealGameRendererMixin {
     private void s1mp1e$realBegin(CallbackInfo ci) {
         RenderTarget hdr = Real.beginLevel(this.mainRenderTarget);
         if (hdr != null) this.mainRenderTarget = hdr;
+        else dev.s1mp1e.client.real.VanillaRate.beginWorld(this.mainRenderTarget);
     }
 
     @ModifyArg(method = "renderLevel()V", at = @At(value = "INVOKE",

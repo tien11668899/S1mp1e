@@ -95,7 +95,7 @@ public final class RsoGlass {
    private static final int CARD_INSET = (GAP - 4) / 2;
    /** Horizontal padding a capsule button's label needs past the capsule's round ends (radius h/2 + 2). */
    private static final int LABEL_PAD = 12;
-   private static final int OFF_TRACK = 0x78788A, ON_TRACK = 0x34C759, BLUE = 0x0A84FF;
+   private static final int OFF_TRACK = 0xEBEBF5, ON_TRACK = 0x30D158, BLUE = 0x0091FF;
 
    // ---- hover fades (100 ms, like every glass button) ----
 
@@ -445,12 +445,12 @@ public final class RsoGlass {
       float h = 12.0F, w = 26.0F;                                         // ~2.2:1 like the config screen switch
       float cy = (cy0 + cy1) / 2.0F, x1 = cx1, x0 = x1 - w, y0 = cy - h / 2.0F, y1 = cy + h / 2.0F, r = h / 2.0F;
       float pos = Motion.clamp01(s.travel.x), morph = Motion.clamp01(s.lift.x);
-      GlassWidgets.fillRound(g, x0, y0, x1, y1, ((int) (a * 0.55F) << 24) | OFF_TRACK, r);
+      GlassWidgets.fillRound(g, x0, y0, x1, y1, ((int) (a * 0.298F) << 24) | OFF_TRACK, r);
       if (pos > 0.003F) GlassWidgets.fillRound(g, x0, y0, x1, y1, ((int) (a * pos) << 24) | ON_TRACK, r);
       float khh = 0.85F * h / 2.0F, khw = khh * 1.55F;
       float tx0 = x0 + 2.0F + khw, tx1 = x1 - 2.0F - khw;
       float kx = tx0 + (tx1 - tx0) * pos;
-      int band = HudGlass.lerpArgb(0x8C000000 | OFF_TRACK, 0xFF000000 | ON_TRACK, pos);
+      int band = HudGlass.lerpArgb(0x4C000000 | OFF_TRACK, 0xFF000000 | ON_TRACK, pos);
       GlassWidgets.knobLens(g, kx, cy, khw, khh, morph, Ios.SWITCH_KNOB_PEAK, Ios.SWITCH_KNOB_PEAK, 0.90F, x0, x1, r, Float.NaN, band, band, alpha);
    }
 

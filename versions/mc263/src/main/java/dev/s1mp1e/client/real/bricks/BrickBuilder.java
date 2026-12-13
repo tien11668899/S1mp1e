@@ -21,7 +21,8 @@ import net.minecraft.world.level.block.state.BlockState;
  *   [8..135] 表層遮罩：4096 位（格子 v = y·256 + z·16 + x，第 v/32 個字的第 v%32 位）
  *   [136..199] 前綴：遮罩第 i 個字之前有幾個 1（兩個 16 位一個字）
  *   [200..]  調色盤（每筆 4 個，BrickPalette）
- *   [紀錄]   每個表層格子一個：調色盤編號 | 天空光 &lt;&lt; 8 | 方塊光 &lt;&lt; 12 | 生態域色調 RGB565 &lt;&lt; 16
+ *   [紀錄]   每個表層格子兩個字：A = 調色盤編號 | 天空光 &lt;&lt; 8 | 方塊光 &lt;&lt; 12 | 生態域色調 RGB565 &lt;&lt; 16；
+ *            B = 角落陰影（2026-12-13）：頂面 &lt;&lt; 16、側面 &lt;&lt; 20（0..15；原版平滑光照一面四個角的平均，和體素遠景同一個欄位）
  * </pre>
  * 表層 = 實心、而且六個鄰居（跨區塊的看副本裡的鄰居區塊）至少一個不是實心：視線從外面進來，碰到的第一個實心格子一定是表層，
  * 埋在裡面的格子用不到（著色器走格子時只看表層遮罩）。光照取露出來那一面外面那一格（優先上面）。所有表層格子都照不到天空的
@@ -41,7 +42,7 @@ public final class BrickBuilder {
         final byte[] dir = new byte[4096];
         final IdentityHashMap<int[], Integer> pal = new IdentityHashMap<>();
         final int[][] palOrder = new int[255][];
-        final int[] rec = new int[4096];
+        final int[] rec = new int[8192];
         final BlockPos.MutableBlockPos pos = new BlockPos.MutableBlockPos();
     }
 
@@ -133,13 +134,15 @@ public final class BrickBuilder {
                     tint = ((r >> 3) << 11) | ((g >> 2) << 5) | (b >> 3);
                 }
             }
-            s.rec[k++] = pi | (sky << 8) | (blk << 12) | (tint << 16);
+            s.rec[2 * k] = pi | (sky << 8) | (blk << 12) | (tint << 16);
+            s.rec[2 * k + 1] = aoLook(s, x, y, z);
+            k++;
         }
         RealBlockClass.beginBlock(null);
         if (!skyLit) return null;
         int palN = s.pal.size();
         int recOff = PAL + palN * 4;
-        int[] w = new int[recOff + n];
+        int[] w = new int[recOff + 2 * n];
         w[0] = x0 | (y0 << 4) | (z0 << 8) | (x1 << 12) | (y1 << 16) | (z1 << 20);
         w[1] = n;
         w[2] = ox;
@@ -155,7 +158,47 @@ public final class BrickBuilder {
             acc += Integer.bitCount(s.mask[i]);
         }
         for (int i = 0; i < palN; i++) System.arraycopy(s.palOrder[i], 0, w, PAL + i * 4, 4);
-        System.arraycopy(s.rec, 0, w, recOff, n);
+        System.arraycopy(s.rec, 0, w, recOff, 2 * n);
         return w;
+    }
+
+    /** 擋不擋原版平滑光照的角落陰影（實心、樹葉、台階…磚裡算實心的；副本外擴一格的範圍裡）。 */
+    private static boolean occ(Scratch s, int x, int y, int z) {
+        if (x < -1 || x > 16 || y < -1 || y > 16 || z < -1 || z > 16) return false;
+        return s.ent[pidx(x, y, z)] != null;
+    }
+
+    private static float corner(boolean s1, boolean s2, boolean c) {
+        int n = (s1 ? 1 : 0) + (s2 ? 1 : 0) + (s1 && s2 || c ? 1 : 0);
+        return 1.0F - 0.2F * n;
+    }
+
+    /**
+     * 頂面、露出來的側面的角落陰影（2026-12-13）：原版平滑光照一面四個角的平均（近處 Sodium 的網格每個頂點都有；磚以前沒有，
+     * 192 格外的樹冠、牆腳比近處亮、平）。格式和體素遠景的樣子一樣（VoxSection.look：頂面 << 16、側面 << 20）。
+     */
+    private static int aoLook(Scratch s, int x, int y, int z) {
+        float top = 1.0F;
+        if (!occ(s, x, y + 1, z)) {
+            int yy = y + 1;
+            boolean xm = occ(s, x - 1, yy, z), xp = occ(s, x + 1, yy, z), zm = occ(s, x, yy, z - 1), zp = occ(s, x, yy, z + 1);
+            top = 0.25F * (corner(xm, zm, occ(s, x - 1, yy, z - 1)) + corner(xp, zm, occ(s, x + 1, yy, z - 1))
+                    + corner(xm, zp, occ(s, x - 1, yy, z + 1)) + corner(xp, zp, occ(s, x + 1, yy, z + 1)));
+        }
+        float side = 0.0F;
+        int ns = 0;
+        for (int f = 0; f < 4; f++) {
+            int dx = f == 0 ? -1 : f == 1 ? 1 : 0, dz = f == 2 ? -1 : f == 3 ? 1 : 0;
+            int fx = x + dx, fz = z + dz;
+            if (occ(s, fx, y, fz)) continue;
+            int ax = dz != 0 ? 1 : 0, az = dx != 0 ? 1 : 0;
+            boolean um = occ(s, fx - ax, y, fz - az), up = occ(s, fx + ax, y, fz + az);
+            boolean vm = occ(s, fx, y - 1, fz), vp = occ(s, fx, y + 1, fz);
+            side += 0.25F * (corner(um, vm, occ(s, fx - ax, y - 1, fz - az)) + corner(up, vm, occ(s, fx + ax, y - 1, fz + az))
+                    + corner(um, vp, occ(s, fx - ax, y + 1, fz - az)) + corner(up, vp, occ(s, fx + ax, y + 1, fz + az)));
+            ns++;
+        }
+        side = ns == 0 ? 1.0F : side / ns;
+        return (Math.round(top * 15.0F) << 16) | (Math.round(side * 15.0F) << 20) | (15 << 24) | (7 << 28);
     }
 }

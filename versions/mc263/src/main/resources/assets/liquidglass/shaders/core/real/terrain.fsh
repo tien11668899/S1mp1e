@@ -187,7 +187,9 @@ bool brickTrace() {
         if ((w & bit) != 0u) {
             uint pw = brickWord(base + 136 + (v >> 6));
             uint rank = (((v >> 5) & 1) == 0 ? (pw & 0xFFFFu) : (pw >> 16u)) + uint(bitCount(w & (bit - 1u)));
-            uint rec = brickWord(base + int(brickWord(base + 5)) + int(rank));
+            int ra = base + int(brickWord(base + 5)) + 2 * int(rank);   // 紀錄每格兩個字（BrickBuilder）
+            uint rec = brickWord(ra);
+            uint look = brickWord(ra + 1);
             int pal = base + 200 + int(rec & 255u) * 4;
             vec3 n = vec3(0.0);
             n[axis] = -float(st[axis]);
@@ -201,9 +203,11 @@ bool brickTrace() {
             v_Light = vec2(float((rec >> 12u) & 15u), float((rec >> 8u) & 15u)) * (1.0 / 16.0);
             uint tint = rec >> 16u;
             vec3 tc = (pe & (1u << 24u)) != 0u ? vec3(float(tint >> 11u) * (1.0 / 31.0), float((tint >> 5u) & 63u) * (1.0 / 63.0), float(tint & 31u) * (1.0 / 31.0)) : vec3(1.0);
-            // 原版的面亮度（頂 1、底 0.5、南北 0.8、東西 0.6）× 頂點 AO（磚沒有，= 1）放在 alpha，和 GrassTint.shade 一樣
+            // 原版的面亮度（頂 1、底 0.5、南北 0.8、東西 0.6）× 角落陰影放在 alpha，和 GrassTint.shade 一樣。角落陰影（2026-12-13）：
+            // BrickBuilder 記的一面四個角的平均（頂面、側面；底面照側面再暗一點）
             float shade = face == 0 ? 1.0 : face == 2 ? 0.5 : (axis == 2 ? 0.8 : 0.6);
-            v_Color = vec4(tc, shade * (254.0 / 255.0));
+            float aoB = float(face == 0 ? ((look >> 16u) & 15u) : ((look >> 20u) & 15u)) * (1.0 / 15.0) * (face == 2 ? 0.7 : 1.0);
+            v_Color = vec4(tc, shade * aoB * (254.0 / 255.0));
             // 貼圖集的真實大小用 rf_tex.xy（Java 從貼圖讀的），不用借來的 u_TexelSize（2026-12-04：用它換算，取到別的貼圖：
             // 草方塊側面變綠、樹葉沒紋理）
             v_TexFlat = (vec2(float(pe & 0xFFFu), float((pe >> 12u) & 0xFFFu)) * 16.0 + 8.0) / rf_tex.xy;
@@ -921,7 +925,8 @@ vec3 shadeWater(vec3 n0, vec2 lm, int cls) {
 #endif
         if (sheet) path = min(path, thick);   // 瀑布的後面是空氣，不是一路到底的水（厚度：剛翻過頂端薄、下面被空氣撐開）
         // 載入範圍邊緣：縮小的不透明畫面裡，緊鄰的遠景水面會被當成水底（近遠兩層水疊在一起，一條虛線）——不低於水面的不算水底
-        if (n0.y > 0.5 && rf_far.y > 1.0 && dot(v_Pos.xz, v_Pos.xz) > sqr(rf_far.y - 24.0)
+        // （2026-12-13：Sodium 真正畫到的邊界比它的圓柱半徑 rf_far.y 少一圈區塊——外面那圈鄰居沒載入它不畫、遠景接手——斜角最多差兩個區塊：48 格）
+        if (n0.y > 0.5 && rf_far.y > 1.0 && dot(v_Pos.xz, v_Pos.xz) > sqr(rf_far.y - 48.0)
                 && (mat3(gbufferModelViewInverse) * bedView).y > v_Pos.y - 0.4) path = 4000.0;
         vec3 T = exp(-wExt * path);
 #ifndef NETHER

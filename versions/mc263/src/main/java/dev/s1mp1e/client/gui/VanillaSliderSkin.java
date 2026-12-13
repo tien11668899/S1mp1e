@@ -128,7 +128,7 @@ public final class VanillaSliderSkin {
         float cy = y + h - 5.5f;
         float tx0 = kx0 - KNOB_HW, tx1 = kx1 + KNOB_HW;
         float ta = alpha * (active ? 1f : 0.5f);
-        int fillRgb = active ? 0x0A84FF : 0x8E8E93;
+        int fillRgb = active ? 0x0091FF : 0x8E8E93;
         GlassWidgets.fillRound(g, tx0, cy - TRACK_HALF, tx1, cy + TRACK_HALF, (byteOf(ta * 0.30f) << 24) | 0xFFFFFF, TRACK_HALF);
         // rest: the round end tucks under the pill's left edge; held: it reaches the lens centre; none at the start
         float fillEnd = Math.min(tx1, knobX - (KNOB_HW - 2f * TRACK_HALF) * (1f - L));
@@ -139,8 +139,8 @@ public final class VanillaSliderSkin {
         if (restA > 0.004f)   // faint contact shadow so the white pill reads on the frosted row
             GlassWidgets.fillRound(g, knobX - KNOB_HW - 0.8f, cy - KNOB_HH - 0.4f, knobX + KNOB_HW + 0.8f, cy + KNOB_HH + 1.2f,
                     (byteOf(restA * 0.22f) << 24), KNOB_HH + 1f);
-        GlassWidgets.knobLens(g, knobX, cy, KNOB_HW, KNOB_HH, L, lens[0], lens[1], lens[2], tx0, tx1, TRACK_HALF,
-                Math.min(tx1, knobX), 0xFF000000 | fillRgb, 0x4DFFFFFF, ta);
+        // the iOS slider lens (GlassWidgets.sliderLens), stretched as before
+        GlassWidgets.sliderLens(g, knobX, cy, KNOB_HW * (1f + (lens[0] - 1f) * L), KNOB_HH * (1f + (lens[1] - 1f) * L), L, ta);
     }
 
     // ---- row form (settings pages): the S1mp1e config-menu slider, bare — track + pill, no capsule, no label ---------
@@ -233,14 +233,13 @@ public final class VanillaSliderSkin {
         Motion.lensShape(stretch.x, lens);
 
         float ta = alpha * (active ? 1f : 0.5f);
-        int fillRgb = active ? 0x0A84FF : 0x8E8E93;
+        int fillRgb = active ? 0x0091FF : 0x8E8E93;
         float ty0 = cy - ROW_TRACK / 2f, ty1 = cy + ROW_TRACK / 2f;
         GlassWidgets.fillRound(g, tx0, ty0, tx1, ty1, (byteOf(ta * 0.30f) << 24) | 0xFFFFFF, ROW_TRACK / 2f);
         float fillEnd = Math.min(tx1, knobX - (ROW_HW - ROW_TRACK) * (1f - L));
         if (fillEnd > tx0 + ROW_TRACK)
             GlassWidgets.fillRound(g, tx0, ty0, Math.max(tx0 + ROW_TRACK, fillEnd), ty1, (byteOf(ta) << 24) | fillRgb, ROW_TRACK / 2f);
-        GlassWidgets.knobLens(g, knobX, cy, ROW_HW, ROW_HH, L, lens[0], lens[1], lens[2], tx0, tx1, ROW_TRACK / 2f,
-                Math.min(tx1, knobX), 0xFF000000 | fillRgb, 0x4DFFFFFF, ta);
+        GlassWidgets.sliderLens(g, knobX, cy, ROW_HW * (1f + (lens[0] - 1f) * L), ROW_HH * (1f + (lens[1] - 1f) * L), L, ta);
     }
 
     private static int byteOf(float a) {

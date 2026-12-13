@@ -31,6 +31,9 @@ import net.minecraft.resources.Identifier;
 
 public final class GlassPipeline {
    private static RenderPipeline glass;
+   /** {@link #glass} with iOS's global key / fill highlight that follows {@link GlobalLight} (LG_GLOBAL_LIGHT): the
+    *  pieces iOS lights with the global light (Dock-like bars, panels); buttons keep {@link #glass}. */
+   private static RenderPipeline glassGlobal;
    /** Refracting glass for the creative TAB row, top / bottom variants: identical to {@link #glass} but each reflects the
     *  backdrop sample across the panel-side edge (glass_tab_top/bot.fsh) so a tab fused to the panel refracts the SAME
     *  terrain the panel does, even where it protrudes past the panel — see {@link com.seagull.liquidglass.client.render.GlassTabs}. */
@@ -50,6 +53,8 @@ public final class GlassPipeline {
    private static RenderPipeline btn;
    /** Flat AA rounded rect (glass_round.fsh) — the 26.2 port of 1.21.1's ROUND program. */
    private static RenderPipeline round;
+   /** An iOS home-screen widget's opaque body with its global-light rim (glass_widget.fsh). */
+   private static RenderPipeline widget;
    /** The loading screens' liquid drop (liquid.fsh): two discs joined by a smooth-min neck, see {@link LiquidRenderState}. */
    private static RenderPipeline liquid;
    private static int state = 0;
@@ -104,6 +109,11 @@ public final class GlassPipeline {
 
    public static RenderPipeline glass() {
       return glass;
+   }
+
+   /** The glass whose rim highlight follows the global light; {@link #glass} when that variant did not compile. */
+   public static RenderPipeline glassGlobal() {
+      return glassGlobal != null ? glassGlobal : glass;
    }
 
    public static RenderPipeline tabTop() {
@@ -209,6 +219,14 @@ public final class GlassPipeline {
       return state == 1 && round != null;
    }
 
+   public static RenderPipeline widget() {
+      return widget;
+   }
+
+   public static boolean widgetUsable() {
+      return state == 1 && widget != null;
+   }
+
    public static RenderPipeline liquid() {
       return liquid;
    }
@@ -238,6 +256,16 @@ public final class GlassPipeline {
    }
 
    private static String iosMaterialGlsl;
+   private static String iosGlassGlsl;
+
+   /** iOS 26's Liquid Glass body (include/ios_glass.glsl) for the glass shaders that include it. */
+   private static String iosGlassGlsl() {
+      if (iosGlassGlsl == null) {
+         String s = readResource("/assets/liquidglass/shaders/include/ios_glass.glsl");
+         iosGlassGlsl = s == null ? "" : s;
+      }
+      return iosGlassGlsl;
+   }
 
    /** The shared iOS material table + colour function (include/ios_material.glsl) for shaders that call it. */
    private static String iosMaterialGlsl() {
@@ -292,7 +320,12 @@ public final class GlassPipeline {
       if (src.contains("iosMaterialId(")) {
          head += iosMaterialGlsl() + "\n";
       }
-      return src.substring(0, at) + head + src.substring(at);
+      // the iOS Liquid Glass body goes where the shader asks for it (after its uniforms, which it uses)
+      String body = src.substring(at);
+      if (body.contains("//@include ios_glass")) {
+         body = body.replace("//@include ios_glass", iosGlassGlsl());
+      }
+      return src.substring(0, at) + head + body;
    }
 
    private static String readResource(String path) {
@@ -331,12 +364,15 @@ public final class GlassPipeline {
    }
 
    private static RenderPipeline buildBackdropProgram(GpuDevice dev, ShaderSource src, String fsh) {
-      RenderPipeline p = RenderPipeline.builder(new Snippet[0])
+      RenderPipeline.Builder b = RenderPipeline.builder(new Snippet[0])
          .withLocation(Identifier.fromNamespaceAndPath("liquidglass", "pipeline/" + fsh))
          .withBindGroupLayout(BindGroupLayouts.GLOBALS)
          .withBindGroupLayout(BindGroupLayouts.PROJECTION)
          .withBindGroupLayout(BindGroupLayouts.DYNAMIC_TRANSFORMS)
-         .withBindGroupLayout(BindGroupLayouts.SAMPLER0)
+         .withBindGroupLayout(BindGroupLayouts.SAMPLER0);
+      // the capsule glass draws iOS's body too: it reads the light UBO for px per pt
+      if ("glass_capsule".equals(fsh)) b = b.withBindGroupLayout(GlobalLight.layout()).withShaderDefine("LG_LIGHT_UBO");
+      RenderPipeline p = b
          .withColorTargetState(new ColorTargetState(BlendFunction.TRANSLUCENT))
          .withVertexBinding(0, DefaultVertexFormat.POSITION_TEX_COLOR)
          .withPrimitiveTopology(PrimitiveTopology.QUADS)
@@ -390,6 +426,8 @@ public final class GlassPipeline {
                .withBindGroupLayout(BindGroupLayouts.PROJECTION)
                .withBindGroupLayout(BindGroupLayouts.DYNAMIC_TRANSFORMS)
                .withBindGroupLayout(BindGroupLayouts.SAMPLER0)
+               .withBindGroupLayout(GlobalLight.layout())
+               .withShaderDefine("LG_LIGHT_UBO")
                .withColorTargetState(new ColorTargetState(BlendFunction.TRANSLUCENT))
                .withVertexBinding(0, DefaultVertexFormat.POSITION_TEX_COLOR)
                .withPrimitiveTopology(PrimitiveTopology.QUADS)
@@ -414,6 +452,29 @@ public final class GlassPipeline {
             CompiledRenderPipeline compiled = compile(dev, glass, src);
             if (compiled == null || compiled.isClosed()) {
                throw new IllegalStateException("glass pipeline did not compile (invalid)");
+            }
+
+            try {
+               RenderPipeline gp = RenderPipeline.builder(new Snippet[0])
+                  .withLocation(Identifier.fromNamespaceAndPath("liquidglass", "pipeline/glass_global"))
+                  .withBindGroupLayout(BindGroupLayouts.GLOBALS)
+                  .withBindGroupLayout(BindGroupLayouts.PROJECTION)
+                  .withBindGroupLayout(BindGroupLayouts.DYNAMIC_TRANSFORMS)
+                  .withBindGroupLayout(BindGroupLayouts.SAMPLER0)
+                  .withBindGroupLayout(GlobalLight.layout())
+                  .withShaderDefine("LG_GLOBAL_LIGHT")
+                  .withColorTargetState(new ColorTargetState(BlendFunction.TRANSLUCENT))
+                  .withVertexBinding(0, DefaultVertexFormat.POSITION_TEX_COLOR)
+                  .withPrimitiveTopology(PrimitiveTopology.QUADS)
+                  .withVertexShader(Identifier.fromNamespaceAndPath("liquidglass", "core/glass"))
+                  .withFragmentShader(Identifier.fromNamespaceAndPath("liquidglass", "core/glass"))
+                  .build();
+               CompiledRenderPipeline gc = compile(dev, gp, src);
+               glassGlobal = gc != null && !gc.isClosed() ? gp : null;
+               LiquidGlassClient.LOG.info("[LiquidGlass] global-light glass {}", glassGlobal != null ? "compiled" : "invalid, plain glass");
+            } catch (Throwable varGl) {
+               glassGlobal = null;
+               LiquidGlassClient.LOG.warn("[LiquidGlass] global-light glass unavailable: {}", varGl.toString());
             }
 
             try {
@@ -500,6 +561,27 @@ public final class GlassPipeline {
                }
             } catch (Throwable var9) {
                LiquidGlassClient.LOG.warn("[LiquidGlass] round pipeline unavailable: {}", var9.toString());
+            }
+
+            try {
+               // an iOS home-screen widget's body + rim (glass_widget.fsh): round's vertex data, the global light's block
+               RenderPipeline wp = RenderPipeline.builder(new Snippet[0])
+                  .withLocation(Identifier.fromNamespaceAndPath("liquidglass", "pipeline/glass_widget"))
+                  .withBindGroupLayout(BindGroupLayouts.GLOBALS)
+                  .withBindGroupLayout(BindGroupLayouts.PROJECTION)
+                  .withBindGroupLayout(BindGroupLayouts.DYNAMIC_TRANSFORMS)
+                  .withBindGroupLayout(GlobalLight.layout())
+                  .withColorTargetState(new ColorTargetState(BlendFunction.TRANSLUCENT))
+                  .withVertexBinding(0, DefaultVertexFormat.POSITION_TEX_COLOR)
+                  .withPrimitiveTopology(PrimitiveTopology.QUADS)
+                  .withVertexShader(Identifier.fromNamespaceAndPath("liquidglass", "core/glass"))
+                  .withFragmentShader(Identifier.fromNamespaceAndPath("liquidglass", "core/glass_widget"))
+                  .build();
+               CompiledRenderPipeline wc = compile(dev, wp, src);
+               widget = wc != null && !wc.isClosed() ? wp : null;
+               LiquidGlassClient.LOG.info("[LiquidGlass] widget pipeline {}", widget != null ? "compiled (iOS widget body + rim)" : "invalid, widgets use rounded fills");
+            } catch (Throwable varWidget) {
+               LiquidGlassClient.LOG.warn("[LiquidGlass] widget pipeline unavailable: {}", varWidget.toString());
             }
 
             try {
@@ -888,7 +970,7 @@ public final class GlassPipeline {
 
    /** True for the pipelines that refract the base backdrop (grabView) — the glass panels, tabs, ring and lens. */
    public static boolean samplesBackdrop(RenderPipeline p) {
-      return p != null && (p == glass || p == round || p == tabTop || p == tabBot || p == capsule || p == ringGlass || p == lens);
+      return p != null && (p == glass || p == glassGlobal || p == round || p == tabTop || p == tabBot || p == capsule || p == ringGlass || p == lens);
    }
 
    public static void grabSnapshot() {

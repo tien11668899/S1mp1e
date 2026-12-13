@@ -40,15 +40,15 @@ public abstract class SegmentedTabBarMixin {
       float y0 = first.getY() + 2, y1 = first.getBottom() - 3;
       float x0 = first.getX() + 1, x1 = last.getRight() - 1;
       float a = ScreenOpenFade.value(Minecraft.getInstance().gui.screen());
-      // the one capsule holding every tab
-      GlassWidgets.capsule(g, x0, y0, x1, y1, 1.0F, 0.0F, 0.6F * a, true);
+      // the track: UISegmentedControl's is a flat tertiarySystemFill capsule (118, 118, 128, 0.24), not glass (rA1)
+      GlassWidgets.fillRound(g, x0, y0, x1, y1, ((int) (0.24F * a * 255.0F) << 24) | 0x767680, (y1 - y0) / 2.0F);
 
       TabButton sel = null;
       for (TabButton b : buttons) if (b.isSelected()) { sel = b; break; }
       if (sel != null) {
          float tx0 = sel.getX() + 3, tx1 = sel.getRight() - 3;
          long now = Util.getNanos();
-         // the iOS 26 segmented / tab-bar selection lens: a click is a tap (lift, slide on 0.9 / 0.4, settle after
+         // the iOS 26 segmented / tab-bar selection lens: a click is a tap (lift, slide on 0.848 / 0.401, settle after
          // lensHangTime); the width follows on the same selection spring
          Object[] st = LG_PILL.get((MenuTabBar) (Object) this);
          if (st == null) {
@@ -69,9 +69,18 @@ public abstract class SegmentedTabBarMixin {
          float hw = width.value() / 2.0F * lens.sx();
          float hh = ((y1 - 2) - (y0 + 2)) / 2.0F * lens.sy();
          float cx = lens.x(), cy = (y0 + y1) / 2.0F;
-         // lifted: the pill clears (white lift 0.81 -> 0.03), as the lens does
-         float lift = 0.81F + (0.03F - 0.81F) * lens.lift();
-         GlassWidgets.capsule(g, cx - hw, cy - hh, cx + hw, cy + hh, 1.0F, lift, a, true);
+         // at rest the lens shows its own fill, (235, 235, 245) at 0.3 (rA3); lifted it is a clear lens 1.3 x as wide
+         // and 1.55 x as tall (76 x 28 -> 98.8 x 43.2, rA1), the fill giving way to it
+         float up = Math.max(0.0F, Math.min(1.0F, lens.lift()));
+         if (up < 0.996F) {
+            GlassWidgets.fillRound(g, cx - hw, cy - hh, cx + hw, cy + hh, ((int) (0.3F * (1.0F - up) * a * 255.0F) << 24) | 0xEBEBF5, hh);
+         }
+         if (up > 0.004F) {
+            // lifted it is the resting selection plus 24 x 16 pt (rN1: 116 x 28 -> 140 x 44)
+            float gw = hw + dev.s1mp1e.client.gui.ios.IosSpec.px(12F) * up, gh = hh + dev.s1mp1e.client.gui.ios.IosSpec.px(8F) * up;
+            // UIKit's control lens, as the launcher's segmented controls (iOS lab rL7 values)
+            GlassWidgets.segmentLens(g, cx - gw, cy - gh, cx + gw, cy + gh, up, a);
+         }
       }
       dev.s1mp1e.client.gui.SegmentedTabs.active = true;
    }

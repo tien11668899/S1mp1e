@@ -82,8 +82,8 @@ public final class MorphGlass {
    /** vibrantColorMatrix on the highlight, all 20 values read (probe v11, 2026-11-15): rows a I + b luma, a 3.0, b -1.65,
     *  offset +0.15 on r, g and b, alpha row (0, 0, 0, 1, 0); clamp 1.2. keyColor = fillColor = white, alpha 1. */
    private static final float VIB_A = 3.0F, VIB_B = -1.65F, VIB_OFFSET = 0.15F, VIB_CLAMP = 1.2F;
-   /** Global light angle. iOS turns it with the device; upright = light from above (-pi/2). */
-   private static final float GLOBAL_LIGHT = (float)(-Math.PI / 2.0);
+   // The global light (angle, opacity, spread) comes from GlobalLight: iOS's LightSourceSupport, turned by the camera /
+   // the cursor here (at rest 72 deg, opacity 1, spread pi/4 - read 2026-12-10; the earlier fixed -pi/2 was a guess).
 
    /** Uniform block: 11 vec4 (std140). */
    private static final int UBO_BYTES = 11 * 16;
@@ -187,7 +187,9 @@ public final class MorphGlass {
       if (rt == null || rt.width <= 0 || rt.height <= 0 || rt.getColorTexture() == null) return;
       GpuDevice dev = RenderSystem.getDevice();
       GpuFormat format = rt.getColorTexture().getFormat();
-      if (pipeline == null || pipelineFormat != format) {
+      // a resource reload (resource packs, language, F3+T, Real switches) closes every pipeline the cache handed out;
+      // Vulkan then crashes in the NVIDIA driver on the next bind / push-descriptor call (12-09 crashes): compile again
+      if (pipeline == null || pipeline.isClosed() || pipelineFormat != format) {
          pipeline = compile(format);
          pipelineFormat = format;
       }
@@ -222,11 +224,11 @@ public final class MorphGlass {
       vec4(lerp(CAP_BLUR_D0, MENU_BLUR_D0, p), BLUR_D1, 1.0F, 0.0F);
       vec4(lerp(CAP_FA, MENU_FA, p), lerp(CAP_FB, MENU_FB, p), lerp(CAP_FO, MENU_FO, p), amount);
       vec4(SHADOW_DOWN, 1.0F / SHADOW_RADIUS, SHADOW_ALPHA * amount, 0.0F);
-      vec4(p, HL_CURVATURE, HL_HEIGHT, GLOBAL_LIGHT);
+      vec4(p, HL_CURVATURE, HL_HEIGHT, GlobalLight.angle());
       vec4(VIB_A, VIB_B, VIB_OFFSET, VIB_CLAMP);
       // without the mid-draw copy the glass shows the world under the screen: let it fade in with the morph
       float opacity = f.opacity * (fromOverlay ? 1.0F : Math.min(1.0F, p * 1.5F));
-      vec4(opacity, amount, 0.0F, 0.0F);
+      vec4(opacity, amount, GlobalLight.opacity(), (float)Math.cos(GlobalLight.spread()));
       UBO_DATA.flip();
 
       CommandEncoder enc = dev.createCommandEncoder();

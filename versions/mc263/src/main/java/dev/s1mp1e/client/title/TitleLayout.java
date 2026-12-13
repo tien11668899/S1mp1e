@@ -1,6 +1,5 @@
 package dev.s1mp1e.client.title;
 
-import com.seagull.liquidglass.client.render.IosMaterial;
 import com.seagull.liquidglass.client.render.SfIcons;
 import dev.s1mp1e.client.gui.GlassFont;
 import dev.s1mp1e.client.gui.GlassWidgets;
@@ -34,8 +33,9 @@ import static dev.s1mp1e.client.title.TitleWidgets.argb;
  *   <li>左下（hero）：「繼續遊玩」（Footnote 12 secondary）、世界的名字（Large Title 31）、模式 · 版本 · 多久以前（Body 14
  *       secondary），下面系統藍的「開始遊戲」（47 pt）和 47 pt 的玻璃「⋯」——長出 iOS 的下拉選單：編輯世界、重新建立、打開世界資料夾、
  *       刪除世界（紅）。換世界時內容先淡出往下、再淡入往上（{@link TitleAccessory.Swap}）。</li>
- *   <li>右下，和 hero 同一條帶子：兩個 158 pt 的小工具（玻璃、圓角 22）：「最近」——其他三個世界，點一個 hero 換成它；「伺服器」——
- *       伺服器清單，點了到多人遊戲頁。放不下時先拿掉伺服器那個。</li>
+ *   <li>右下，和 hero 同一條帶子：兩個 iOS 主畫面的小型小工具（和啟動器的「最近更新」同一個樣子：162.667 pt、連續圓角
+ *       27.653、#1C1C1E、跟著全域光的邊緣高光，名字在小工具下面）：「最近」——其他三個世界，點一個 hero 換成它；
+ *       「伺服器」——伺服器清單，點了到多人遊戲頁。放不下時先拿掉伺服器那個。</li>
  *   <li>底部：共用的分頁列；底下一層由下往上的暗（0.58 → 0.18 → 0），字在亮的全景上看得清楚。</li>
  *   <li>右上角玩家（外觀設定、Essential），左上角離開遊戲（44 pt 圓鈕）和原版的語言／協助工具，左下角版本與版權；</li>
  *   <li>右下角背景選單（櫻花林 / Minecraft 原版、時間），櫻花林飄著花瓣。</li>
@@ -45,8 +45,13 @@ public final class TitleLayout {
     private TitleLayout() {
     }
 
-    /** 小工具的邊長、圓角、間隔；帶子離底；hero 離左邊（pt，D2 的設計稿）。 */
-    static final float WIDGET = 158f, WIDGET_R = 22f, WIDGET_GAP = 16f, BAND_BOTTOM = 128f, HERO_X = 40f, HERO_BTN = 47f;
+    /**
+     * 小工具的邊長、圓角：iOS 的小型小工具（SpringBoard，iOS lab rW1：162.667、連續圓角 27.653，和啟動器的「最近更新」
+     * 一樣）；間隔；帶子離底；hero 離左邊（pt，D2 的設計稿）。
+     */
+    static final float WIDGET = 162.667f, WIDGET_R = 27.653f, WIDGET_GAP = 16f, BAND_BOTTOM = 128f, HERO_X = 40f, HERO_BTN = 47f;
+    /** 小工具的底色：iOS 讀到的 container 背景（深色 0.1098 0.1098 0.1176）；伺服器的符號用系統綠。 */
+    static final int WIDGET_BG = 0x1C1C1E, SYSTEM_GREEN = 0x30D158;
 
     private static TitleScreen screen;
     private static PullDownMenu menu;
@@ -295,7 +300,10 @@ public final class TitleLayout {
             int pcy = picker.getY() + picker.getHeight() / 2;
             updatePicker(screen.width, screen.height - pcy - picker.getHeight() / 2);
         }, x0, y0, x0 + picker.getWidth(), y0 + picker.getHeight(), (g, cx, cy, kk, a) -> paintCapsule(g, picker, cx, cy, kk, a),
-                screen.width, screen.height);
+                screen.width, screen.height)
+                // a pick renames the capsule (its width follows the title): the menu closes into it as it is now
+                .follow(() -> picker == null ? null
+                        : new float[] {picker.getX(), picker.getY(), picker.getX() + picker.getWidth(), picker.getY() + picker.getHeight()});
         // 膠囊變成選單（變形時選單自己畫膠囊的內容）
         menuOwner = picker;
         morph(picker, 1f);
@@ -421,21 +429,25 @@ public final class TitleLayout {
         // 最近：其他三個世界
         float x0 = two ? lx : rx;
         recentRect = new float[] {x0, top, x0 + s, top + s};
-        widgetFrame(g, recentRect, "s1.person", "最近", false);
+        int worlds = Worlds.cached == null ? 0 : Worlds.cached.size();
+        widgetFrame(g, recentRect, "s1.person", TitleWidgets.TINT, worlds > 0 ? worlds + " 個世界" : "");
         try {
             recentRows(g, mc, x0, top, s, mx, my);
         } finally {
             GlassWidgets.endLayer(g);
         }
+        widgetLabel(g, recentRect, "最近");
         if (!two) return;
         // 伺服器：清單上的前三個，點了到多人遊戲頁
         serverRect = new float[] {rx, top, rx + s, top + s};
-        widgetFrame(g, serverRect, "s1.server", "伺服器", true);
+        int count = servers == null ? 0 : servers.size();
+        widgetFrame(g, serverRect, "s1.server", SYSTEM_GREEN, count > 0 ? count + " 個" : "");
         try {
             serverRows(g, rx, top, s, mx, my);
         } finally {
             GlassWidgets.endLayer(g);
         }
+        widgetLabel(g, serverRect, "伺服器");
     }
 
     /** 「最近」的三列（在小工具的玻璃那一層裡畫：字在玻璃上面）。 */
@@ -466,7 +478,7 @@ public final class TitleLayout {
     private static void serverRows(GuiGraphicsExtractor g, float rx, float top, float s, int mx, int my) {
         float u = px(1f);
         boolean over = TitleAccessory.inside(serverRect, mx, my);
-        if (over || pressServers) GlassWidgets.fillRound(g, rx, top, rx + s, top + s, argb(0xFFFFFF, pressServers && over ? 0.1f : 0.05f), WIDGET_R * u);
+        if (over || pressServers) GlassWidgets.widget(g, rx, top, rx + s, top + s, argb(0xFFFFFF, pressServers && over ? 0.1f : 0.05f), WIDGET_R * u);
         int n = servers == null ? 0 : Math.min(3, servers.size());
         if (n == 0) {
             TitleWidgets.textCentered(g, GlassFont.Size.BODY, "還沒有伺服器", rx + s / 2f, top + s / 2f + 10f * u, 11f, u,
@@ -483,21 +495,28 @@ public final class TitleLayout {
     }
 
     /**
-     * 小工具的玻璃和標題列：開一層（玻璃折射全景），畫玻璃、符號 14 pt、標題 Footnote 12 Semibold、（右邊 11 pt 的 chevron）。
-     * 這一層由呼叫的人畫完內容後關（內容要在同一層、玻璃之後畫，不然玻璃蓋在字上面、字被模糊）。
+     * 小工具的本體和標題列（iOS 主畫面的小工具，和啟動器的「最近更新」同一個樣子）：開一層，畫 #1C1C1E、連續圓角、跟著全域光的
+     * 邊緣高光（glass_widget.fsh）；左上角是小工具的符號（強調色 18 pt，中心離邊 16 + 9 / 16 + 8.5 pt），右上角是次要的資訊
+     * （13 pt，secondary）。內容由呼叫的人在同一層畫完再關；名字畫在小工具下面（{@link #widgetLabel}）。
      */
-    private static void widgetFrame(GuiGraphicsExtractor g, float[] r, String glyph, String title, boolean chevron) {
+    private static void widgetFrame(GuiGraphicsExtractor g, float[] r, String glyph, int accent, String info) {
         float u = px(1f);
         GlassWidgets.beginLayer(g);
-        // 厚的深色玻璃（模糊 45）+ 0.5 的 #1C1C1E：櫻花的葉子很花，薄的玻璃上白字看不清楚
-        GlassWidgets.panel(g, r[0], r[1], r[2], r[3], 1f, WIDGET_R * u, 0.5f, IosMaterial.THICK_DARK);
-        float hs = 14f * u, hx = r[0] + 14f * u, hy = r[1] + 12f * u;
-        SfIcons.drawGlyph(g, glyph, hx, hy, hx + hs, hy + hs, argb(0xFFFFFF, 1f));
-        TabPage.text(g, GlassFont.Size.HEADER, title, hx + hs + 6f * u, hy + 0.5f * u, 12f, 0xFFFFFF, 1f);
-        if (chevron) {
-            float cs = 11f * u, cx1 = r[2] - 12f * u;
-            SfIcons.drawGlyph(g, "s1.chevron", cx1 - cs, hy + hs / 2f - cs / 2f, cx1, hy + hs / 2f + cs / 2f, argb(TitleWidgets.SECONDARY, TitleWidgets.TERTIARY_A));
+        GlassWidgets.widget(g, r[0], r[1], r[2], r[3], argb(WIDGET_BG, 1f), WIDGET_R * u);
+        float pad = 16f * u, gs = 18f * u, gx = r[0] + pad + 9f * u, gy = r[1] + pad + 8.5f * u;
+        SfIcons.drawGlyph(g, glyph, gx - gs / 2f, gy - gs / 2f, gx + gs / 2f, gy + gs / 2f, argb(accent, 1f));
+        if (!info.isEmpty()) {
+            float maxW = (r[2] - r[0]) / 2f - pad;
+            String t = TabPage.fit(GlassFont.Size.BODY, info, 13f, maxW);
+            TabPage.text(g, GlassFont.Size.BODY, t, r[2] - pad - TabPage.textW(GlassFont.Size.BODY, t, 13f), r[1] + pad, 13f,
+                    TitleWidgets.SECONDARY, TitleWidgets.SECONDARY_A);
         }
+    }
+
+    /** 小工具的名字，像主畫面上 App 的名字：小工具下面 5 pt，Footnote 13，白 0.95，置中。 */
+    private static void widgetLabel(GuiGraphicsExtractor g, float[] r, String name) {
+        float u = px(1f);
+        TitleWidgets.textCentered(g, GlassFont.Size.BODY, name, (r[0] + r[2]) / 2f, r[3] + (5f + 8f) * u, 13f, u, 0xFFFFFF, 0.95f);
     }
 
     /**
@@ -566,6 +585,16 @@ public final class TitleLayout {
         openMoreMenu(Minecraft.getInstance());
     }
 
+    /** DevShot：在打開的選單選第 i 項（和放開在那一列一樣）。 */
+    public static void pickMenuForTest(int i) {
+        if (menu != null) menu.pickForTest(i);
+    }
+
+    /** DevShot：背景膠囊現在的框（x0, y0, x1, y1）。 */
+    public static float[] pickerBoxForTest() {
+        return picker == null ? null : new float[] {picker.getX(), picker.getY(), picker.getX() + picker.getWidth(), picker.getY() + picker.getHeight()};
+    }
+
     /** DevShot：選單的進度（沒有選單或收完了 = -1）。 */
     public static float menuProgressForTest() {
         return menu != null && menu.visible() ? menu.progress() : -1f;
@@ -592,6 +621,43 @@ public final class TitleLayout {
     public static void pressTabForTest(int i) {
         TitleWidgets.TabBar bar = TitleTabs.sharedBar();
         if (bar != null) bar.touchDown(bar.centre(i));
+    }
+
+    /** DevShot：按住分頁列拖到列上的 (x, y)（pt，列的左上角 = 0）。 */
+    public static void dragTabForTest(float x, float y) {
+        TitleWidgets.TabBar bar = TitleTabs.sharedBar();
+        if (bar != null) bar.touchMove(x, y);
+    }
+
+    /** DevShot：分頁頁面標題列第 slot 顆圓鈕按下（down）或放開；按在指標那裡（每一幀的 follow 讀它），所以不會被拉。 */
+    public static boolean pressTopForTest(int slot, boolean down) {
+        net.minecraft.client.Minecraft mc = net.minecraft.client.Minecraft.getInstance();
+        if (!(mc.gui.screen() instanceof TabPage p) || slot >= p.tops.size()) return false;
+        TitleWidgets.IconButton b = p.tops.get(slot);
+        if (down) {
+            // pressed in its middle, the test pointer there (the real cursor is wherever the user left it)
+            TitleWidgets.testPointer = new float[] {b.getX() + b.getWidth() / 2f, b.getY() + b.getHeight() / 2f};
+            b.lift.press(0f, 0f);
+        } else {
+            b.lift.release();
+            TitleWidgets.testPointer = null;
+        }
+        return true;
+    }
+
+    /** DevShot：按著的圓鈕被指標拉著走（從按下的地方移 dx, dy GUI px）。 */
+    public static void dragTopForTest(int slot, float dx, float dy) {
+        net.minecraft.client.Minecraft mc = net.minecraft.client.Minecraft.getInstance();
+        if (!(mc.gui.screen() instanceof TabPage p) || slot >= p.tops.size()) return;
+        TitleWidgets.IconButton b = p.tops.get(slot);
+        TitleWidgets.testPointer = new float[] {b.getX() + b.getWidth() / 2f + dx, b.getY() + b.getHeight() / 2f + dy};
+    }
+
+    /** DevShot：分頁列縮小（配件滑進列那一排）或展開。 */
+    public static void minimizeBarForTest(boolean m) {
+        TitleAccessory.holdForTest = m;
+        TitleWidgets.TabBar bar = TitleTabs.sharedBar();
+        if (bar != null) bar.minimize(m);
     }
 
     /** DevShot：在列外放開（取消，不做那一格的事）。 */

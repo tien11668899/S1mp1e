@@ -3,7 +3,7 @@ package com.seagull.liquidglass.client.animation;
 /**
  * A selection highlight that moves the way iOS 26's tab-bar selection does (_UIFloatingTabBar + _UILiquidLensView +
  * _UIFlexInteraction, numbers in {@link Ios}), shared by every tab strip / segmented bar / sliding pill. The hotbar
- * keeps its own copy of the same logic (HudHotbarMixin).
+ * runs the tab bar's own model instead ({@link TabBarLens}, the launcher's tabbar.rs).
  *
  * <ul>
  *   <li>A selection change is a touch: the lens LIFTS (clear glass, {@link Ios#LENS_LIFT}) and grows by the flex

@@ -44,7 +44,7 @@ public abstract class ContextualBarGlassMixin {
       String p = sprite.getPath();
       int rgb;
       if (p.equals("hud/experience_bar_progress")) rgb = 0x30D158;
-      else if (p.equals("hud/jump_bar_progress")) rgb = 0xFF9F0A;
+      else if (p.equals("hud/jump_bar_progress")) rgb = 0xFF9230;
       else if (p.equals("hud/jump_bar_cooldown")) rgb = 0x8E8E93;
       else return;
       if (!(GlassPipeline.ensureReady() && GlassPipeline.roundUsable())) return;

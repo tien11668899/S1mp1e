@@ -24,8 +24,9 @@ import net.minecraft.resources.Identifier;
  * Apple-style icons for the game's interactive glyph buttons (user: "只要替換遊戲內的交互按鈕 — 打勾、叉叉、翻頁、篩選按鈕與翻頁箭頭").
  *
  * <p>Every vanilla GUI sprite draw funnels through {@code GuiGraphicsExtractor.blitSprite(pipeline, id, x, y, w, h, color)}
- * ({@code SfIconMixin} hooks its HEAD). For the sprites listed in {@link #MAP} the pixel-art glyph is replaced by an SF
- * Symbol (from andrewtavis/sf-symbols-online, the same set the launcher uses; white PNGs trimmed to their ink, shipped in
+ * ({@code SfIconMixin} hooks its HEAD). For the sprites listed in {@link #MAP} the pixel-art glyph is replaced by one of
+ * our own symbols (the launcher's icons.rs, exported by {@code s1mp1e-pano --icons} under the SF Symbol names the map
+ * uses; Apple's SF Symbols may not ship in a mod: white PNGs trimmed to their ink, in
  * {@code assets/liquidglass/textures/gui/sf/}), aspect-fitted into the region the vanilla glyph occupied and tinted by
  * meaning (confirm green, cancel red, active/hover system blue, else white). Sprites that are a whole button (recipe
  * filter, checkbox, cross button) get the BTN glass body first — with the hotbar corner ({@link GlassCorners}), which
@@ -42,9 +43,9 @@ public final class SfIcons {
    public static boolean devBypass;
 
    private static final int WHITE = 0xFFFFFFFF;
-   private static final int BLUE = 0xFF0A84FF;    // system blue (same as the caret)
+   private static final int BLUE = 0xFF0091FF;    // system blue (same as the caret)
    private static final int GREEN = 0xFF30D158;   // system green
-   private static final int RED = 0xFFFF453A;     // system red
+   private static final int RED = 0xFFFF4245;     // system red
 
    private enum Frame { NONE, PILL, CHECK_OFF, CHECK_ON, CROSS }
 
@@ -91,7 +92,7 @@ public final class SfIcons {
       // other-version / marked worlds show marked_join (a play triangle with a corner mark) instead of join, and
       // warning / error for incompatible or broken worlds — replace all so they match the adapted join.
       glyph("world_list/marked_join", "play.fill", 0.5F, 0.156F, 0.938F, 0.844F, 0.62F, WHITE, true);
-      glyph("world_list/warning", "exclamationmark.triangle.fill", 0.09F, 0.156F, 0.47F, 0.844F, 1.0F, 0xFFFFD60A, true);
+      glyph("world_list/warning", "exclamationmark.triangle.fill", 0.09F, 0.156F, 0.47F, 0.844F, 1.0F, 0xFFFFD600, true);
       glyph("world_list/error", "exclamationmark.octagon.fill", 0.09F, 0.156F, 0.47F, 0.844F, 1.0F, RED, true);
       glyph("server_list/move_up", "chevron.up", 0.094F, 0.156F, 0.438F, 0.375F, 1.0F, WHITE, true);
       glyph("server_list/move_down", "chevron.down", 0.094F, 0.625F, 0.438F, 0.844F, 1.0F, WHITE, true);

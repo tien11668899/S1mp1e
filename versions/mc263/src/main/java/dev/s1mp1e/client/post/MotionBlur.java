@@ -1,5 +1,7 @@
 package dev.s1mp1e.client.post;
 
+import dev.s1mp1e.client.perf.HudSkip;
+import dev.s1mp1e.client.real.Real;
 import com.mojang.blaze3d.pipeline.RenderTarget;
 import com.mojang.blaze3d.systems.RenderSystem;
 import com.mojang.renderpearl.api.GpuFormat;
@@ -76,7 +78,31 @@ public final class MotionBlur {
     }
 
     /** Blend this frame's world into the history and back. Render thread, between the world and the GUI. */
+    private static boolean ranThisFrame;
+
+    /**
+     * Vanilla world (2026-12-13): blend before the first-person hand ({@code GameRenderer.render3dHud} HEAD) — the history
+     * is the world only, like Real's TAA blur, so frames {@link HudSkip} does not present still blend while skipping the
+     * hand, the GUI and the copy back to main. A/B {@code J_mbafterhand} = old (after the post effects).
+     */
+    public static void beforeHand() {
+        if (ranThisFrame || Real.abOn("mbafterhand")) return;
+        ranThisFrame = true;
+        applyNow();
+    }
+
+    /** After the post effects (MotionBlurMixin): blend here only if it did not run before the hand (old order, or no hand pass). */
+    public static void endFrame() {
+        boolean ran = ranThisFrame;
+        ranThisFrame = false;
+        if (!ran) applyNow();
+    }
+
     public static void apply() {
+        applyNow();
+    }
+
+    private static void applyNow() {
         if (handledByReal) {
             handledByReal = false;
             fresh = true;
@@ -108,12 +134,14 @@ public final class MotionBlur {
         GpuDevice dev = RenderSystem.getDevice();
         ensureHistory(dev, rt.width, rt.height);
         GpuFormat historyFormat = history.getFormat();
-        if (accum == null || accumFormat != historyFormat) {
+        // a resource reload (resource packs, language, F3+T, Real switches) closes every pipeline the cache handed out;
+        // Vulkan then crashes in the NVIDIA driver on the next bind / push-descriptor call (12-09 crashes): compile again
+        if (accum == null || accum.isClosed() || accumFormat != historyFormat) {
             accum = compile("motion_blur", historyFormat, Optional.of(BlendFunction.TRANSLUCENT), true);
             accumFormat = historyFormat;
         }
         GpuFormat mainFormat = rt.getColorTexture().getFormat();
-        if (resolve == null || resolveFormat != mainFormat) {
+        if (resolve == null || resolve.isClosed() || resolveFormat != mainFormat) {
             resolve = compile("motion_blur_out", mainFormat, Optional.empty(), false);
             resolveFormat = mainFormat;
         }
@@ -154,6 +182,8 @@ public final class MotionBlur {
             pass.setUniform("InSampler", rt.getColorTextureView(), nearest);
             pass.draw(3, 1, 0, 0);
         }
+        // a frame FastSync will not present: main is never shown (the hand and the GUI are skipped too) — keep only the history
+        if (HudSkip.skipping() && !Real.abOn("mbafterhand")) return;
         try (RenderPass pass = enc.createRenderPass(() -> "s1mp1e motion blur: resolve", rt.getColorTextureView(), Optional.empty())) {
             pass.setPipeline(resolve);
             RenderSystem.bindDefaultUniforms(pass);
@@ -166,7 +196,11 @@ public final class MotionBlur {
         if (history != null && hw == w && hh == h) return;
         closeHistory();
         try {
-            history = dev.createTexture(() -> "s1mp1e motion blur history", HISTORY_USAGE, GpuFormat.RGBA16_FLOAT, w, h, 1, 1);
+            // 10 位元（2026-12-13）：每幀讀寫一張 4K，RGBA16F 是 8 位元組、這個 4 位元組（原版 4K 時這兩個 pass 佔一幀約 0.2 ms）；
+            // 一階 1/1023 比主畫面的 8 位元細，混合的尾巴卡住的門檻在高幀率（w 接近 1）時約一階 8 位元，看不出來。
+            // S1MP1E_MB_HISTORY=16f = 以前的浮點
+            history = dev.createTexture(() -> "s1mp1e motion blur history", HISTORY_USAGE,
+                    "16f".equals(System.getenv("S1MP1E_MB_HISTORY")) ? GpuFormat.RGBA16_FLOAT : GpuFormat.RGB10A2_UNORM, w, h, 1, 1);
         } catch (Throwable t) {
             // no float render target: an 8-bit history (a faint trail can stick at very high frame rates)
             history = dev.createTexture(() -> "s1mp1e motion blur history", HISTORY_USAGE, GpuFormat.RGBA8_UNORM, w, h, 1, 1);

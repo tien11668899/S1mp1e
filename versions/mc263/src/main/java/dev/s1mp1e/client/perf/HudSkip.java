@@ -42,9 +42,8 @@ public final class HudSkip {
         if (dev.s1mp1e.client.real.Real.abOn("nohudskip")) return;
         Minecraft mc = Minecraft.getInstance();
         if (mc.gui.screen() != null || mc.gui.overlay() != null) return;
-        // the module's own blend runs after the hand (its history would miss the hand); with Real drawing the world the
-        // blur is part of Real's TAA pass, before the hand, and the module's pass is skipped
-        if (dev.s1mp1e.client.module.MotionBlurModule.active() && !dev.s1mp1e.client.real.Real.expectDrawLevel()) return;
+        // the module's own blend runs before the hand now (MotionBlur.beforeHand, 2026-12-13): its history is the world only,
+        // like Real's TAA blur, so a skipped frame still blends; only the copy back to main waits for a presented frame
         skipping = true;
     }
 
@@ -60,7 +59,6 @@ public final class HudSkip {
         if (dev.s1mp1e.client.real.Real.abOn("nohudskip") || dev.s1mp1e.client.real.Real.abOn("nohudextract")) return false;
         Minecraft mc = Minecraft.getInstance();
         if (mc.level == null || mc.gui.screen() != null || mc.gui.overlay() != null) return false;
-        if (dev.s1mp1e.client.module.MotionBlurModule.active() && !dev.s1mp1e.client.real.Real.expectDrawLevel()) return false;
         extractSkipped++;
         return true;
     }

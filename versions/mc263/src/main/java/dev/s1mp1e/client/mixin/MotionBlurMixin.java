@@ -19,6 +19,6 @@ public abstract class MotionBlurMixin {
     @Inject(method = "render()V", at = @At(value = "INVOKE",
             target = "Lnet/minecraft/client/renderer/GameRenderer;applyPostEffects()V", shift = At.Shift.AFTER))
     private void s1mp1e$motionBlur(CallbackInfo ci) {
-        if (MotionBlurModule.active()) MotionBlur.apply();
+        if (MotionBlurModule.active()) MotionBlur.endFrame();
     }
 }

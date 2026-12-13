@@ -67,6 +67,7 @@ public final class TooltipLayer {
    public static void grabLayerAtSplit() {
       layerSplitIndex = -1;   // one copy per frame: every layered quad after it reads the same copy
       GlassPipeline.grabLayer();
+      GlassLuma.layerFresh = true;
    }
 
    /** Dev/probe readouts of the last drawn frame. */
@@ -163,6 +164,7 @@ public final class TooltipLayer {
       layerCards.clear();
       layerSplitIndex = -1;
       MorphGlass.frameReset();
+      GlassGroups.frameReset();
    }
 
    private static int indexOf(List<Object> list, Object o) {

@@ -41,7 +41,7 @@ layout(std140) uniform GlassMorph {
     vec4 Shadow;    // x: offset down (pt), y: 1 / softness radius (1 / pt), z: shadow alpha, w: unused
     vec4 Light;     // x: material p (0 trigger look .. 1 menu look), y: curvature, z: band height (pt), w: global light angle
     vec4 Vib;       // x: a, y: b, z: offset, w: clamp
-    vec4 Misc;      // x: opacity, y: highlight strength, z: unused, w: unused
+    vec4 Misc;      // x: opacity, y: highlight strength, z: global light opacity, w: cos(global light spread)
 };
 
 uniform sampler2D Sampler0;   // backdrop, sharp
@@ -88,6 +88,15 @@ float lightTerm(float x, float fw, vec2 n, float height, vec2 L, float curvature
     return x < -5.0 ? 0.0 : band * ang;
 }
 
+// the same light with the global light's spread: (dot - cos spread) / (1 - cos spread)
+float lightTermS(float x, float fw, vec2 n, float height, vec2 L, float curvature, float cosS) {
+    float t = clamp(x / height, 0.0, 1.0);
+    float prof = mix(t < 1.0 ? 1.0 : 0.0, 1.0 - t, curvature);
+    float band = clamp(x / fw + 0.5, 0.0, 1.0) * prof * clamp((height - x) / fw + 0.5, 0.0, 1.0);
+    float ang = clamp((dot(L, n) - cosS) / max(1.0 - cosS, 1e-4), 0.0, 1.0);
+    return x < -5.0 ? 0.0 : band * ang;
+}
+
 void main() {
     vec2 fc = gl_FragCoord.xy;
     float ppt = max(Corner.w, 1e-3);
@@ -128,9 +137,10 @@ void main() {
         float g = Light.w + 0.5 * PI;    // global: key / fill angles 0 / pi plus global angle + pi/2
         float lk = lightTerm(xPt, fwPt, nd, h, lightDir(-0.25 * PI), curv);
         float lf = lightTerm(xPt, fwPt, nd, h, lightDir(0.75 * PI), curv);
-        float gk = lightTerm(xPt, fwPt, nd, h, lightDir(g), curv);
-        float gf = lightTerm(xPt, fwPt, nd, h, lightDir(PI + g), curv);
-        float I = clamp(mix(lk + lf, gk + gf, p), 0.0, 1.0) * Misc.y;
+        // global = YES: the global light's spread replaces the effect's, its opacity scales the colour (SDFNode::apply)
+        float gk = lightTermS(xPt, fwPt, nd, h, lightDir(g), curv, Misc.w);
+        float gf = lightTermS(xPt, fwPt, nd, h, lightDir(PI + g), curv, Misc.w);
+        float I = clamp(mix(lk + lf, (gk + gf) * clamp(Misc.z, 0.0, 1.0), p), 0.0, 1.0) * Misc.y;
         vec3 vib = clamp(Vib.x * c + Vib.y * dot(c, LUMA) + Vib.z, vec3(-0.75), vec3(Vib.w));
         c = mix(c, vib, I);
     }

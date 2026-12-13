@@ -162,11 +162,13 @@ public final class RealFar {
     public static int capDistance(int renderDistance) {
         int cap = RealShadersModule.realTerrainCap();
         if (cap <= 0 || renderDistance <= cap) return renderDistance;
-        return SeedStore.available() && wanted(Minecraft.getInstance()) ? Math.max(4, cap) : renderDistance;
+        Minecraft mc = Minecraft.getInstance();
+        // 新的體素遠景（real.vox.VoxFar，2026-12-12）多人世界也有（記錄走過的地方）
+        return dev.s1mp1e.client.real.vox.VoxFar.wanted(mc) || SeedStore.available() && wanted(mc) ? Math.max(4, cap) : renderDistance;
     }
 
     /** 真實地形的半徑（格）。 */
-    static double loadedBlocks(Minecraft mc) {
+    public static double loadedBlocks(Minecraft mc) {
         return capDistance(mc.options.getEffectiveRenderDistance()) * 16.0;
     }
 
@@ -185,6 +187,8 @@ public final class RealFar {
     static boolean wanted(Minecraft mc) {
         if (broken || mc.level == null || mc.getSingleplayerServer() == null || !RealShadersModule.enabledNow()) return false;
         if (!settingOn()) return false;
+        // 新的體素遠景接手時，舊的高度圖遠景不畫（A/B 的 oldfar 換回舊的）
+        if (dev.s1mp1e.client.real.vox.VoxFar.wanted(mc)) return false;
         DimensionType.Skybox sky = mc.level.dimensionType().skybox();
         return sky != DimensionType.Skybox.END && sky != DimensionType.Skybox.NONE;
     }
@@ -192,7 +196,7 @@ public final class RealFar {
     /** 相機的遠平面至少要多遠（FarPlaneCameraMixin）；0 = 不改。 */
     public static float farPlane() {
         Minecraft mc = Minecraft.getInstance();
-        return wanted(mc) ? (float) (distance() * 1.35 + 64.0) : 0.0F;
+        return wanted(mc) || dev.s1mp1e.client.real.vox.VoxFar.wanted(mc) ? (float) (distance() * 1.35 + 64.0) : 0.0F;
     }
 
     // ------------------------------------------------------------------------------------------------ 每幀

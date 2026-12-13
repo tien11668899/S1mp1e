@@ -40,7 +40,9 @@ public final class MorphPopover {
         float p, s, h, cx, cy, r, bw, bs, bx, by, g;
     }
 
-    private final float tcx, tcy, tw, th;
+    private float tcx, tcy, tw, th;
+    /** Where the trigger is this frame (x0, y0, x1, y1), if it can move or change size while the morph runs. */
+    private java.util.function.Supplier<float[]> follow;
     private final float left, top, w, hPanel, radius;
     private final boolean flipUp;
     private St cur, from = new St();
@@ -48,6 +50,9 @@ public final class MorphPopover {
     private long t0;
     // this frame's panel box
     private float ax0, ay0, aw, ah;
+    /** The open menu's flex this frame (PullDownMenu: a held press stretches the list view toward the pointer and drags
+     *  it along): scale x, y about the panel's centre, and its drift (GUI px). */
+    private float fsx = 1f, fsy = 1f, fdx, fdy;
 
     /** @param tx0 trigger box (GUI px); {@code w} x {@code h} the open panel; the panel stays on the {@code screenW} x {@code screenH} screen. */
     public MorphPopover(float tx0, float ty0, float tx1, float ty1, float w, float h, float radius, float screenW, float screenH) {
@@ -204,6 +209,7 @@ public final class MorphPopover {
         long now = net.minecraft.util.Util.getNanos();
         if (now - updatedNs < 2_000_000L) return;
         updatedNs = now;
+        if (follow != null) retarget(follow.get());
         float t = (now - t0) / 1.0e9f * devTimeScale;
         cur = at(t);
         if (finished(cur, t)) {
@@ -216,6 +222,35 @@ public final class MorphPopover {
         }
     }
 
+    /**
+     * Follow the trigger: read its box every frame, so the morph goes with it — a pick that changed what it shows
+     * resized it, and UIKit's dismissal ends in the button as it is now (its new title already in it), not in the box
+     * it had when the menu opened. The open panel keeps its place.
+     */
+    public void follow(java.util.function.Supplier<float[]> box) {
+        this.follow = box;
+    }
+
+    private void retarget(float[] b) {
+        if (b == null || b.length < 4) return;
+        tcx = (b[0] + b[2]) / 2f;
+        tcy = (b[1] + b[3]) / 2f;
+        tw = Math.max(1f, b[2] - b[0]);
+        th = Math.max(1f, b[3] - b[1]);
+    }
+
+    /** The menu's flex for this frame (see the fields); identity = 1, 1, 0, 0. */
+    public void setFlex(float sx, float sy, float dx, float dy) {
+        fsx = sx;
+        fsy = sy;
+        fdx = dx;
+        fdy = dy;
+    }
+
+    private boolean flexed() {
+        return Math.abs(fsx - 1f) > 1e-4f || Math.abs(fsy - 1f) > 1e-4f || Math.abs(fdx) > 0.01f || Math.abs(fdy) > 0.01f;
+    }
+
     /** Advance one frame and submit the glass. False once a close has finished (nothing to draw, skip {@link #end}). */
     public boolean begin(GuiGraphicsExtractor g) {
         update();
@@ -226,6 +261,14 @@ public final class MorphPopover {
         aw = Math.max(0.5f, W * m.s); ah = Math.max(0.5f, m.h * m.s);
         float ar = Math.max(0f, Math.min(Math.min(m.h, W) / 2f, m.r)) * m.s;
         ax0 = m.cx - aw / 2f; ay0 = m.cy - ah / 2f;
+        if (flexed()) {   // the held press's stretch and drift (the whole panel, as UIKit transforms the list view)
+            float fcx = m.cx + fdx, fcy = m.cy + fdy;
+            aw *= fsx;
+            ah *= fsy;
+            ar *= Math.min(fsx, fsy);
+            ax0 = fcx - aw / 2f;
+            ay0 = fcy - ah / 2f;
+        }
         // the trigger shape: Bw x trigger height at scale Bs, a capsule
         float bw = Math.max(0.5f, m.bw * m.bs), bh = Math.max(0.5f, th * m.bs);
         float bx0 = m.bx - bw / 2f, by0 = m.by - bh / 2f;
@@ -260,10 +303,11 @@ public final class MorphPopover {
         if (x1 <= x0 || y1 <= y0) return false;
         GlassWidgets.enableScissor(g, x0, y0, x1, y1);
         g.pose().pushMatrix();
-        float ox = ax0, oy = flipUp ? ay0 + ah - hPanel * cur.s : ay0;
-        if (settledOpen) { ox = left; oy = top; }
+        boolean flex = flexed();
+        float ox = ax0, oy = flipUp ? ay0 + ah - hPanel * cur.s * fsy : ay0;
+        if (settledOpen && !flex) { ox = left; oy = top; }
         g.pose().translate(ox, oy);
-        g.pose().scale(cur.s, cur.s);
+        g.pose().scale(cur.s * fsx, cur.s * fsy);
         return true;
     }
 

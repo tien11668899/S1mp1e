@@ -22,7 +22,9 @@ public final class TitleTabs {
     private TitleTabs() {
     }
 
-    public static final int HOME = 0, WORLDS = 1, SERVERS = 2, MODS = 3, OPTIONS = 4;
+    public static final int HOME = 0, WORLDS = 1, SERVERS = 2, CONNECT = 3, MODS = 4, OPTIONS = 5;
+    /** 分頁數（列的寬度照它算）。 */
+    public static final int COUNT = 6;
 
     private static TitleWidgets.TabBar bar;
     /** 主畫面（同一個 TitleScreen：回到主畫面不重跑原版的淡入、標語不換）。 */
@@ -33,13 +35,14 @@ public final class TitleTabs {
                 new TitleWidgets.TabBar.Tab(Component.literal("開始遊戲"), "s1.play", in -> open(HOME)),
                 new TitleWidgets.TabBar.Tab(Component.translatable("menu.singleplayer"), "s1.person", in -> open(WORLDS)),
                 new TitleWidgets.TabBar.Tab(Component.translatable("menu.multiplayer"), "s1.globe", in -> open(SERVERS)),
+                new TitleWidgets.TabBar.Tab(Component.literal("連機"), "s1.people", in -> open(CONNECT)),
                 new TitleWidgets.TabBar.Tab(Component.literal("模組"), "s1.puzzle", in -> open(MODS)),
                 new TitleWidgets.TabBar.Tab(Component.translatable("menu.options"), "s1.gear", in -> open(OPTIONS)));
     }
 
     /** 這條分頁列，放在 w × h 畫面的底部（置中、離底 21 pt），選在第 {@code index} 格（不同時：選取沿著分頁的彈簧移過去）。 */
     public static TitleWidgets.TabBar bar(int w, int h, int index) {
-        int barW = Math.round(px(TitleWidgets.TabBar.widthPt(5))), barH = Math.round(px(62f));
+        int barW = Math.round(px(TitleWidgets.TabBar.widthPt(COUNT))), barH = Math.round(px(62f));
         int x = (w - barW) / 2, y = h - Math.round(px(21f)) - barH;
         if (bar == null) bar = new TitleWidgets.TabBar(x, y, barW, barH, tabs(), index);
         bar.setRectangle(barW, barH, x, y);
@@ -70,7 +73,7 @@ public final class TitleTabs {
             p.scrollToTop();
             return;
         }
-        if (tab == OPTIONS && cur instanceof dev.s1mp1e.client.gui.ios.IosListScreen ls && ls.isTabPage()) {
+        if (cur instanceof dev.s1mp1e.client.gui.ios.IosListScreen ls && ls.isTabPage() && ls.tabIndex() == tab) {
             ls.scrollToTop();
             return;
         }
@@ -78,6 +81,7 @@ public final class TitleTabs {
         Screen next = switch (tab) {
             case WORLDS -> new WorldsPage();
             case SERVERS -> new ServersPage();
+            case CONNECT -> new ConnectPage(homeScreen());
             case MODS -> new ModsPage();
             case OPTIONS -> new OptionsScreen(homeScreen(), mc.options);
             default -> homeScreen();

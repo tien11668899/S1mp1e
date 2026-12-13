@@ -437,7 +437,8 @@ public final class Bricks {
 
     /** 主 pass 裡、遠景地形與天空之前（Real.drawSky）。 */
     public static void draw(RenderPass pass) {
-        if (!on() || BRICKS.isEmpty() || sodiumGlobals == null || sodiumAtlas == null || sodiumSolid == null) return;
+        // the atlas view is Sodium's from this frame; a reload rebuilds the atlas (a closed view crashes Vulkan)
+        if (!on() || BRICKS.isEmpty() || sodiumGlobals == null || sodiumAtlas == null || sodiumAtlas.isClosed() || sodiumSolid == null) return;
         try {
             RenderPipeline pipe = Real.brickPipeline(sodiumSolid);
             if (pipe == null) return;

@@ -41,6 +41,12 @@ public final class KeyCodes {
      * 26.3 SDL mouse button (left 1, middle 2, right 3) → the GLFW numbering (left 0, right 1, middle 2) our shared widget
      * code compares against. Without it every "btn != 0 → not a left click" check rejected real left clicks on 26.3.
      */
+    /** The SDL button for a GLFW / legacy one (0 left, 1 right, 2 middle): the inverse of {@link #legacyButton}. */
+    public static int sdlButton(int legacy) {
+        for (int b = 0; b < 8; b++) if (legacyButton(b) == legacy) return b;
+        return legacy;
+    }
+
     public static int legacyButton(int sdl) {
         return sdl == 1 ? 0 : sdl == 3 ? 1 : sdl == 2 ? 2 : sdl;
     }

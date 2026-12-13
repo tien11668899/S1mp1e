@@ -43,7 +43,7 @@ public final class TypingAnim {
    private static final float CARET_TAU = 0.045F;
    private static final float HL_TAU = 0.05F;
    /** Caret: Apple system blue (same blue as the config slider fill and the boss bar), a 2 px capsule. */
-   private static final int CARET_RGB = 0x0A84FF;
+   private static final int CARET_RGB = 0x0091FF;
    private static final float CARET_W = 2.0F;
    private static final long MAX_CASCADE_NS = 120_000_000L;
    private static final long CASCADE_STEP_NS = 12_000_000L;
@@ -373,14 +373,8 @@ public final class TypingAnim {
       if (Math.abs(target - caretTarget) > 0.01F) { caretTarget = target; caretMoveNs = now; }
       caretCur = approach(caretCur, caretTarget, frameDt, CARET_TAU);
       float elapsed = (now - caretMoveNs) / 1.0e9F;
-      float a;
-      if (elapsed < 0.5F) {
-         a = 1F;
-      } else {
-         float ph = ((elapsed - 0.5F) % 1.06F) / 1.06F;
-         a = 0.5F + 0.5F * (float) Math.cos(2 * Math.PI * ph);
-         a = a * a * (3F - 2F * a);
-      }
+      // iOS's caret blink (UITextCursorView, discrete keyframes, restarted on every move)
+      float a = com.seagull.liquidglass.client.animation.Ios.caretAlpha(elapsed);
       int alpha = Math.round(a * 255F) & 0xFF;
       if (alpha < 4) return;
       float sx = origin + caretCur;

@@ -19,6 +19,8 @@ public class MinimapChunkMixin {
     @Inject(method = "replaceWithPacketData(IILnet/minecraft/network/protocol/game/ClientboundLevelChunkPacketData;)Lnet/minecraft/world/level/chunk/LevelChunk;",
             at = @At("RETURN"))
     private void s1mp1e$minimapChunk(int x, int z, ClientboundLevelChunkPacketData data, CallbackInfoReturnable<LevelChunk> cir) {
-        if (MinimapData.active && cir.getReturnValue() != null) MinimapData.onChunkLoaded(x, z);
+        if (cir.getReturnValue() == null) return;
+        dev.s1mp1e.client.real.vox.VoxFar.onChunkLoaded(x, z);   // 體素遠景：過一會兒（光照好了）記下這個區塊
+        if (MinimapData.active) MinimapData.onChunkLoaded(x, z);
     }
 }

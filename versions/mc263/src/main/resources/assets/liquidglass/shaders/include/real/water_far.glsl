@@ -53,7 +53,8 @@ vec3 waterSky(vec3 v, vec3 n, vec2 vh, float s2) {
 #ifdef REAL_WATER_FAR_SHADE
 // 遠方的水：照這片水的生態域水色的吸收與散射（近處的水同一套 waterMedium 與前向散射的相位函數），天空的倒影依菲涅耳混合，
 // 加上太陽的反光。depth：水深（格；水底的沙透過水看起來偏青綠）、tint：水色（sRGB）、sunVis：雲影、山的影子
-vec3 farWater(vec3 pos, vec3 dirW, float depth, vec3 tint, float sunVis) {
+// bedAlb：水底的反照率（線性、乾的；體素遠景照視線打到的那一格海床，2026-12-13）——泡在水裡變暗約四成
+vec3 farWaterBed(vec3 pos, vec3 dirW, float depth, vec3 tint, float sunVis, vec3 bedAlb) {
     vec3 l = rf_lightDir.xyz;
     vec3 v = -dirW;
     vec2 wp = pos.xz + cameraPosition.xz;
@@ -76,7 +77,7 @@ vec3 farWater(vec3 pos, vec3 dirW, float depth, vec3 tint, float sunVis) {
     if (depth < 14.0) {
         // 看得到的水底（泡在水裡的沙、礫石，比乾的暗）：陽光斜著下去、視線斜著上來都被吸收（和近處的水同樣的路徑）
         vec3 T = exp(-ext * (depth / max(v.y, 0.04)));
-        vec3 bed = vec3(0.26, 0.225, 0.17) / PI * (inSky * exp(-ext * depth) + inSun * exp(-ext * (depth * rf_waterSun.w)));
+        vec3 bed = bedAlb * 0.37 / PI * (inSky * exp(-ext * depth) + inSun * exp(-ext * (depth * rf_waterSun.w)));
         under = under * (1.0 - T) + bed * T;
     }
     vec3 col = mix(under, refl, F);
@@ -88,6 +89,10 @@ vec3 farWater(vec3 pos, vec3 dirW, float depth, vec3 tint, float sunVis) {
     float wc = whitecapCover() * 0.85;
     col = mix(col, (inSky * 0.75 + inSun) * (0.8 / PI), wc);
     return col + directLightColor() * (min(spec, 600.0) * sunVis * (1.0 - wc));
+}
+// 不知道水底是什麼的時候（舊的遠景、粗略合成）：沙（乾的反照率；泡水後 ≈ 0.26, 0.225, 0.17）
+vec3 farWater(vec3 pos, vec3 dirW, float depth, vec3 tint, float sunVis) {
+    return farWaterBed(pos, dirW, depth, tint, sunVis, vec3(0.70, 0.61, 0.46));
 }
 #endif
 #endif

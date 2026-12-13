@@ -29,6 +29,6 @@ public abstract class LockIconButtonGlassMixin {
       GlassSurface.scrim(g, x, y, x1, y1, 4.0F, base);
       float px = w.getWidth() * 0.22F, py = w.getHeight() * 0.22F;
       SfIcons.drawGlyph(g, b.isLocked() ? "lock.fill" : "lock.open.fill",
-            x + px, y + py, x1 - px, y1 - py, b.isLocked() ? 0xFFFFD60A : 0xFFFFFFFF);
+            x + px, y + py, x1 - px, y1 - py, b.isLocked() ? 0xFFFFD600 : 0xFFFFFFFF);
    }
 }

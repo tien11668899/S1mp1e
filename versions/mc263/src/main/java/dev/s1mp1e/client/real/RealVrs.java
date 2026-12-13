@@ -74,12 +74,15 @@ public final class RealVrs {
     public static int kind(String pipelineName) {
         if (!deviceOn || OFF || pipelineName == null) return 0;
         // 網格版的地形（RealMesh）：著色率由網格著色器每個圖元給（gl_PrimitiveShadingRateEXT；裝置不支援時著色器不寫，= 1x1）
-        if (pipelineName.contains("real/terrain") || pipelineName.contains("real/tmesh/") || pipelineName.contains("real/far_")) return 1;
+        if (pipelineName.contains("real/terrain") || pipelineName.contains("real/tmesh/") || pipelineName.contains("real/far_") || pipelineName.contains("real/voxfar")) return 1;
         if (pipelineName.contains("_s1mp1e_hand_v")) return 3;
         // 生物深度預先 pass 的打光那一遍（RealPipelines.entityPrepass 的 *_eq）：輪廓、透明度已經在第一遍逐像素決定（深度 EQUAL），
         // 這一遍照頂點著色器給的距離粗著色（entity.vsh 的 ENTITY_EQ + REAL_VRS）
         if (pipelineName.endsWith("_eq") && pipelineName.contains("_lit_d")) return 1;
         if (attachOn && !RATE_OFF && (pipelineName.contains("real_rate") || pipelineName.contains("real/sky_") || pipelineName.endsWith("real/sky"))) return 2;
+        // 沒開光影時 Sodium 的地形、原版把天空貼上主畫面那一次：照原版的附件（VanillaRate；沒掛附件的 pass = 1x1）
+        if (attachOn && !RATE_OFF && VanillaRate.enabled()
+                && (pipelineName.startsWith("sodium:pipeline/terrain") || pipelineName.equals("minecraft:pipeline/blit_sky"))) return 2;
         return 0;
     }
 
@@ -98,6 +101,7 @@ public final class RealVrs {
         List<RenderPassDescriptor.Attachment<Optional<Vector4fc>>> colors = d.colorAttachments();
         if (colors.isEmpty() || colors.get(0) == null) return 0L;
         GpuTextureView v = Real.rateFor(colors.get(0).textureView());
+        if (v == null) v = VanillaRate.rateFor(colors.get(0).textureView());
         return v instanceof VulkanGpuTextureView vk ? vk.vkImageView() : 0L;
     }
 

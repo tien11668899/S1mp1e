@@ -17,9 +17,11 @@ import net.minecraft.client.gui.GuiGraphicsExtractor;
  *   <li>Finger down: the white knob turns into the clear glass lens (37 x 24 -> 58 x 38.33) on the lift spring
  *       kicked with 18 / s, so it balloons to about 60.6 x 40.1 and settles; the white fades as 1 - lift.</li>
  *   <li>Finger up: the value flips and the knob travels on a critically damped 0.3 s spring; the track colour follows
- *       on its own, slower spring (0.68 s to on, 0.4 s to off), and never changes during a drag. The lens returns to
- *       the knob on the 0.70 / 0.485 spring at the finger up, but no sooner than 0.18 s after it went down.</li>
- *   <li>Drag: the knob follows the pointer 1:1 as the lens; on release it settles to the nearer side.</li>
+ *       on its own, slower spring (0.68 s to on, 0.4 s to off). The lens returns to the knob on the 0.70 / 0.485
+ *       spring at the finger up, but no sooner than 0.18 s after it went down.</li>
+ *   <li>Drag: the knob follows the pointer 1:1 as the lens, past an end on UIScrollView's rubber band (12 pt); the
+ *       track colour turns once the pointer is 4.5 pt past the far end (not at the middle) on its springs (iOS labs rL9,
+ *       rN3; the well is a gradient strip slid on them); any release flips the value, wherever the pointer is (rN4).</li>
  *   <li>The lens stretches along x with the knob's signed speed through a soft 0.2 / 0.5 spring (a few per cent).</li>
  * </ul>
  * The tap / drag decision is made in pointer pixels ({@link #DRAG_SLOP_PX}), never as a fraction of the tiny throw, so a
@@ -37,7 +39,8 @@ public final class ToggleWidget extends Widget {
     private final Motion.Spring travel;             // knob: 0 = off .. 1 = on
     private final Motion.Spring well;               // track colour: 0 = off .. 1 = on
     private final Motion.Spring lift = new Motion.Spring(Ios.LENS_LIFT, 0F);       // 0 = white knob .. 1 = glass lens
-    private final Motion.Spring jelly = new Motion.Spring(IosSpec.LENS_JELLY, 0F);  // lens x-stretch - 1
+    private final Motion.Spring jelly = new Motion.Spring(IosSpec.SLIDER_JELLY, 0F);  // lens x-stretch - 1
+    private float velSlow;        // the knob's speed low-passed (the lens follows the speed's change: every UIKit lens, rL5)
     private final Motion.Clock clock = new Motion.Clock();
     private float pressAge, unliftIn = -1f;     // motion time since the press; countdown to the unlift (-1 = none)
     private boolean dragging, dragged;
@@ -94,9 +97,14 @@ public final class ToggleWidget extends Widget {
         well.settle(0.001f);
 
         float kpt = k();
-        float tp = Motion.clamp01(travel.x), cx = travelX0() + span() * tp;
+        // past an end only while dragged (the rubber band); the springs never overshoot
+        float tp = Math.max(-0.6f, Math.min(1.6f, travel.x)), cx = travelX0() + span() * tp;
         // the knob's own speed (from its travel, so a layout move of the whole switch is no speed)
-        if (!Float.isNaN(lastKnobPx) && dt > 0f) jelly.retarget(IosSpec.LENS_JELLY_GAIN * (tp - lastKnobPx) * span() / dt / kpt);
+        if (!Float.isNaN(lastKnobPx) && dt > 0f) {
+            float v = (tp - lastKnobPx) * span() / dt / kpt;   // pt / s
+            velSlow += (v - velSlow) * (1f - (float) Math.exp(-dt / IosSpec.SLIDER_JELLY_TAU));
+            jelly.retarget(IosSpec.SLIDER_JELLY_GAIN * (v - velSlow));
+        }
         lastKnobPx = tp;
         jelly.update(dt);
         jelly.settle(0.0002f);
@@ -111,11 +119,13 @@ public final class ToggleWidget extends Widget {
         float p = Math.max(-0.2f, lift.x);
         float hw = kpt * IosSpec.SWITCH_KNOB_W / 2f * (1f + (IosSpec.SWITCH_LENS_W / IosSpec.SWITCH_KNOB_W - 1f) * p);
         float hh = kpt * IosSpec.SWITCH_KNOB_H / 2f * (1f + (IosSpec.SWITCH_LENS_H / IosSpec.SWITCH_KNOB_H - 1f) * p);
-        float sx = 1f + Math.max(-0.05f, Math.min(0.05f, jelly.x));
+        float js = Math.max(-0.3f, Math.min(0.3f, jelly.x)), sx = 1f + js;
+        float lx = cx - IosSpec.SLIDER_JELLY_SHIFT * 2f * hw * js;   // the trailing side stretches
         hw *= sx;
         hh /= sx;
         int band = HudGlass.lerpArgb(((int) (255f * OFF_ALPHA) << 24) | OFF_TRACK, 0xFF000000 | ON_TRACK, on);   // the track the lens sees
-        GlassWidgets.knobLens(g, cx, cy, hw, hh, Motion.clamp01(p), 1f, 1f, 1f, x0, x1, r, Float.NaN, band, band, alpha);
+        // the iOS control lens; it refracts the well drawn above (GlassWidgets.iosLens)
+        GlassWidgets.iosLens(g, lx, cy, hw, hh, Math.max(0f, p), alpha);
     }
 
     @Override public boolean mouseClickedPrecise(double mx, double my, int btn) {
@@ -151,15 +161,24 @@ public final class ToggleWidget extends Widget {
             }
             lastDragNano = net.minecraft.util.Util.getNanos();
         }
-        float pos = Motion.clamp01((float) ((mx - grabDX - travelX0()) / span()));
+        float raw = (float) ((mx - grabDX - travelX0()) / span());
+        float pos = Motion.clamp01(raw);
+        // the track's colour turns once the finger is 4.5 pt past the far end (iOS labs rL9, rN2, rN3), not at the middle
+        float flip = IosSpec.px(IosSpec.SWITCH_WELL_FLIP_PAST) / span();
+        if (raw >= 1f + flip && well.target < 0.5f) wellTo(1f);
+        else if (raw <= -flip && well.target > 0.5f) wellTo(0f);
         long now = net.minecraft.util.Util.getNanos();
         float edt = lastDragNano == 0L ? 1f / 60f
                 : Math.max(1f / 240f, Math.min(0.05f, (now - lastDragNano) / 1.0e9f));
         lastDragNano = now;
         dragVel += ((pos - lastDragPos) / edt - dragVel) * Motion.ema(edt, 0.04f);   // throws per second
         lastDragPos = pos;
-        travel.x = pos;                                  // 1:1 with the pointer, like the slider thumb
-        travel.target = pos;
+        // past an end the knob follows UIScrollView's rubber band (1 - 1 / (x * 0.55 / d + 1)) * d, in pt
+        float pastPt = (raw - pos) * span() / k(), d = IosSpec.SWITCH_RUBBER;
+        float over = Math.signum(pastPt) * (1f - 1f / (Math.abs(pastPt) * 0.55f / d + 1f)) * d;
+        float shown = pos + over * k() / span();
+        travel.x = shown;                                // 1:1 with the pointer, like the slider thumb
+        travel.target = shown;
         travel.v = 0f;
     }
 
@@ -168,21 +187,18 @@ public final class ToggleWidget extends Widget {
         dragging = false;
         long now = net.minecraft.util.Util.getNanos();
         unliftIn = Math.max(0f, IosSpec.SWITCH_MIN_LIFT - pressAge);   // no sooner than 0.18 s after the press
-        boolean onWidget = lastMx >= x0 - CANCEL_SLOP_PX && lastMx <= x1 + CANCEL_SLOP_PX
-                && lastMy >= y0 - CANCEL_SLOP_PX && lastMy <= y1 + CANCEL_SLOP_PX;
-        if (!dragged) {
-            if (onWidget) {                              // plain tap: flip
-                boolean nv = !bind.get();
-                setValue(nv);
-                travel.ios(Ios.SWITCH_TRAVEL).retarget(nv ? 1f : 0f);
-                wellTo(nv ? 1f : 0f);
-            }
-            return;                                      // released away from the switch: cancelled
+        // a UISwitch has no "outside" (rN4: let go 160 / 220 / 300 / 450 pt below it, 250 pt to its right, 120 pt above —
+        // every one flipped): any release flips the value
+        if (!dragged) {                                  // plain tap: flip
+            boolean nv = !bind.get();
+            setValue(nv);
+            travel.ios(Ios.SWITCH_TRAVEL).retarget(nv ? 1f : 0f);
+            wellTo(nv ? 1f : 0f);
+            return;
         }
-        boolean nv = travel.x >= 0.5f;
-        // A click with a little drift crosses the slop but not the halfway point, so it would commit back to the
-        // side it started on and do nothing. If the pointer never really left the press point, treat it as a tap.
-        if (nv == bind.get() && maxDragPx < knobHalfW() && onWidget) nv = !nv;
+        // iOS's release rule (rN1–rN4, every case read): let go, the value flips wherever the knob was dragged (to 30 %, to
+        // the far end and back, a 5 pt nudge) and wherever the pointer is
+        boolean nv = !bind.get();
         float goal = nv ? 1f : 0f;
         travel.ios(Ios.SWITCH_TRAVEL_DRAG);
         travel.target = goal;
@@ -191,9 +207,15 @@ public final class ToggleWidget extends Widget {
         travel.v = travel.x == goal ? 0f : v;
         travel.settleMonotonic();                        // never swing back past the side it committed to
         setValue(nv);
-        wellTo(goal);                                    // the colour changes only now, at the commit
+        wellTo(goal);                                    // the colour ends on the committed side
         dragged = false;
     }
 
     @Override public boolean captures() { return dragging; }
+
+    /** DevShot: the knob centre now, its travel, the well's colour (0 off .. 1 on) and the value. */
+    public float knobXForTest() { return travelX0() + span() * Math.max(-0.6f, Math.min(1.6f, travel.x)); }
+    public float spanForTest() { return span(); }
+    public float wellForTest() { return well.x; }
+    public boolean valueForTest() { return bind.get(); }
 }

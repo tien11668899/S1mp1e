@@ -4,13 +4,13 @@
 // backdrop (IosBlur: 1/4 scale + Gaussian of the recipe's blurRadius); here the recipe's colour work is applied:
 // colorSaturate, colorBrightness, then the 4-value luminance curve (cubic Bezier over luminance, mixed by its amount),
 // or the colour matrix / tint of the glass and preview recipes.
-const int IOS_N = 19;
+const int IOS_N = 24;
 const float IOS_SAT[IOS_N] = float[](1.0,
-    1.1, 1.1, 1.35, 1.35, 1.5, 1.5, 1.5, 1.5, 2.0, 1.1, 2.4, 1.4, 1.1, 1.6, 1.6, 1.8, 1.0, 1.0);
+    1.1, 1.1, 1.35, 1.35, 1.5, 1.5, 1.5, 1.5, 2.0, 1.1, 2.4, 1.4, 1.1, 1.6, 1.6, 1.8, 1.0, 1.0, 1.0, 1.0, 1.0, 1.0, 1.0);
 const float IOS_BRIGHT[IOS_N] = float[](0.0,
-    0.0, 0.12, 0.0, 0.12, 0.0, 0.1, 0.0, 0.045, -0.1, 0.1, 0.0, -0.03, 0.0, 0.0, 0.0, 0.08, 0.0, 0.0);
+    0.0, 0.12, 0.0, 0.12, 0.0, 0.1, 0.0, 0.045, -0.1, 0.1, 0.0, -0.03, 0.0, 0.0, 0.0, 0.08, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0);
 const float IOS_LUMAMT[IOS_N] = float[](0.0,
-    0.5, 0.5, 0.6, 0.6, 0.75, 0.75, 0.88, 0.88, 0.75, 0.75, 0.6, 0.4, 0.5, 0.4, 0.5, 0.5, 0.0, 0.0);
+    0.5, 0.5, 0.6, 0.6, 0.75, 0.75, 0.88, 0.88, 0.75, 0.75, 0.6, 0.4, 0.5, 0.4, 0.5, 0.5, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0);
 const vec4 IOS_LUM[IOS_N] = vec4[](vec4(0.0),
     vec4(0.24, 0.24, 0.30, 0.39),     //  1 ultraThin dark
     vec4(0.45, 0.55, 0.65, 0.68),     //  2 ultraThin light
@@ -29,7 +29,12 @@ const vec4 IOS_LUM[IOS_N] = vec4[](vec4(0.0),
     vec4(0.29, -0.2, 0.375, 0.65),    // 15 dock dark
     vec4(0.30, 0.50, 1.0, 0.77),      // 16 dock light
     vec4(0.0),                        // 17 content glass / selected (matrix)
-    vec4(0.0));                       // 18 preview background (tint)
+    vec4(0.0),                        // 18 preview background (tint)
+    vec4(0.0),                        // 19 tab bar selection (ios_glass.glsl igTabSelection)
+    vec4(0.0),                        // 20 glass group member (GlassGroups.java, glass_capsule.fsh)
+    vec4(0.0),                        // 21 slider lens (ios_glass.glsl igSliderLens)
+    vec4(0.0),                        // 22 tab bar lens (ios_glass.glsl igTabLens)
+    vec4(0.0));                       // 23 clear glass (ios_glass.glsl igClear)
 
 int iosMaterialId(float a) {
     float r = a * 255.0;
@@ -51,7 +56,12 @@ const float IOS_FROST[IOS_N] = float[](0.0,
     2.2,             // 14 Control Center modules (25)
     2.7, 2.7,        // 15-16 dock (30)
     0.53,            // 17 selected: the resting liquid lens, 6 pt
-    1.0);            // 18 preview (11.2)
+    1.0,             // 18 preview (11.2)
+    0.0,             // 19 tab bar selection (drawn by ios_glass.glsl)
+    0.0,             // 20 glass group member (drawn by ios_glass.glsl)
+    0.0,             // 21 slider lens (drawn by ios_glass.glsl)
+    0.0,             // 22 tab bar lens (drawn by ios_glass.glsl)
+    0.0);            // 23 clear glass (drawn by ios_glass.glsl)
 
 vec3 iosMaterial(int id, vec3 c) {
     return c;   // no colour processing: the glass shows the background's own colours

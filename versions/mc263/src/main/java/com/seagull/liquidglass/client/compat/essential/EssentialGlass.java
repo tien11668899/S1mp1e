@@ -45,7 +45,7 @@ public final class EssentialGlass {
 
    private static final int PANEL = 0, BUTTON = 1, TINTED = 2, SELECTED = 3, CARD = 4, WINDOW = 5, LINE = 6, SWITCH = 7;
    /** The S1mp1e iOS switch colours (same as the config screen / RSO switch). */
-   private static final int OFF_TRACK = 0x78788A, ON_TRACK = 0x34C759;
+   private static final int OFF_TRACK = 0xEBEBF5, ON_TRACK = 0x30D158;
 
    private static final class Entry {
       int kind, tint;
@@ -461,12 +461,12 @@ public final class EssentialGlass {
       float h = Math.min(by1 - by0, (bx1 - bx0) / 2.17F), w = h * 2.17F;
       float cy = (by0 + by1) / 2F, x1 = bx1, x0 = x1 - w, y0 = cy - h / 2F, y1 = cy + h / 2F, r = h / 2F;
       int a = Math.round(alpha * 255F);
-      GlassWidgets.fillRound(g, x0, y0, x1, y1, ((int) (a * 0.55F) << 24) | OFF_TRACK, r);
+      GlassWidgets.fillRound(g, x0, y0, x1, y1, ((int) (a * 0.298F) << 24) | OFF_TRACK, r);
       if (pos > 0.003F) GlassWidgets.fillRound(g, x0, y0, x1, y1, ((int) (a * pos) << 24) | ON_TRACK, r);
       float pad = h / 6F, khh = 0.85F * h / 2F, khw = khh * 1.55F;
       float tx0 = x0 + pad + khw, tx1 = x1 - pad - khw;
       float kx = tx0 + (tx1 - tx0) * pos;
-      int band = HudGlass.lerpArgb(0x8C000000 | OFF_TRACK, 0xFF000000 | ON_TRACK, pos);
+      int band = HudGlass.lerpArgb(0x4C000000 | OFF_TRACK, 0xFF000000 | ON_TRACK, pos);
       GlassWidgets.knobLens(g, kx, cy, khw, khh, morph, Ios.SWITCH_KNOB_PEAK, Ios.SWITCH_KNOB_PEAK, 0.90F, x0, x1, r, Float.NaN, band, band, alpha);
    }
 
@@ -789,10 +789,10 @@ public final class EssentialGlass {
    private static int tintOf(int rgb) {
       switch (rgb) {
          case 0x274673, 0x2F5FA4, 0x223F69, 0x2A5695, 0x3671C7, 0x5490E8: return 0x2F7BFF;          // blue
-         case 0x642626, 0x9F4444, 0x461F1F, 0x8B3636: return 0xFF453A;                              // red
+         case 0x642626, 0x9F4444, 0x461F1F, 0x8B3636: return 0xFF4245;                              // red
          case 0x1D4728, 0x327B44, 0x276136, 0x3E9252: return 0x30D158;                              // green
-         case 0x734317, 0xA36226, 0x583E14, 0x74521D, 0x8F621F, 0xBA8537: return 0xFF9F0A;          // yellow
-         case 0x473999, 0x5947BF, 0x292063, 0x352A7A, 0x6F5CE5: return 0xBF5AF2;                    // purple
+         case 0x734317, 0xA36226, 0x583E14, 0x74521D, 0x8F621F, 0xBA8537: return 0xFF9230;          // yellow
+         case 0x473999, 0x5947BF, 0x292063, 0x352A7A, 0x6F5CE5: return 0xDB34F2;                    // purple
          default: return 0;
       }
    }

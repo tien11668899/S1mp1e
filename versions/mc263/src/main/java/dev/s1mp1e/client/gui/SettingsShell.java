@@ -138,7 +138,7 @@ public final class SettingsShell {
     private static final int M = 16, TOP = 19, GAP = 8, ROW_H = 18, BTN_H = 20, BTN_W = 65, SIDE_PAD = 4;
     private static final int KEY_ROW_H = 22, HEADING_H = 14;
     private static final float R = GlassCorners.HOTBAR_RADIUS + 2.0F;
-    private static final int OFF_TRACK = 0x78788A, ON_TRACK = 0x34C759, BLUE = 0x0A84FF;
+    private static final int OFF_TRACK = 0xEBEBF5, ON_TRACK = 0x30D158, BLUE = 0x0091FF;
     private static final int TEXT = 0xFFFFFF, TEXT_DIM = 0xAEAEB2, TEXT_OFF = 0x8E8E93;
 
     private static final int MODE_MAIN = 0, MODE_ROWS = 1, MODE_LIST = 2;
@@ -925,13 +925,13 @@ public final class SettingsShell {
         float h = 12.0F, w = 26.0F;
         float x1 = right, x0 = x1 - w, y0 = cy - h / 2.0F, y1 = cy + h / 2.0F, r = h / 2.0F;
         float pos = Motion.clamp01(s.travel.x), morph = Motion.clamp01(s.lift.x);
-        GlassWidgets.fillRound(g, x0, y0, x1, y1, ((int) (a * 0.55F) << 24) | OFF_TRACK, r);
+        GlassWidgets.fillRound(g, x0, y0, x1, y1, ((int) (a * 0.298F) << 24) | OFF_TRACK, r);
         if (pos > 0.003F) GlassWidgets.fillRound(g, x0, y0, x1, y1, ((int) (a * pos) << 24) | ON_TRACK, r);
         float khh = 0.85F * h / 2.0F, khw = khh * 1.55F;
         float tx0 = x0 + 2.0F + khw, tx1 = x1 - 2.0F - khw;
-        int band = HudGlass.lerpArgb(0x8C000000 | OFF_TRACK, 0xFF000000 | ON_TRACK, pos);
-        GlassWidgets.knobLens(g, tx0 + (tx1 - tx0) * pos, cy, khw, khh, morph, Ios.SWITCH_KNOB_PEAK, Ios.SWITCH_KNOB_PEAK, 0.90F, x0, x1, r,
-                Float.NaN, band, band, alpha);
+        int band = HudGlass.lerpArgb(0x4C000000 | OFF_TRACK, 0xFF000000 | ON_TRACK, pos);
+        float kg = 1.0F + (Ios.SWITCH_KNOB_PEAK - 1.0F) * morph;   // the iOS control lens (GlassWidgets.iosLens)
+        GlassWidgets.iosLens(g, tx0 + (tx1 - tx0) * pos, cy, khw * kg, khh * kg, morph, alpha);
     }
 
     /**

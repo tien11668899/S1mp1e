@@ -72,7 +72,7 @@ public final class SliderWidget extends Widget {
     private static final float THUMB_HW = IosSpec.px(IosSpec.SLIDER_KNOB_W) / 2f, THUMB_HH = IosSpec.px(IosSpec.SLIDER_KNOB_H) / 2f;
     private static final float TRACK_H = IosSpec.px(IosSpec.SLIDER_TRACK_H);
     private static final float LENS_KW = IosSpec.SLIDER_LENS_W / IosSpec.SLIDER_KNOB_W, LENS_KH = IosSpec.SLIDER_LENS_H / IosSpec.SLIDER_KNOB_H;
-    private static final float VEL_SLOW_TAU = 0.2f;
+    private static final float VEL_SLOW_TAU = IosSpec.SLIDER_JELLY_TAU;
     private final Model m;
     private float reserved = -1f;   // the widest value text (measured once)
     private boolean dragging, editing;
@@ -86,7 +86,8 @@ public final class SliderWidget extends Widget {
     private final Motion.Clock clock = new Motion.Clock();
     private final Motion.Spring lift = new Motion.Spring(Ios.LENS_LIFT, 0F);   // 0 = white pill, 1 = glass lens
     private final Motion.Spring glide = new Motion.Spring(Ios.QUICK, 0F);      // drawn ratio minus base, decays to 0
-    private final Motion.Spring jelly = new Motion.Spring(IosSpec.LENS_JELLY, 0F);
+    private final Motion.Spring jelly = new Motion.Spring(IosSpec.SLIDER_JELLY, 0F);
+    private long pressNs;         // when the knob was pressed (its lens stays up at least SWITCH_MIN_LIFT)
     private float lastBase = Float.NaN, drawnT = Float.NaN, lastThumbPx = Float.NaN, velSlow;
     private String buffer = "";
     private long editStart;
@@ -118,6 +119,14 @@ public final class SliderWidget extends Widget {
     /** Track ends. The right end reserves the widest value plus a gap and never depends on what is being typed, so the
      *  track (and a press mapped onto it) is the same in and out of type-in. */
     private float trackX0() { return x0; }
+    /** How far the track's ends stand from rest this frame (GUI px): pulled past an end they move, and the items at
+     *  them with them — UISlider's minimum / maximum value images follow its ends exactly (iOS lab rL9). The row's label
+     *  is this slider's minimum-end item ({@link #minEndShift}); its value text the maximum end's. */
+    private float minShift, maxShift;
+    public float minEndShift() { return minShift; }
+    /** DevShot: the knob's centre x at rest, and the far end's shift now. */
+    public float knobXForTest() { return c0() + cw() * normalised(); }
+    public float maxEndShiftForTest() { return maxShift; }
     private float trackX1() { return Math.max(x0 + 4f * THUMB_HW, x1 - reservedW() - 20f); }   // room for the lens pulled past the end
     /** The thumb centre's travel: half a knob inside each track end. */
     private float c0() { return trackX0() + THUMB_HW; }
@@ -167,7 +176,7 @@ public final class SliderWidget extends Widget {
         if (!Float.isNaN(lastThumbPx) && dt > 0f) {
             float v = (t - lastThumbPx) * cw / dt / IosSpec.U;                   // pt / s, signed (a layout move is no speed)
             velSlow += (v - velSlow) * (1f - (float) Math.exp(-dt / VEL_SLOW_TAU));
-            jelly.retarget(IosSpec.LENS_JELLY_GAIN * (v - velSlow));
+            jelly.retarget(IosSpec.SLIDER_JELLY_GAIN * (v - velSlow));
         }
         lastThumbPx = t;
         jelly.update(dt);
@@ -179,6 +188,8 @@ public final class SliderWidget extends Widget {
         float tX0 = trackX0(), tX1 = trackX1();
         if (over > 0f) { tX0 += nearPx; tX1 += nearPx + stretchPx; }
         else if (over < 0f) { tX0 -= nearPx + stretchPx; tX1 -= nearPx; }
+        minShift = tX0 - trackX0();
+        maxShift = tX1 - trackX1();
         float th = Math.max(TRACK_H * 0.4f, TRACK_H - IosSpec.SLIDER_THIN * stretchPx);
         float ty0 = cy - th / 2f, ty1 = cy + th / 2f;
         GlassWidgets.fillRound(g, tX0, ty0, tX1, ty1, ((int) (a * 0.10f) << 24) | 0xFFFFFF, th / 2f);
@@ -196,20 +207,22 @@ public final class SliderWidget extends Widget {
 
         // ---- knob -> lens (its size follows the lift through the overshoot) ----
         float p = Math.max(-0.2f, lift.x);
-        float sx = 1f + Math.max(-0.05f, Math.min(0.05f, jelly.x));
-        float hw = THUMB_HW * (1f + (LENS_KW - 1f) * p) * sx, hh = THUMB_HH * (1f + (LENS_KH - 1f) * p) / sx;
-        GlassWidgets.knobLens(g, fx, cy, hw, hh, Motion.clamp01(p), 1f, 1f, Motion.LENS_CORNER, tX0, tX1, th / 2f,
-                Math.min(tX1, Math.max(tX0, fillEnd)), 0xFF0091FF, 0x1AFFFFFF, alpha);
+        float s = Math.max(-0.3f, Math.min(0.3f, jelly.x)), sx = 1f + s;
+        float bw = THUMB_HW * (1f + (LENS_KW - 1f) * p);
+        float hw = bw * sx, hh = THUMB_HH * (1f + (LENS_KH - 1f) * p) / sx;
+        float lx = fx - IosSpec.SLIDER_JELLY_SHIFT * 2f * bw * s;   // the trailing side stretches
+        // the iOS slider lens: it refracts the track and fill drawn above (GlassWidgets.sliderLens)
+        GlassWidgets.sliderLens(g, lx, cy, hw, hh, Math.max(0f, p), alpha);
 
         // ---- the value: same colour and place while typing, a caret after it ----
         String v = shownStr();
-        float vx = x1 - GlassWidgets.strW(v), fh = GlassWidgets.fontH();
+        float vx = x1 - GlassWidgets.strW(v) + maxShift, fh = GlassWidgets.fontH();   // with the track's far end
         GlassFont.draw(g, v, vx, cy - fh / 2f, 0xC7C7CC, alpha, false);
         if (editing) {
             float ef = Motion.clamp01((now - editStart) / 1.0e6f / 150f);
-            float pulse = 0.30f + 0.70f * (0.5f + 0.5f * (float) Math.cos((now - editStart) / 1.0e9 * Math.PI * 2 / 1.0));
+            float pulse = com.seagull.liquidglass.client.animation.Ios.caretAlpha((now - editStart) / 1.0e9f);
             int cA = Math.round(a * pulse * ef);
-            float cx = x1 + 1f;
+            float cx = x1 + maxShift + 1f;
             GlassWidgets.fill(g, cx, cy - fh / 2f, cx + 1f, cy + fh / 2f, (cA << 24) | 0x0091FF);
         }
     }
@@ -241,7 +254,7 @@ public final class SliderWidget extends Widget {
             // while typing, the value can grow left over the track end: pressing your own digits is a value press
             float valueX0 = editing ? Math.min(tx1 + 2f, x1 - GlassWidgets.strW(buffer) - 4f) : tx1 + 2f;
             boolean inValue = mx >= valueX0 && mx <= x1 + 3f;
-            boolean onThumb = Math.abs(mx - fx) <= THUMB_HW + 3 && !(editing && inValue);
+            boolean onThumb = Math.abs(mx - fx) <= THUMB_HW + IosSpec.px(10f) && !(editing && inValue);
             boolean onValue = inValue && !onThumb;
             boolean onTrack = mx >= tx0 - 4 && mx <= tx1 + 6;
             if (!onThumb && !onValue && !onTrack) return false;
@@ -265,13 +278,13 @@ public final class SliderWidget extends Widget {
                 glide.v = 0f;
                 glide.retarget(0f);
                 lastBase = c;
-            } else {                                         // bare track: the thumb glides to the pointer
-                grabDX = 0;
-                rebase = true;
+            } else {                                         // bare track: nothing (UISlider takes a press on its knob only, rL5)
+                return true;
             }
             dragging = true;
             lifted = true;
             hangIn = -1f;
+            pressNs = net.minecraft.util.Util.getNanos();
             lift.ios(Ios.LENS_LIFT).retarget(1f);           // finger down: the knob becomes the lens at once
             lift.v = Math.max(lift.v, IosSpec.SWITCH_LIFT_KICK);
             apply(mx);
@@ -285,7 +298,9 @@ public final class SliderWidget extends Widget {
         if (!dragging) return;
         dragging = false;
         released = true;
-        hangIn = Ios.LENS_HANG_NS / 1.0e9f;   // iOS lensHangTime: the lens stays up a moment
+        // the lens drops 36 ms after the release (rL5), not sooner than 0.18 s after the press
+        float held = (net.minecraft.util.Util.getNanos() - pressNs) / 1.0e9f;
+        hangIn = Math.max(IosSpec.SLIDER_UNLIFT_DELAY, IosSpec.SWITCH_MIN_LIFT - held);
         m.commit();
     }
 

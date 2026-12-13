@@ -2,11 +2,12 @@ package com.seagull.liquidglass.client.mixin;
 
 import com.seagull.liquidglass.client.animation.Ios;
 import com.seagull.liquidglass.client.animation.Fade;
-import com.seagull.liquidglass.client.animation.IosSpring;
+import com.seagull.liquidglass.client.animation.TabBarLens;
 import com.seagull.liquidglass.client.animation.Spring;
 import com.seagull.liquidglass.client.render.GlassPainter;
 import com.seagull.liquidglass.client.render.GlassPipeline;
 import com.seagull.liquidglass.client.render.GlassRectRenderState;
+import com.seagull.liquidglass.client.render.IosMaterial;
 import com.seagull.liquidglass.client.render.PanelGhost;
 import net.minecraft.ChatFormatting;
 import net.minecraft.client.DeltaTracker;
@@ -40,8 +41,6 @@ public abstract class HudHotbarMixin {
    @Shadow
    @Final
    private Minecraft minecraft;
-   private static final int STRIP_FROSTED = -2130706433;
-   private static final int SEL_SHARP = -7937;
    private static final int SHADOW_PAD = 12;
    private static final float SCALE = 1.15F;
    private static final int DECO_LIFT = 7;
@@ -50,41 +49,18 @@ public abstract class HudHotbarMixin {
    private static final int F_SEL_OUTLINE = GlassPainter.argb(0.8F, 255, 255, 255);
    private static final int F_SEL_TOP = GlassPainter.argb(0.34F, 255, 255, 255);
    private static final int F_SEL_BOT = GlassPainter.argb(0.1F, 255, 255, 255);
-   // ---- the selection as iOS 26's tab-bar selection lens (numbers read from iOS 26.6.2's UIKitCore) ----
-   // _UIFloatingTabBar _animateSelection: while a finger is down 0.85 / 0.2 s, otherwise 0.9 / 0.4 s
-   private static final float SEL_TRACK_DAMP = 0.85F;
-   private static final float SEL_TRACK_RESP = 0.2F;
-   private static final float SEL_DAMP = 0.9F;
-   private static final float SEL_RESP = 0.4F;
-   // _UILiquidLensViewVariantSpec (small): liftSpring 0.625 / 0.27 s, unLiftSpring 0.7 / 0.5 s, lensHangTime 0.22 s
-   private static final float LIFT_DAMP = 0.625F;
-   private static final float LIFT_RESP = 0.27F;
-   private static final float UNLIFT_DAMP = 0.7F;
-   private static final float UNLIFT_RESP = 0.5F;
-   private static final long HANG_NS = 220_000_000L;
-   // _UIFlexInteractionSmallVariantSpec: associatedDimension 44 pt, liftScalePoints 16, movement scale 0.9 .. 1.1,
-   // scaleSpring 0.375 / 0.4 s (tracking 0.625 / 0.262 s); movementNormalizationFactor 10000 = (100 pt/s)^2
-   private static final float FLEX_LIFT_SCALE = 1.0F + 16.0F / 44.0F;
-   private static final float FLEX_MOVE = 0.1F;
-   private static final float FLEX_SPEED_PT = 100.0F;
-   private static final float PT_PER_PX = 44.0F / 18.0F;   // the 18 px selection stands for the 44 pt lens
-   private static final float SCALE_DAMP = 0.375F;
-   private static final float SCALE_RESP = 0.4F;
-   private static final float SCALE_TRACK_DAMP = 0.625F;
-   private static final float SCALE_TRACK_RESP = 0.262F;
-   /** Resting selection: sharp glass with a 12 % white lift (green 0xE0); the lifted lens clears to 3 % (0xF8). */
-   private static final int SEL_G_REST = 0xE0;
-   private static final int SEL_G_LIFTED = 0xF8;
-   private static IosSpring lg$pos = null;
-   private static IosSpring lg$lift = null;
-   private static IosSpring lg$scale = null;
-   private static IosSpring lg$stretch = null;
-   private static long lg$lastInputNanos = 0L;
+   // ---- the bar and its selection: iOS's clear glass (user 2026-12-11: the bar and the selection frame liquid and fully
+   // transparent, as the original hotbar is laid out), the selection moving as iOS 26's tab bar moves its own: a slot
+   // change is a tap on that slot (TabBarLens, the launcher's tabbar.rs, read from Clock's bar) ----
+   /** iOS pt per hotbar px: the hotbar is drawn 1.15x over GUI px, one GUI px is 14 / 9 pt (IosSpec.U) */
+   private static final float PT_PER_PX = SCALE / dev.s1mp1e.client.gui.ios.IosSpec.U;
+   /** the selection's resting size: the original 18 x 18 */
+   private static final float SEL_PX = 18.0F;
+   private static TabBarLens lg$lens = null;
    /** Test switch S1MP1E_HOTBAR_TRACE=1: the lens state, at most every 8 ms while it moves (DevShot hotbar mode). */
    private static final boolean lg$TRACE = "1".equals(System.getenv("S1MP1E_HOTBAR_TRACE"));
    private static long lg$traceT0 = 0L;
    private static long lg$traceLast = 0L;
-   private static long lg$lastNanos = 0L;
    private static int lg$lastSlot = -1;
    private static boolean lg$decoPushed = false;
    private static Spring lg$nameW = null;
@@ -241,84 +217,57 @@ public abstract class HudHotbarMixin {
             int stripY0 = bottom - 22;
             int stripX1 = center + 91;
             int slot = player.getInventory().getSelectedSlot();
-            float slotCenterX = (float)center - 80.0F + (float)slot * 20.0F;
-            long now = net.minecraft.util.Util.getNanos();
-            float dt = lg$lastNanos == 0L ? 0.016666668F : Math.min(0.1F, (float)(now - lg$lastNanos) * 1.0E-9F);
-            lg$lastNanos = now;
-            if (lg$pos == null) {
-               lg$pos = new IosSpring(slotCenterX, SEL_DAMP, SEL_RESP);
-               lg$lift = new IosSpring(0.0F, UNLIFT_DAMP, UNLIFT_RESP);
-               lg$scale = new IosSpring(1.0F, SCALE_DAMP, SCALE_RESP);
-               lg$stretch = new IosSpring(0.0F, SCALE_DAMP, SCALE_RESP);
+            // the tab bar model runs in pt from the hotbar's centre
+            float slotPt = (-80.0F + (float)slot * 20.0F) * PT_PER_PX;
+            if (lg$lens == null) {
+               lg$lens = new TabBarLens(slotPt);
                lg$lastSlot = slot;
             } else if (slot != lg$lastSlot) {
-               // a wheel notch or a number key is a touch on the tab bar: the lens lifts and follows like a finger
                lg$lastSlot = slot;
-               lg$lastInputNanos = now;
+               lg$lens.tap(slotPt);
             }
-
-            // "finger down" until lensHangTime after the last slot change, then the release springs take over
-            boolean tracking = lg$lastInputNanos != 0L && now - lg$lastInputNanos < HANG_NS;
-            lg$pos.behavior(tracking ? SEL_TRACK_DAMP : SEL_DAMP, tracking ? SEL_TRACK_RESP : SEL_RESP).setTarget(slotCenterX);
-            lg$lift.behavior(tracking ? LIFT_DAMP : UNLIFT_DAMP, tracking ? LIFT_RESP : UNLIFT_RESP).setTarget(tracking ? 1.0F : 0.0F);
-            lg$scale.behavior(tracking ? SCALE_TRACK_DAMP : SCALE_DAMP, tracking ? SCALE_TRACK_RESP : SCALE_RESP)
-               .setTarget(tracking ? FLEX_LIFT_SCALE : 1.0F);
-            lg$pos.update(dt);
-            lg$lift.update(dt);
-            lg$scale.update(dt);
-            // flex: the lens stretches along its motion (speed normalised to 100 pt/s, scale 0.9 .. 1.1), springing back
-            float speedPt = Math.abs(lg$pos.velocity()) * PT_PER_PX;
-            lg$stretch.behavior(tracking ? SCALE_TRACK_DAMP : SCALE_DAMP, tracking ? SCALE_TRACK_RESP : SCALE_RESP)
-               .setTarget(Math.min(1.0F, speedPt / FLEX_SPEED_PT));
-            lg$stretch.update(dt);
-
-            float lensX = lg$pos.value();
+            lg$lens.update();
+            float lift = lg$lens.lift();
+            float restPt = SEL_PX * PT_PER_PX;
+            float lensX = (float)center + lg$lens.centre() / PT_PER_PX;
             float lensY = (float)bottom - 11.0F;   // the selection spans bottom-20 .. bottom-2
-            float lift = Math.max(0.0F, Math.min(1.0F, lg$lift.value()));
-            float scale = Math.max(0.5F, lg$scale.value());
-            float stretch = Math.max(-1.0F, Math.min(1.5F, lg$stretch.value()));
-            float sx = scale * (1.0F + FLEX_MOVE * stretch);
-            float sy = scale * (1.0F - FLEX_MOVE * stretch);
+            float hw = lg$lens.width(restPt) / PT_PER_PX * 0.5F;
+            float hh = lg$lens.height(restPt) / PT_PER_PX * 0.5F;
             if (lg$TRACE) {
-               boolean moving = Math.abs(lg$pos.velocity()) > 0.01F || Math.abs(lg$pos.value() - slotCenterX) > 0.01F || lift > 0.001F
-                  || Math.abs(scale - 1.0F) > 0.001F || Math.abs(stretch) > 0.001F;
+               long now = net.minecraft.util.Util.getNanos();
                if (lg$traceT0 == 0L) {
                   lg$traceT0 = now;
                }
-               if (moving && now - lg$traceLast >= 8_000_000L) {
+               if (lg$lens.moving() && now - lg$traceLast >= 8_000_000L) {
                   lg$traceLast = now;
                   System.out.println(String.format(java.util.Locale.ROOT,
-                     "[S1mp1e][hotbar] t=%.1f slot=%d target=%.2f x=%.3f v=%.2f lift=%.4f scale=%.4f stretch=%.4f tracking=%b",
-                     (now - lg$traceT0) / 1.0E6, slot, slotCenterX - (float)center, lensX - (float)center, lg$pos.velocity(), lg$lift.value(),
-                     lg$scale.value(), lg$stretch.value(), tracking));
+                     "[S1mp1e][hotbar] t=%.1f slot=%d targetPt=%.2f xPt=%.3f lift=%.4f squishPt=%.4f w=%.3f h=%.3f",
+                     (now - lg$traceT0) / 1.0E6, slot, lg$lens.target(), lg$lens.rawX(), lift, lg$lens.squish(), 2.0F * hw, 2.0F * hh));
                }
             }
-            int selG = Math.round((float)SEL_G_REST + (float)(SEL_G_LIFTED - SEL_G_REST) * lift) & 0xFF;
-            int selColor = 0xFFFF00FF | selG << 8;
             boolean glass = GlassPipeline.ensureReady();
             if (glass && GlassPipeline.usable()) {
                GuiRenderState rs = ((GuiGraphicsExtractorAccessor)g).liquidglass$guiRenderState();
                Matrix3x2fc pose = g.pose();
-               TextureSetup ts = com.seagull.liquidglass.client.render.IosMaterial.CHROME_DARK.textureSetup();
-               rs.addGuiElement(new GlassRectRenderState(GlassPipeline.glass(), ts, pose, stripX0, stripY0, stripX1, bottom, 12, com.seagull.liquidglass.client.render.IosMaterial.CHROME_DARK.apply(-2130706433), null));
-               // the original 18 x 18 selection, moved and scaled by the lens springs (the shader sizes the shape
-               // from its on-screen pixels, so the corner keeps its proportion)
+               IosMaterial clear = IosMaterial.CLEAR;
+               TextureSetup ts = clear.textureSetup();
+               // the bar: clear glass
+               rs.addGuiElement(new GlassRectRenderState(GlassPipeline.glassGlobal(), ts, pose, stripX0, stripY0, stripX1, bottom, SHADOW_PAD, clear.color(), null));
+               // the selection: resting, clear glass of its own (fading out as the lens lifts, 1 - p); lifting, iOS's lens
+               // (its glass in four times faster, min(1, 4p)). The original 18 x 18 square moved and sized by the model
+               // (the shader takes the shape from its on-screen pixels, so the corner keeps its proportion)
                g.pose().pushMatrix();
                g.pose().translate(lensX, lensY);
-               g.pose().scale(sx, sy);
-               // resting: iOS's selected platter (platformSelected: blur 45 + the brightening matrix); lifting
-               // cross-fades it (whole-element opacity, blue) into the clear lens over the sharp backdrop
-               int restOp = Math.round(255.0F * (1.0F - lift)) & 0xFF;
-               int lensOp = Math.round(255.0F * lift) & 0xFF;
-               if (restOp > 2) {
-                  rs.addGuiElement(new GlassRectRenderState(GlassPipeline.glass(),
-                     com.seagull.liquidglass.client.render.IosMaterial.CONTENT_GLASS.textureSetup(), g.pose(), -9, -9, 9, 9, 12,
-                     com.seagull.liquidglass.client.render.IosMaterial.CONTENT_GLASS.color(0xFFFF00 | restOp), null));
+               g.pose().scale(hw / 9.0F, hh / 9.0F);
+               int restA = Math.round(255.0F * (1.0F - lift)) & 0xFF;
+               int lensA = Math.round(255.0F * Math.min(1.0F, 4.0F * lift)) & 0xFF;
+               if (restA > 1) {
+                  rs.addGuiElement(new GlassRectRenderState(GlassPipeline.glass(), ts, g.pose(), -9, -9, 9, 9, SHADOW_PAD, clear.color(0xFFFF00 | restA), null));
                }
-               if (lensOp > 2) {
-                  TextureSetup clear = TextureSetup.singleTexture(GlassPipeline.backdropView(), GlassPipeline.sampler());
-                  rs.addGuiElement(new GlassRectRenderState(GlassPipeline.glass(), clear, g.pose(), -9, -9, 9, 9, 12,
-                     (selColor & 0xFFFFFF00) | lensOp, null));
+               if (lensA > 1) {
+                  int lb = Math.round(255.0F * lift) & 0xFF;
+                  rs.addGuiElement(new GlassRectRenderState(GlassPipeline.glass(), ts, g.pose(), -9, -9, 9, 9, SHADOW_PAD,
+                     IosMaterial.TAB_LENS.color(0xFF0000 | lb << 8 | lensA), null));
                }
                g.pose().popMatrix();
             } else {
@@ -326,21 +275,21 @@ public abstract class HudHotbarMixin {
                GlassPainter.topSpecular(g, (float)stripX0, (float)stripY0, 182.0F, 22.0F, 11.0F, GlassPainter.argb(0.42F, 255, 255, 255));
                g.pose().pushMatrix();
                g.pose().translate(lensX, lensY);
-               g.pose().scale(sx, sy);
+               g.pose().scale(hw / 9.0F, hh / 9.0F);
                GlassPainter.capsuleOutlined(g, -9.0F, -9.0F, 18.0F, 22.0F, 11.0F, F_SEL_TOP, F_SEL_BOT, F_SEL_OUTLINE);
                g.pose().popMatrix();
             }
 
             int seed = 1;
-            float lensHalfW = 9.0F * sx;
+            float contentK = lg$lens.contentScale() - 1.0F;
 
             for (int i = 0; i < 9; i++) {
                int x = center - 90 + i * 20 + 2;
                int y = bottom - 16 - 3;
-               // the lifted lens magnifies what is under it (the liquid lens' lifted content), by the lens' own scale
+               // what the lifted lens covers is seen through it x1.16 (tabbar.rs: the selected content's copy grows with the lift)
                float slotCx = (float)center - 80.0F + (float)i * 20.0F;
-               float cover = Math.max(0.0F, Math.min(1.0F, 1.0F - Math.abs(slotCx - lensX) / (lensHalfW + 10.0F))) * lift;
-               float k = 1.0F + (scale - 1.0F) * cover;
+               float cover = Math.max(0.0F, Math.min(1.0F, 1.0F - Math.abs(slotCx - lensX) / (hw + 10.0F)));
+               float k = 1.0F + contentK * cover;
                if (Math.abs(k - 1.0F) > 0.002F) {
                   g.pose().pushMatrix();
                   g.pose().translate(slotCx, (float)y + 8.0F);
@@ -360,8 +309,8 @@ public abstract class HudHotbarMixin {
                int ox = leftArm ? center - 91 - 26 : center + 91 + 10;
                if (glass && GlassPipeline.usable()) {
                   GuiRenderState rs = ((GuiGraphicsExtractorAccessor)g).liquidglass$guiRenderState();
-                  TextureSetup ts = com.seagull.liquidglass.client.render.IosMaterial.CHROME_DARK.textureSetup();
-                  rs.addGuiElement(new GlassRectRenderState(GlassPipeline.glass(), ts, g.pose(), ox - 3, oy - 3, ox + 19, oy + 19, 12, com.seagull.liquidglass.client.render.IosMaterial.CHROME_DARK.apply(-2130706433), null));
+                  TextureSetup ts = IosMaterial.CLEAR.textureSetup();
+                  rs.addGuiElement(new GlassRectRenderState(GlassPipeline.glassGlobal(), ts, g.pose(), ox - 3, oy - 3, ox + 19, oy + 19, SHADOW_PAD, IosMaterial.CLEAR.color(), null));
                } else {
                   GlassPainter.capsuleOutlined(g, (float)(ox - 3), (float)(oy - 3), 22.0F, 22.0F, 6.0F, F_STRIP_TOP, F_STRIP_BOT, F_SEL_OUTLINE);
                }

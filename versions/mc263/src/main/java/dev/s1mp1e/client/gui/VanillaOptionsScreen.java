@@ -173,8 +173,8 @@ public final class VanillaOptionsScreen extends IosListScreen {
             KEY_PACKS = "options.resourcepack", KEY_TELEMETRY = "options.telemetry", KEY_CREDITS = "options.credits_and_attribution";
 
     /** 圖示方塊的顏色（launcher style.rs 的 TILE_*，系統色深色）。 */
-    private static final int TILE_BLUE = 0x0A84FF, TILE_GRAY = 0x8E8E93, TILE_GREEN = 0x30D158, TILE_ORANGE = 0xFF9F0A,
-            TILE_INDIGO = 0x5E5CE6, TILE_RED = 0xFF453A, TILE_TEAL = 0x40C8E0;
+    private static final int TILE_BLUE = 0x0091FF, TILE_GRAY = 0x8E8E93, TILE_GREEN = 0x30D158, TILE_ORANGE = 0xFF9230,
+            TILE_INDIGO = 0x6D7CFF, TILE_RED = 0xFF4245, TILE_TEAL = 0x00D2E0;
 
     /** 一個分類：原版選項畫面上的一顆按鈕（「按鍵綁定」沒有按鈕）。 */
     private static final class Cat {

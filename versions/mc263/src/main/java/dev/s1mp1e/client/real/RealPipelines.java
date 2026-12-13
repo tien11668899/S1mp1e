@@ -529,6 +529,58 @@ public final class RealPipelines {
         return c;
     }
 
+    // ---------------------------------------------------------------- 體素遠景
+
+    /** 體素遠景（real.vox.VoxFar）：磚的資料、這一幀要畫的磚（每個一個起點）、方塊貼圖集。 */
+    public static final BindGroupLayout VOX = BindGroupLayout.builder()
+            .withUniform("RealVoxPool", UniformType.TEXEL_BUFFER, GpuFormat.R32_UINT)
+            .withUniform("RealVoxList", UniformType.TEXEL_BUFFER, GpuFormat.R32_UINT)
+            .withUniform("u_BlockTex", UniformType.COMBINED_IMAGE_SAMPLER)
+            .build();
+    private static CompiledRenderPipeline voxPipe;
+    private static GpuFormat voxFormat;
+    private static int voxAbSet = -1;
+    private static boolean voxAb, voxVrs;
+
+    /**
+     * 體素遠景的管線（core/real/voxfar）：沒有頂點緩衝（頂點編號自己讀磚的盒子），只畫盒子朝外的面，深度測試與寫入（反轉深度；
+     * 片段寫回打到的那一格的深度，比盒子的面遠），輸出 HDR。效能 A/B 切換時重建。
+     */
+    public static CompiledRenderPipeline voxFar(GpuFormat format) {
+        boolean ab = Real.abShader();
+        int abSet = ab ? Real.abSet : 0;
+        boolean vrs = RealVrs.usable();
+        if (voxPipe != null && !voxPipe.isClosed() && voxFormat == format && voxAb == ab && voxAbSet == abSet && voxVrs == vrs) return voxPipe;
+        RenderPipeline.Builder b = RenderPipeline.builder()
+                .withLocation(Identifier.fromNamespaceAndPath("liquidglass", "pipeline/real/voxfar_" + format.name().toLowerCase(java.util.Locale.ROOT)
+                        + (vrs ? "_vrs" : "") + (ab ? "_ab" + abSet : "")))
+                .withBindGroupLayout(REAL)
+                .withBindGroupLayout(VOX)
+                .withVertexShader(Identifier.fromNamespaceAndPath("liquidglass", "core/real/voxfar"))
+                .withFragmentShader(Identifier.fromNamespaceAndPath("liquidglass", "core/real/voxfar"))
+                .withPushConstantSize(48)
+                .withColorTargetState(0, new ColorTargetState(Optional.empty(), format, ColorTargetState.WRITE_ALL))
+                .withDepthStencilState(new DepthStencilState(CompareOp.GREATER_THAN_OR_EQUAL, true))
+                .withPrimitiveTopology(PrimitiveTopology.TRIANGLES)
+                .withCull(true);
+        if (format == GpuFormat.RG11B10_FLOAT) b = b.withShaderDefine("SCENE_R11");
+        if (vrs) b = b.withShaderDefine("REAL_VRS");
+        if (atmoTex()) b = b.withShaderDefine("ATMO_TEX");
+        if (vulkan()) b = b.withShaderDefine("REAL_VK");
+        if (ab) {
+            b = b.withShaderDefine("AB");
+            for (String d : Real.abDefines()) if (!d.isEmpty()) b = b.withShaderDefine(d);
+        }
+        CompiledRenderPipeline c = RenderSystem.getCompiledPipeline(b.build());
+        if (c == null || c.isClosed()) throw new IllegalStateException("real/voxfar did not compile");
+        voxPipe = c;
+        voxFormat = format;
+        voxAb = ab;
+        voxAbSet = abSet;
+        voxVrs = vrs;
+        return c;
+    }
+
     // ---------------------------------------------------------------- Sodium 地形
 
     /**

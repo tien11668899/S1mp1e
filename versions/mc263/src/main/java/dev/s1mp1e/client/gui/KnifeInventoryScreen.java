@@ -44,7 +44,7 @@ import java.util.Map;
  */
 public final class KnifeInventoryScreen extends Screen {
 
-    private static final int BLUE = 0xFF0A84FF;
+    private static final int BLUE = 0xFF0091FF;
     /** CS2 wear tiers (Factory New ... Battle-Scarred), upper bounds. */
     private static final float[] TIER_MAX = {0.07f, 0.15f, 0.38f, 0.45f, 1.0f};
     private static final String[] TIER_ZH = {"全新出廠", "輕微磨損", "久經沙場", "嚴重磨損", "戰痕累累"};
@@ -420,7 +420,7 @@ public final class KnifeInventoryScreen extends Screen {
         if (grid.contains(selG)) {
             float rx = gridX0 + ringCol.value() * (tw + TILE_GAP), ry = gridY0 + ringRow.value() * (TILE_H + TILE_GAP) - gridScroll;
             GlassWidgets.fillRound(g, rx - 1.5f, ry - 1.5f, rx + tw + 1.5f, ry + TILE_H + 1.5f,
-                    GlassWidgets.scaleAlpha(0xB30A84FF, ga), TILE_H / 2f * 0.25f + 1.5f);
+                    GlassWidgets.scaleAlpha(0xB30091FF, ga), TILE_H / 2f * 0.25f + 1.5f);
         }
         for (int i = 0; i < grid.size(); i++) {
             String f = grid.get(i);

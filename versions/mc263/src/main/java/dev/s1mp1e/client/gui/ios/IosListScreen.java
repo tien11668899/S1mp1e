@@ -44,8 +44,8 @@ import static dev.s1mp1e.client.gui.ios.IosSpec.px;
  * <ul>
  *   <li>一欄置中，min(寬 − 48, 640) pt；Large Title 31 pt 在 TOP 28；捲過 30 pt 後頂端 40 pt 變暗、到 66 pt 淡掉，上面是
  *       17 pt 的小標題；</li>
- *   <li>inset grouped 的卡片：一列 50 pt（有第二行 62）、卡片圓角 26、#1C1C1E；29 pt 的彩色圖示方塊（圓角 7、白色 19 pt 符號）
- *       字從 52.67 開始，沒圖示從 16；分隔線 0.5 pt 從字的起點到右邊 16 pt 前；滑過是 systemGray5、按下 systemGray4（按下
+ *   <li>inset grouped 的卡片：一列 50 pt（有第二行 52）、卡片圓角 26、#1C1C1E；29 pt 的彩色圖示方塊（圓角 7、白色 19 pt 符號）
+ *       字從 52.67 開始，沒圖示從 16；分隔線 1 pt 從字的起點到右邊 16 pt 前；滑過是 systemGray5、按下 systemGray4（按下
  *       立刻、放開用 Settings 的反白彈簧淡掉）；</li>
  *   <li>右邊：箭頭、值、勾、iOS 開關／下拉選單／滑桿。</li>
  * </ul>
@@ -61,7 +61,7 @@ public abstract class IosListScreen extends Screen {
 
     // ---- 版面（pt，launcher style.rs list / pages.rs）
     private static final float TOP = 28f, BOTTOM_TABBED = dev.s1mp1e.client.title.TitleAccessory.BOTTOM_PT, BOTTOM_SHEET = 34f;
-    private static final float ROW = 50f, ROW_SUB = 62f, ROW_HEADER = 36f, RADIUS = 26f;
+    private static final float ROW = 50f, ROW_SUB = 52f, ROW_HEADER = 36f, RADIUS = 26f;
     private static final float TEXT_X = 16f, ICON_TEXT_X = 52.67f, ICON = 29f, ICON_X = 12f, ICON_R = 7f, ICON_GLYPH = 19f, PICTURE_R = 6.5f;
     /** 大綱的一層：圖示槽 + 間距（子項目的字對齊上一層有圖示的列的字）。 */
     private static final float INDENT = ICON_TEXT_X - TEXT_X;
@@ -246,6 +246,11 @@ public abstract class IosListScreen extends Screen {
         return tabbed();
     }
 
+    /** 從分頁打開時是第幾格（預設「選項」；「連機」那頁改寫）。 */
+    public int tabIndex() {
+        return TitleTabs.OPTIONS;
+    }
+
     protected boolean isClosingNow() {
         return closing;
     }
@@ -259,7 +264,7 @@ public abstract class IosListScreen extends Screen {
     // ============================================================================================ 開、重建
 
     @Override protected void init() {
-        tabBar = tabbed() ? addRenderableWidget(TitleTabs.bar(width, height, TitleTabs.OPTIONS)) : null;
+        tabBar = tabbed() ? addRenderableWidget(TitleTabs.bar(width, height, tabIndex())) : null;
         if (tabBar != null) dev.s1mp1e.client.title.TitleAccessory.attach(this, w -> addRenderableWidget(w));
         closeButton = null;
         if (!tabbed()) {
@@ -410,13 +415,15 @@ public abstract class IosListScreen extends Screen {
         float y = titleY + (37f + 12f) * u;
         visible.clear();
         boolean afterFooter = true;
+        // a header right after a footer is UITableView's 38 pt one (label +16), otherwise 48 pt (label +26) (rK1)
+        boolean prevFooter = false;
         for (Group gr : groups) {
             if (gr.rows.isEmpty()) {
                 gr.top = Float.NaN;
                 continue;
             }
             if (gr.header != null) {
-                y += HEADER_GAP * u;
+                y += (prevFooter ? HEADER_GAP - 10f : HEADER_GAP) * u;
                 gr.headerY = y + HEADER_TEXT_Y * u;
                 y += HEADER * u;
             } else {
@@ -433,9 +440,11 @@ public abstract class IosListScreen extends Screen {
             }
             String f = gr.footer == null ? null : gr.footer.get();
             afterFooter = f != null && !f.isBlank();
+            prevFooter = afterFooter;
             if (afterFooter) {
                 gr.footerLines = wrap(f, w - 32f * u, 12f);
-                gr.footerY = y + 7f * u;
+                // ShortFootnote 12 at +6, line 14.33 (rK1 table)
+                gr.footerY = y + 6f * u;
                 y += (FOOTER + 14.33f * Math.max(0, gr.footerLines.size() - 1)) * u;
             } else {
                 gr.footerLines = Collections.emptyList();
@@ -712,7 +721,8 @@ public abstract class IosListScreen extends Screen {
             right -= 18f * u;
         }
         if (n.check != null && n.check.getAsBoolean()) {
-            float ks = 18f * u, kx = right - 8f * u;
+            // checkmark accessory: its right edge 2 pt inside the trailing inset (rK1 table)
+            float ks = 18f * u, kx = right - 10.33f * u;
             SfIcons.drawGlyph(g, "s1.check", kx - ks / 2f, cy - ks / 2f, kx + ks / 2f, cy + ks / 2f, TitleWidgets.argb(IosSpec.TINT & 0xFFFFFF, la));
             right -= 26f * u;
         }
@@ -744,10 +754,11 @@ public abstract class IosListScreen extends Screen {
         int rgb = n.tint != 0 ? n.tint : 0xFFFFFF;
         float maxW = Math.max(10f * u, right - tx);
         if (n.subtitle != null) {
-            GlassFont.draw(g, fit(n.label, maxW), tx, n.y + 12f * u, rgb, la, false);
+            // UITableViewCell .subtitle (rK1): 52 pt, title +11, subtitle Subhead 12 +28
+            GlassFont.draw(g, fit(n.label, maxW), tx, n.y + 11f * u, rgb, la, false);
             String sub = n.subtitle.get();
             if (sub != null && !sub.isEmpty()) {
-                TabPage.text(g, GlassFont.Size.BODY, TabPage.fit(GlassFont.Size.BODY, sub, 12f, maxW), tx, n.y + 33f * u, 12f, n.subtitleRgb, n.subtitleA * la);
+                TabPage.text(g, GlassFont.Size.BODY, TabPage.fit(GlassFont.Size.BODY, sub, 12f, maxW), tx, n.y + 28f * u, 12f, n.subtitleRgb, n.subtitleA * la);
             }
         } else {
             GlassFont.draw(g, fit(n.label, maxW), tx, cy - GlassWidgets.fontH() / 2f, rgb, la, false);
@@ -781,7 +792,7 @@ public abstract class IosListScreen extends Screen {
     /** 0.5 pt（至少一個螢幕像素）、#545458 0.5 的分隔線，畫在 y 上面。 */
     private static void separator(GuiGraphicsExtractor g, float x0, float y, float x1, float a) {
         float onePx = 1f / (float) net.minecraft.client.Minecraft.getInstance().getWindow().getGuiScale();
-        float h = Math.max(0.5f * u(), onePx);
+        float h = Math.max(1f * u(), onePx);
         GlassWidgets.fillRound(g, x0, y - h, x1, y, TitleWidgets.argb(0x545458, 0.5f * a), 0f);
     }
 
@@ -881,7 +892,8 @@ public abstract class IosListScreen extends Screen {
 
     private void openMenu(PullDownWidget w) {
         float[] b = w.triggerBox();
-        menu = new PullDownMenu(w.itemLabels(), w.selectedIndex(), w::pick, b[0], b[1], b[2], b[3], w::paintLabel, width, height);
+        menu = new PullDownMenu(w.itemLabels(), w.selectedIndex(), w::pick, b[0], b[1], b[2], b[3], w::paintLabel, width, height)
+                .follow(w::triggerBox);
         menuOwner = w;
         w.hidden = true;
     }

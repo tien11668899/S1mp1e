@@ -95,6 +95,11 @@ public final class TitleAccessory extends AbstractWidget {
             return;
         }
         float d = scroll - lastScroll;
+        if (holdForTest != null) {   // DevShot: minimized / expanded whatever the scroll
+            bar.minimize(holdForTest);
+            lastScroll = scroll;
+            return;
+        }
         if (scroll <= 0.5f * u) bar.minimize(false);
         else if (d > 0.5f * u) bar.minimize(true);
         else if (d < -0.5f * u) bar.minimize(false);
@@ -217,15 +222,20 @@ public final class TitleAccessory extends AbstractWidget {
         g.pose().translate(-cx, -cy);
         GlassWidgets.beginLayer(g);
         try {
-            GlassWidgets.capsule(g, r[0], r[1], r[2], r[3], al, IosMaterial.CHROME_DARK, false);
+            // in the tab bar's glass group (smoothness 6): the bar merges into it where they meet
+            GlassWidgets.groupCapsule(g, r[0], r[1], r[2], r[3], al, IosMaterial.CHROME_DARK,
+                    com.seagull.liquidglass.client.render.GlassGroups.TAB_BAR, com.seagull.liquidglass.client.render.GlassGroups.SMOOTH_TAB_BAR, this);
             float press = clamp01(bodyPress.x);
             if (press > 0.002f) GlassWidgets.fillRound(g, r[0], r[1], r[2], r[3], argb(0xFFFFFF, al * 0.08f * press), (r[3] - r[1]) / 2f);
             content(g, mc, r, al);
         } finally {
             GlassWidgets.endLayer(g);
         }
-        glassButton(g, button(r, 1), "s1.updown", switchLift, al);
-        prominentCircle(g, button(r, 0), "s1.play", playLift, al);
+        float[] b1 = button(r, 1), b0 = button(r, 0);
+        switchLift.follow(mouseX - (b1[0] + b1[2]) / 2f, mouseY - (b1[1] + b1[3]) / 2f);
+        playLift.follow(mouseX - (b0[0] + b0[2]) / 2f, mouseY - (b0[1] + b0[3]) / 2f);
+        glassButton(g, b1, "s1.updown", switchLift, al);
+        prominentCircle(g, b0, "s1.play", playLift, al);
         g.pose().popMatrix();
     }
 
@@ -240,9 +250,11 @@ public final class TitleAccessory extends AbstractWidget {
         List<LevelSummary> all = Worlds.cached;
         String name = w != null ? w.getLevelName() : all != null && all.isEmpty() ? "建立新的世界" : "讀取中…";
         String meta = w != null ? Worlds.line(w) : all != null && all.isEmpty() ? "還沒有世界" : "";
-        TabPage.text(g, GlassFont.Size.BODY, TabPage.fit(GlassFont.Size.BODY, name, 14f, tmax), tx, r[1] + 8.5f * u + dy, 14f, 0xFFFFFF, ca);
+        float lk = com.seagull.liquidglass.client.render.GlassGroups.look(this);
+        TabPage.text(g, GlassFont.Size.BODY, TabPage.fit(GlassFont.Size.BODY, name, 14f, tmax), tx, r[1] + 8.5f * u + dy, 14f,
+                TitleWidgets.lookInk(0xFFFFFF, lk), ca);
         TabPage.text(g, GlassFont.Size.BODY, TabPage.fit(GlassFont.Size.BODY, meta, 12f, tmax), tx, r[1] + 26f * u + dy, 12f,
-                TitleWidgets.SECONDARY, TitleWidgets.SECONDARY_A * ca);
+                TitleWidgets.lookInk(TitleWidgets.SECONDARY, lk), TitleWidgets.SECONDARY_A * ca);
     }
 
     /** 世界的圖示（還沒有 = 灰底 + 地球符號），圓角 radius。 */
@@ -258,33 +270,42 @@ public final class TitleAccessory extends AbstractWidget {
                 x + size / 2f - gs / 2f, y + size / 2f - gs / 2f, x + size / 2f + gs / 2f, y + size / 2f + gs / 2f, argb(0xFFFFFF, a));
     }
 
-    /** 玻璃圓鈕（按下時變成浮起的透鏡、變大，和 LensButton 一樣），中間符號 17 pt。 */
+    /** 玻璃圓鈕（iOS 的玻璃按鈕按法：整顆連符號浮起、兩道光，不變透明），中間符號 17 pt。 */
     static void glassButton(GuiGraphicsExtractor g, float[] b, String glyph, TitleWidgets.Lift lift, float al) {
         float u = px(1f), w = b[2] - b[0], h = b[3] - b[1];
-        float q = TitleWidgets.clamp(lift.q.x, -0.2f, 1.3f), qc = clamp01(q);
-        float gw = w * Math.min(1f + 16f * u / w, 1.22f), gh = h * 1.2f;
-        float cw = w + (gw - w) * q, ch = h + (gh - h) * q, cx = (b[0] + b[2]) / 2f, cy = (b[1] + b[3]) / 2f;
+        float fs = TitleWidgets.flexScale(w, h, TitleWidgets.clamp(lift.q.x, -0.3f, 1.3f));
+        float cw = w * fs, ch = h * fs, cx = (b[0] + b[2]) / 2f, cy = (b[1] + b[3]) / 2f;
+        TitleWidgets.flexPush(g, lift, cx, cy, w, h, TitleWidgets.clamp(lift.q.x, -0.3f, 1.3f), fs);
         GlassWidgets.beginLayer(g);
         try {
-            if (qc < 0.999f) GlassWidgets.capsule(g, cx - cw / 2f, cy - ch / 2f, cx + cw / 2f, cy + ch / 2f, 1f, 0f, al * (1f - qc), true);
-            if (qc > 0.001f) GlassWidgets.lens(g, cx - cw / 2f, cy - ch / 2f, cx + cw / 2f, cy + ch / 2f, al * qc);
-            float s = 17f * u;
-            SfIcons.drawGlyph(g, glyph, cx - s / 2f, cy - s / 2f, cx + s / 2f, cy + s / 2f, argb(0xFFFFFF, al));
+            // through the glass table with a look of its own (UIKit flips it by the luma behind it, as the accessory)
+            GlassWidgets.groupCapsule(g, cx - cw / 2f, cy - ch / 2f, cx + cw / 2f, cy + ch / 2f, al,
+                    com.seagull.liquidglass.client.render.IosMaterial.TOOLBAR_BUTTON, 0, 0f, lift);
+            TitleWidgets.flexGlows(g, lift, cx - cw / 2f, cy - ch / 2f, cx + cw / 2f, cy + ch / 2f, al);
+            float s = 17f * u * fs;
+            SfIcons.drawGlyph(g, glyph, cx - s / 2f, cy - s / 2f, cx + s / 2f, cy + s / 2f,
+                    argb(TitleWidgets.lookInk(0xFFFFFF, com.seagull.liquidglass.client.render.GlassGroups.look(lift)), al));
         } finally {
             GlassWidgets.endLayer(g);
         }
+        g.pose().popMatrix();
     }
 
     /** 系統藍的玻璃圓鈕（.glassProminent），中間符號 15 pt。 */
     static void prominentCircle(GuiGraphicsExtractor g, float[] b, String glyph, TitleWidgets.Lift lift, float al) {
-        float u = px(1f), cx = (b[0] + b[2]) / 2f, cy = (b[1] + b[3]) / 2f, s = 15f * u;
+        float q = TitleWidgets.clamp(lift.q.x, -0.3f, 1.3f), fs = TitleWidgets.flexScale(b[2] - b[0], b[3] - b[1], q);
+        float u = px(1f), cx = (b[0] + b[2]) / 2f, cy = (b[1] + b[3]) / 2f, s = 15f * u * fs;
+        TitleWidgets.flexPush(g, lift, cx, cy, b[2] - b[0], b[3] - b[1], q, fs);
         GlassWidgets.beginLayer(g);
         try {
-            TitleWidgets.prominent(g, b[0], b[1], b[2], b[3], al, lift.q.x);
+            TitleWidgets.prominent(g, b[0], b[1], b[2], b[3], al, q);
+            float hw = (b[2] - b[0]) * fs / 2f, hh = (b[3] - b[1]) * fs / 2f;
+            TitleWidgets.flexGlows(g, lift, cx - hw, cy - hh, cx + hw, cy + hh, al);
             SfIcons.drawGlyph(g, glyph, cx - s / 2f + 1f * u, cy - s / 2f, cx + s / 2f + 1f * u, cy + s / 2f, argb(0xFFFFFF, al));
         } finally {
             GlassWidgets.endLayer(g);
         }
+        g.pose().popMatrix();
     }
 
     // ================================================================ 點
@@ -294,10 +315,12 @@ public final class TitleAccessory extends AbstractWidget {
         float[] r = rect();
         if (inside(button(r, 0), event.x(), event.y())) {
             pressedPart = 2;
-            playLift.press();
+            float[] b = button(r, 0);
+            playLift.press((float) event.x() - (b[0] + b[2]) / 2f, (float) event.y() - (b[1] + b[3]) / 2f);
         } else if (inside(button(r, 1), event.x(), event.y())) {
             pressedPart = 1;
-            switchLift.press();
+            float[] b = button(r, 1);
+            switchLift.press((float) event.x() - (b[0] + b[2]) / 2f, (float) event.y() - (b[1] + b[3]) / 2f);
         } else {
             pressedPart = 0;
             bodyPress.target = 1f;
@@ -445,6 +468,9 @@ public final class TitleAccessory extends AbstractWidget {
         boolean open, dragging, pressPlay;
         float drag;
         double downY;
+        /** the finger's speed down the screen while dragging (GUI px / s), from its last moves */
+        float dragV;
+        long dragNs;
         int pressRow = -1;
         final List<float[]> rowRects = new ArrayList<>();
         final List<LevelSummary> rowWorlds = new ArrayList<>();
@@ -525,12 +551,23 @@ public final class TitleAccessory extends AbstractWidget {
             String label = w != null ? "開始遊戲" : "建立新的世界";
             float bw = TitleWidgets.ProminentButton.widthFor(label), bh = 47f * u, by = bottom - bh;
             playRect = new float[] {tx, by, tx + bw, bottom};
-            float q = TitleWidgets.clamp(playLift.q.x, -0.2f, 1.3f);
+            float q = TitleWidgets.clamp(playLift.q.x, -0.3f, 1.3f), fs = TitleWidgets.flexScale(bw, bh, q);
+            float pcx0 = (playRect[0] + playRect[2]) / 2f, pcy0 = (playRect[1] + playRect[3]) / 2f;
+            playLift.follow(mx - pcx0, my - pcy0);
+            TitleWidgets.flexPush(g, playLift, pcx0, pcy0, bw, bh, q, fs);
             TitleWidgets.prominent(g, playRect[0], playRect[1], playRect[2], playRect[3], 1f, q);
+            float pcx = (playRect[0] + playRect[2]) / 2f, pcy = (by + bottom) / 2f;
+            TitleWidgets.flexGlows(g, playLift, pcx - bw * fs / 2f, pcy - bh * fs / 2f, pcx + bw * fs / 2f, pcy + bh * fs / 2f, 1f);
+            g.pose().pushMatrix();
+            g.pose().translate(pcx, pcy);
+            g.pose().scale(fs, fs);
+            g.pose().translate(-pcx, -pcy);
             float gs = 17f * u, gap = 6f * u, lw = TabPage.textW(GlassFont.Size.HEADER, label, TitleWidgets.TITLE3_PT);
             float lx = (playRect[0] + playRect[2]) / 2f - (gs + gap + lw) / 2f, lcy = (by + bottom) / 2f;
             SfIcons.drawGlyph(g, w != null ? "s1.play" : "s1.plus", lx, lcy - gs / 2f, lx + gs, lcy + gs / 2f, argb(0xFFFFFF, 1f));
             TitleWidgets.textCentered(g, GlassFont.Size.HEADER, label, lx + gs + gap + lw / 2f, lcy, TitleWidgets.TITLE3_PT, u, 0xFFFFFF, 1f);
+            g.pose().popMatrix();
+            g.pose().popMatrix();
             float metaY = by - 33f * u, nameY = metaY - 41f * u, capY = nameY - 17f * u;
             if (w != null) {
                 TabPage.text(g, GlassFont.Size.BODY, "繼續遊玩", tx, capY + dy, 12f, TitleWidgets.SECONDARY, TitleWidgets.SECONDARY_A * ca);
@@ -587,7 +624,7 @@ public final class TitleAccessory extends AbstractWidget {
             }
             if (inside(playRect, mx, my)) {
                 pressPlay = true;
-                playLift.press();
+                playLift.press((float) (mx - (playRect[0] + playRect[2]) / 2f), (float) (my - (playRect[1] + playRect[3]) / 2f));
                 return true;
             }
             for (int i = 0; i < rowRects.size(); i++) {
@@ -598,12 +635,25 @@ public final class TitleAccessory extends AbstractWidget {
             }
             dragging = true;
             downY = my;
+            dragV = 0f;
+            dragNs = System.nanoTime();
             return true;
         }
 
         boolean mouseDragged(double my) {
             if (!visible()) return false;
-            if (dragging) drag = (float) Math.max(0.0, my - downY);
+            if (dragging) {
+                float d = (float) Math.max(0.0, my - downY);
+                long now = System.nanoTime();
+                float dt = (now - dragNs) / 1e9f;
+                if (dt > 0.001f) {
+                    float v = (d - drag) / dt;
+                    float w = Math.min(1f, dt / 0.05f);   // ~50 ms of smoothing
+                    dragV += (v - dragV) * w;
+                }
+                dragNs = now;
+                drag = d;
+            }
             return true;
         }
 
@@ -631,10 +681,16 @@ public final class TitleAccessory extends AbstractWidget {
                 dragging = false;
                 float t = travel(), d = Math.max(0f, drag);
                 drag = 0f;
-                // 從拖到的地方接著用彈簧：拖得夠遠就關，不然回去
+                // iOS（UISheetPresentationController，rA8）：放開的位置加上手指速度推算的滑行（UIScrollView 一般減速 ≈ 0.5 s）
+                // 超過半張就關、帶著手指的速度走；不然從放開的地方用彈簧回去（臨界 0.345，從靜止）
+                long idle = System.nanoTime() - dragNs;
+                float v = idle > 80_000_000L ? 0f : dragV;
                 k.x = clamp01(k.x - d / Math.max(1f, t));
                 k.v = 0f;
-                if (d > 120f * px(1f) || d > t * 0.25f) close();
+                if (d + 0.5f * Math.max(0f, v) > t * 0.5f) {
+                    close();
+                    k.v = -Math.max(0f, v) / Math.max(1f, t);
+                }
             }
             return true;
         }
@@ -659,10 +715,40 @@ public final class TitleAccessory extends AbstractWidget {
         if (menu != null && menu.visible()) menu.close();
     }
 
+    /** DevShot：在切換世界的選單裡第 row 列按下（down）／把指標移到那列加 (dx, dy)（move）／放開（up）。 */
+    public static void menuTouchForTest(String what, int row, float dx, float dy) {
+        if (menu == null || !menu.visible()) return;
+        double[] c = menu.rowCenter(row);
+        double x = c[0] + dx, y = c[1] + dy;
+        PullDownMenu.testPointer = new double[] {x, y};
+        switch (what) {
+            case "down" -> {
+                PullDownMenu.testDown = true;
+                menu.mouseClicked(x, y);
+            }
+            case "up" -> PullDownMenu.testDown = false;
+            default -> { }
+        }
+    }
+
+    /** DevShot：結束選單測試（指標、按鍵回到真的）。 */
+    public static void menuTestDone() {
+        PullDownMenu.testPointer = null;
+        PullDownMenu.testDown = null;
+    }
+
+    /** DevShot：選單開著嗎、它的框。 */
+    public static float[] menuBoxForTest() {
+        return menu != null && menu.visible() ? menu.boxForTest() : null;
+    }
+
     /** DevShot：打開切換世界的選單。 */
     public static void switchMenuForTest() {
         if (shared != null) openSwitchMenu(button(shared.rect(), 1));
     }
+
+    /** DevShot：分頁列不管捲動，留在縮小（true）/ 展開（false）；null = 照捲動。 */
+    public static Boolean holdForTest;
 
     /** DevShot：讓分頁列縮小 / 展開。 */
     public static void minimizeForTest(boolean m) {

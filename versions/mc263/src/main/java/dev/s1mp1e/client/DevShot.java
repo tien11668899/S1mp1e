@@ -141,7 +141,7 @@ public final class DevShot {
                              P_TOOLTIPS = 26, P_EFFECTS = 27, P_COMBAT = 28, P_TRANS = 29, P_INGAME = 30, P_LISTS = 31,
                              P_LOOPPREV = 32, P_AUDIT = 34, P_GLASSHUD = 35, P_ESSENTIAL = 36, P_OPTCLICK = 37, P_SLIDERDRAG = 38,
                              P_NAMETAGS = 39, P_KEYGUARD = 40,
-                             P_KNIFE = 41, P_LOCKER = 42, P_KANIM = 43, P_KHOLD = 44, P_LOCKANIM = 45, P_CSARM = 46, P_SEEDS = 47, P_CSROLL = 48, P_XHAIR = 49, P_MINIMAP = 50, P_WINGS = 51, P_SENS = 52, P_CMDS = 53, P_MBLUR = 54, P_TTF = 55, P_TNT = 56, P_CAPE = 57, P_CARD = 58, P_HOTBAR = 59, P_PULLDOWN = 60, P_SODIUM = 61, P_SHADER = 62, P_SHADERPROF = 63, P_PANO = 64, P_INVITE = 65;
+                             P_KNIFE = 41, P_LOCKER = 42, P_KANIM = 43, P_KHOLD = 44, P_LOCKANIM = 45, P_CSARM = 46, P_SEEDS = 47, P_CSROLL = 48, P_XHAIR = 49, P_MINIMAP = 50, P_WINGS = 51, P_SENS = 52, P_CMDS = 53, P_MBLUR = 54, P_TTF = 55, P_TNT = 56, P_CAPE = 57, P_CARD = 58, P_HOTBAR = 59, P_PULLDOWN = 60, P_SODIUM = 61, P_SHADER = 62, P_SHADERPROF = 63, P_PANO = 64, P_INVITE = 65, P_GUEST = 66, P_RELOAD = 67, P_CTRLDRAG = 68;
 
     /** Per-screen shot timing for the {@code screens} sweep. */
     private static final int SCREEN_SETTLE = 45;   // frames rendered before the capture request
@@ -260,6 +260,10 @@ public final class DevShot {
     /** {@code S1MP1E_SHOT_MODE=sliderdrag}: hold the left button (via {@code activeButton}) and drag a vanilla
      * option slider, so the knob's liquid-glass lens can be verified headlessly. */
     private static boolean sliderDragMode;
+    /** {@code S1MP1E_SHOT_MODE=ctrldrag}: the config screen's slider and switch pressed by their knobs, dragged and held
+     *  past their ends (iOS lab rL9 / rL10: the slider's end texts follow its ends; the switch's well turns when the knob
+     *  reaches the far end, not at the middle, and its knob rubber-bands past it). */
+    private static boolean ctrlDragMode;
     private static boolean pullDownMode, sodiumMode, vanillaOptionsMode;
     /** options 模式：第一頁時的畫面（新的選項畫面）；之後的頁面如果不是它，就是那一項打開了別的畫面。 */
     private static Screen soRoot;
@@ -271,6 +275,27 @@ public final class DevShot {
     private static boolean panoMode;
     /** S1MP1E_SHOT_MODE=title：新的主畫面（啟動器樣式），再打開右下角的背景選單，各拍一張就結束。 */
     private static boolean titleMode;
+    /** S1MP1E_SHOT_MODE=fonts：主畫面先用裝在電腦上的 PingFang 拍一張，再換成內建字型拍一張（{@link dev.s1mp1e.client.gui.TextFont}）。 */
+    private static boolean fontsMode;
+    private static long fontT;
+    /** S1MP1E_SHOT_MODE=alerts：原版的確認、連結、警告、斷線畫面（iOS 警告框，IosAlert）各拍一張（含出現途中）。 */
+    private static boolean alertsMode;
+    private static int alertStep;
+    private static long alertT0;
+    /** S1MP1E_SHOT_MODE=flexdrag：按住分頁列第一格，拖到列的右端外、再拖到列上方很遠，放開；各拍一張（平台的 UIFlexInteraction）。 */
+    private static boolean flexDragMode;
+    private static int fdStep;
+    private static boolean mergeMode, alertFlexMode, menuFlexMode, lookFlipMode;
+    private static int lfStep;
+    private static dev.s1mp1e.client.title.TitlePanorama.Scene lfScene;
+    private static dev.s1mp1e.client.title.TitlePanorama.Time lfTime;
+    private static long lfT0;
+    private static int afStep, mfStep;
+    private static long afT0, mfT0;
+    private static net.minecraft.client.gui.screens.Screen afScreen;
+    private static int mgStep;
+    private static long mgT0;
+    private static long fdT0;
     private static int closeShots, doneShots;
     private static int titleStep;
     private static long titleT0, optT0, swapT0;
@@ -382,6 +407,7 @@ public final class DevShot {
                     essentialMode = mode != null && mode.trim().equalsIgnoreCase("essential");
                     optClickMode = mode != null && mode.trim().equalsIgnoreCase("optclick");
                     sliderDragMode = mode != null && mode.trim().equalsIgnoreCase("sliderdrag");
+                    ctrlDragMode = mode != null && mode.trim().equalsIgnoreCase("ctrldrag");
                     pullDownMode = mode != null && mode.trim().equalsIgnoreCase("pulldown");
                     sodiumMode = mode != null && (mode.trim().equalsIgnoreCase("sodium") || mode.trim().equalsIgnoreCase("options"));
                     // "options"：同一套逐頁截圖，打開的是原版的選項（換成新的分欄介面，VanillaOptionsScreen）
@@ -389,7 +415,18 @@ public final class DevShot {
                     introMode = mode != null && mode.trim().equalsIgnoreCase("intro");
                     panoMode = mode != null && mode.trim().equalsIgnoreCase("panorama");
                     titleMode = mode != null && mode.trim().equalsIgnoreCase("title");
-                    inviteMode = mode != null && mode.trim().equalsIgnoreCase("invite");
+                    fontsMode = mode != null && mode.trim().equalsIgnoreCase("fonts");
+                    alertsMode = mode != null && mode.trim().equalsIgnoreCase("alerts");
+                    flexDragMode = mode != null && mode.trim().equalsIgnoreCase("flexdrag");
+                    mergeMode = mode != null && mode.trim().equalsIgnoreCase("merge");
+                    alertFlexMode = mode != null && mode.trim().equalsIgnoreCase("alertflex");
+                    menuFlexMode = mode != null && mode.trim().equalsIgnoreCase("menuflex");
+                    lookFlipMode = mode != null && mode.trim().equalsIgnoreCase("lookflip");
+                    hostLoadMode = mode != null && mode.trim().equalsIgnoreCase("hostload");
+                    inviteMode = hostLoadMode || mode != null && mode.trim().equalsIgnoreCase("invite");
+                    guestMode = mode != null && mode.trim().equalsIgnoreCase("guest");
+                    reloadMode = mode != null && mode.trim().equalsIgnoreCase("reload");
+                    waitGuest = "1".equals(System.getenv("S1MP1E_WAIT_GUEST"));
                     try {   // S1MP1E_SHOT_INGAME_FROM=<stage>: start the ingame sweep at that stage (e.g. 7 = typing only)
                         String from = System.getenv("S1MP1E_SHOT_INGAME_FROM");
                         if (from != null && !from.isBlank()) ingStage = Integer.parseInt(from.trim());
@@ -438,7 +475,8 @@ public final class DevShot {
         }
 
         // Global watchdog — never hang.
-        final long watchdogMs = (shaderMode || shaderProfMode) ? 560_000L : panoMode ? 3_600_000L : WATCHDOG_MS;
+        final long watchdogMs = (shaderMode || shaderProfMode) ? 560_000L : panoMode ? 3_600_000L
+                : (guestMode || waitGuest) ? 480_000L : WATCHDOG_MS;
         if (phase != P_DONE && startMs > 0 && System.currentTimeMillis() - startMs > watchdogMs) {
             System.out.println("[S1mp1e][DevShot] watchdog fired (" + (watchdogMs / 1000)
                     + "s) at phase " + phase + " — quitting.");
@@ -474,6 +512,7 @@ public final class DevShot {
                 case P_ESSENTIAL:    stepEssential(client);                break;
                 case P_OPTCLICK:     stepOptClick(client);                 break;
                 case P_SLIDERDRAG:   stepSliderDrag(client);               break;
+                case P_CTRLDRAG:     stepCtrlDrag(client);                 break;
                 case P_PULLDOWN:     stepPullDown(client);                 break;
                 case P_SODIUM:       stepSodium(client);                   break;
                 case P_VERIFY:       stepVerify(client);                   break;
@@ -505,6 +544,8 @@ public final class DevShot {
                 case P_TTF:          stepTtf(client);                      break;
                 case P_TNT:          stepTnt(client);                      break;
                 case P_INVITE:       stepInvite(client);                   break;
+                case P_GUEST:        stepGuest(client);                    break;
+                case P_RELOAD:       stepReload(client);                   break;
                 case P_CAPE:         stepCape(client);                     break;
                 case P_CARD:         stepCard(client);                     break;
                 case P_HOTBAR:       stepHotbar(client);                   break;
@@ -664,6 +705,8 @@ public final class DevShot {
     }
 
     private static void stepWaitTitle(Minecraft client) {
+        // 朋友那一邊不經過主畫面：quick play 直接連線
+        if (guestMode) { frames = 0; phase = P_GUEST; return; }
         // Wait past the Mojang splash / any resource reload. The TitleScreen becomes the shown screen behind the
         // LoadingOverlay while it is still up/fading, so require the loading overlay to be GONE (26.2 keeps it on
         // Minecraft.gui — client.gui.overlay()), plus the initial game load and the language reload we triggered
@@ -686,6 +729,52 @@ public final class DevShot {
                 // a dev world loads in ~2 s, too short to see a whole cycle: preview the world-entry loop on its own first
                 open(client, new LoopPreview(), "open world-entry loop preview");
                 frames = 0; lpLastMs = 0L; lpCount = 0; phase = P_LOOPPREV;
+                return;
+            }
+            if (alertsMode) {
+                stepAlerts(client);
+                return;
+            }
+            if (flexDragMode) {
+                stepFlexDrag(client);
+                return;
+            }
+            if (mergeMode) {
+                stepMerge(client);
+                return;
+            }
+            if (alertFlexMode) {
+                stepAlertFlex(client);
+                return;
+            }
+            if (menuFlexMode) {
+                stepMenuFlex(client);
+                return;
+            }
+            if (lookFlipMode) {
+                stepLookFlip(client);
+                return;
+            }
+            if (fontsMode) {
+                // 字型：這台電腦裝的 PingFang（有的話）→ 換成內建的思源黑體並重新載入資源 → 同一個主畫面再拍一張
+                long ms = System.currentTimeMillis();
+                if (titleT0 == 0L) titleT0 = ms;
+                long since = ms - titleT0;
+                switch (titleStep) {
+                    case 0 -> { if (since >= 3000L) { capture(client, "font-installed.png"); titleStep = 1; } }
+                    case 1 -> {
+                        System.setProperty("s1mp1e.font", "bundled");
+                        dev.s1mp1e.client.gui.TextFont.forget();
+                        reloadFuture = client.reloadResourcePacks();
+                        titleStep = 2;
+                    }
+                    case 2 -> { if (reloadFuture == null || reloadFuture.isDone()) { fontT = ms; titleStep = 3; } }
+                    case 3 -> { if (ms - fontT >= 3000L) { capture(client, "font-bundled.png"); titleStep = 4; } }
+                    // 按鈕上的圖示（原版的像素圖示 vs 我們自己畫的，取代 SF Symbols 的那一套）
+                    case 4 -> { open(client, new IconGallery(), "sf icon gallery"); fontT = ms; titleStep = 5; }
+                    case 5 -> { if (ms - fontT >= 1500L) { capture(client, "icons.png"); titleStep = 6; } }
+                    default -> quit(client);
+                }
                 return;
             }
             if (titleMode) {
@@ -751,10 +840,16 @@ public final class DevShot {
                     case 135 -> { if (ms - swapT0 >= 1800L) { capture(client, "sheet-closed.png"); dev.s1mp1e.client.title.TitleAccessory.minimizeForTest(false); titleStep = 136; } }
                     case 136 -> { if (ms - swapT0 >= 2500L) { capture(client, "page-worlds-expanded.png"); titleT0 = ms - 10600L; titleStep = 15; } }
                     case 15 -> { if (since >= 10700L) { dev.s1mp1e.client.title.TitleTabs.open(2); titleStep = 16; } }
-                    case 16 -> { if (since >= 12500L) { capture(client, "page-servers.png"); titleStep = 17; } }
-                    case 17 -> { if (since >= 12800L) { dev.s1mp1e.client.title.TitleTabs.open(3); titleStep = 18; } }
+                    case 16 -> { if (since >= 12500L) { capture(client, "page-servers.png"); titleStep = 140; } }
+                    // 連機分頁（第 4 格）
+                    case 140 -> { if (since >= 12600L) { dev.s1mp1e.client.title.TitleTabs.open(dev.s1mp1e.client.title.TitleTabs.CONNECT); swapT0 = ms; titleStep = 141; } }
+                    case 141 -> { if (ms - swapT0 >= 1600L) { capture(client, "page-connect.png");
+                            net.minecraft.client.gui.screens.Screen sc = currentScreen(client);
+                            if (sc instanceof dev.s1mp1e.client.title.ConnectPage cp) System.out.println("[S1mp1e][DevShot] connect rows: " + cp.testSummary());
+                            titleT0 = ms - 12700L; titleStep = 17; } }
+                    case 17 -> { if (since >= 12800L) { dev.s1mp1e.client.title.TitleTabs.open(dev.s1mp1e.client.title.TitleTabs.MODS); titleStep = 18; } }
                     case 18 -> { if (since >= 14300L) { capture(client, "page-mods.png"); titleStep = 19; } }
-                    case 19 -> { if (since >= 14600L) { dev.s1mp1e.client.title.TitleTabs.open(4); titleStep = 20; } }
+                    case 19 -> { if (since >= 14600L) { dev.s1mp1e.client.title.TitleTabs.open(dev.s1mp1e.client.title.TitleTabs.OPTIONS); titleStep = 20; } }
                     case 20 -> { if (since >= 16300L) { capture(client, "page-options.png"); optRows(client, "collapsed"); optT0 = ms; titleStep = 90; } }
                     // 選項頁：分類原地展開（顯示設定 → Sodium 的頁 → 一頁的選項；音樂和音效；資源包；鳴謝；按鍵綁定）
                     case 90 -> { if (ms - optT0 >= 300L) { optTap(client, "options.video"); titleStep = 91; } }
@@ -782,7 +877,7 @@ public final class DevShot {
                     case 21 -> { if (since >= 16600L) { dev.s1mp1e.client.title.TitleTabs.open(0); titleStep = 22; } }
                     case 22 -> { if (since >= 17800L) { capture(client, "title-back.png"); titleStep = 60; } }
                     // 第二次換到「選項」（沿用上一個，不重建）再回主畫面：量那一幀
-                    case 60 -> { if (since >= 18000L) { dev.s1mp1e.client.title.TitleTabs.open(4); titleStep = 61; } }
+                    case 60 -> { if (since >= 18000L) { dev.s1mp1e.client.title.TitleTabs.open(dev.s1mp1e.client.title.TitleTabs.OPTIONS); titleStep = 61; } }
                     case 61 -> { if (since >= 18800L) { dev.s1mp1e.client.title.TitleTabs.open(0); titleStep = 23; } }
                     // 帳號選單（Essential 的主選單收在這裡），再直接打開 Essential 的社交、衣櫃看反射有沒有接上
                     case 23 -> { if (since >= 18300L) { dev.s1mp1e.client.title.TitleLayout.openAccountMenuForTest(); titleStep = 24; } }
@@ -829,9 +924,10 @@ public final class DevShot {
             if (essentialMode) { frames = 0; phase = P_ESSENTIAL; return; }   // menus only, no world
             if (optClickMode) { frames = 0; phase = P_OPTCLICK; return; }   // menus only, no world
             if (sliderDragMode) { frames = 0; phase = P_SLIDERDRAG; return; }   // menus only, no world
+            if (ctrlDragMode) { frames = 0; phase = P_CTRLDRAG; return; }       // menus only, no world
             if (pullDownMode) { frames = 0; phase = P_PULLDOWN; return; }       // menus only, no world
             if (sodiumMode) { frames = 0; phase = P_SODIUM; return; }           // menus only, no world
-            if (glassHudMode || auditMode || screensMode || hudMode || modulesMode || flickerMode || tabsMode || scrollMode || clicksMode || glideMode || tooltipsMode || effectsMode || combatMode || ingameMode || nameTagsMode || keyGuardMode || knifeMode || lockerMode || kanimMode || kholdMode || lockanimMode || csarmMode || seedsMode || csrollMode || xhairMode || minimapMode || wingsMode || sensMode || cmdsMode || mblurMode || shaderMode || shaderProfMode || ttfMode || hotbarMode || panoMode || inviteMode) {
+            if (glassHudMode || auditMode || screensMode || hudMode || modulesMode || flickerMode || tabsMode || scrollMode || clicksMode || glideMode || tooltipsMode || effectsMode || combatMode || ingameMode || nameTagsMode || keyGuardMode || knifeMode || lockerMode || kanimMode || kholdMode || lockanimMode || csarmMode || seedsMode || csrollMode || xhairMode || minimapMode || wingsMode || sensMode || cmdsMode || mblurMode || shaderMode || shaderProfMode || ttfMode || hotbarMode || panoMode || inviteMode || reloadMode) {
                 // Screens / HUD / modules / flicker / tabs / scroll / clicks / effects sweep: skip the title/config baseline shots and head straight for the world.
                 if (createWorld(client)) {
                     frames = 0; phase = P_WAIT_WORLD;
@@ -895,7 +991,7 @@ public final class DevShot {
             if ((now - rlT0) / 1_000_000L >= rlIdx * 100L) capture(client, String.format("ld-realload-%02d.png", rlIdx++));
         }
         if (client.level != null && client.player != null && client.getSingleplayerServer() != null
-                && currentScreen(client) == null) {
+                && (currentScreen(client) == null || hostLoadMode && currentScreen(client) instanceof dev.s1mp1e.client.invite.InviteScreen)) {
             frames = 0; phase = P_WORLD_SETTLE;
         } else if (++frames > WAIT_WORLD_CAP) {
             skip("wait world load", new IllegalStateException("world never became ready"));
@@ -915,7 +1011,7 @@ public final class DevShot {
         frames = 0; phase = inviteMode ? P_INVITE : panoMode ? P_PANO : glassHudMode ? P_GLASSHUD : auditMode ? P_AUDIT : transMode ? P_TRANS : verifyMode ? P_VERIFY : screensMode ? P_SCREENS : hudMode ? P_HUD
                 : modulesMode ? P_MODULES : flickerMode ? P_FLICKER : tabsMode ? P_TABS
                 : scrollMode ? P_SCROLL : clicksMode ? P_CLICKS : glideMode ? P_GLIDE : tooltipsMode ? P_TOOLTIPS
-                : effectsMode ? P_EFFECTS : combatMode ? P_COMBAT : ingameMode ? P_INGAME : nameTagsMode ? P_NAMETAGS : keyGuardMode ? P_KEYGUARD : knifeMode ? P_KNIFE : lockerMode ? P_LOCKER : kanimMode ? P_KANIM : kholdMode ? P_KHOLD : lockanimMode ? P_LOCKANIM : csarmMode ? P_CSARM : seedsMode ? P_SEEDS : csrollMode ? P_CSROLL : xhairMode ? P_XHAIR : minimapMode ? P_MINIMAP : wingsMode ? P_WINGS : sensMode ? P_SENS : cmdsMode ? P_CMDS : mblurMode ? P_MBLUR : shaderMode ? P_SHADER : shaderProfMode ? P_SHADERPROF : ttfMode ? P_TTF : tntMode ? P_TNT : capeMode ? P_CAPE : cardMode ? P_CARD : hotbarMode ? P_HOTBAR : P_WORLD;
+                : effectsMode ? P_EFFECTS : combatMode ? P_COMBAT : ingameMode ? P_INGAME : nameTagsMode ? P_NAMETAGS : keyGuardMode ? P_KEYGUARD : knifeMode ? P_KNIFE : lockerMode ? P_LOCKER : kanimMode ? P_KANIM : kholdMode ? P_KHOLD : lockanimMode ? P_LOCKANIM : csarmMode ? P_CSARM : seedsMode ? P_SEEDS : csrollMode ? P_CSROLL : xhairMode ? P_XHAIR : minimapMode ? P_MINIMAP : wingsMode ? P_WINGS : sensMode ? P_SENS : cmdsMode ? P_CMDS : mblurMode ? P_MBLUR : shaderMode ? P_SHADER : shaderProfMode ? P_SHADERPROF : ttfMode ? P_TTF : tntMode ? P_TNT : capeMode ? P_CAPE : cardMode ? P_CARD : hotbarMode ? P_HOTBAR : reloadMode ? P_RELOAD : P_WORLD;
     }
 
     private static void stepWorld(Minecraft client) {
@@ -2599,6 +2695,102 @@ public final class DevShot {
             return;
         }
         if (frames >= 280) { frames = 0; phase = P_DRAIN; }
+    }
+
+    // ---- ctrldrag: the config screen's slider and switch dragged and held past their ends ----
+    private static dev.s1mp1e.client.gui.widget.SliderWidget cdSlider;
+    private static dev.s1mp1e.client.gui.widget.ToggleWidget cdToggle;
+    private static double cdX0, cdY, cdDir;
+    private static int cdEndAt = -1;
+
+    private static void cdMouse(Minecraft client, int kind, double x, double y, double dx) {
+        Screen s = currentScreen(client);
+        net.minecraft.client.input.MouseButtonInfo left = new net.minecraft.client.input.MouseButtonInfo(
+                com.mojang.blaze3d.platform.InputConstants.MOUSE_BUTTON_LEFT, 0);
+        net.minecraft.client.input.MouseButtonEvent ev = new net.minecraft.client.input.MouseButtonEvent(x, y, left);
+        if (kind == 0) s.mouseClicked(ev, false);
+        else if (kind == 1) s.mouseDragged(ev, dx, 0);
+        else s.mouseReleased(ev);
+    }
+
+    private static void cdShot(Minecraft client, String name) {
+        capture(client, name);
+        ocLog("ctrldrag " + name + (cdToggle == null ? "" : " switch knob " + cdToggle.knobXForTest() + " well " + cdToggle.wellForTest()
+                + " value " + cdToggle.valueForTest()) + (cdSlider == null ? "" : " slider far-end shift " + cdSlider.maxEndShiftForTest()
+                + " near-end shift " + cdSlider.minEndShift()));
+    }
+
+    private static void stepCtrlDrag(Minecraft client) {
+        frames++;
+        if (frames == 60) {
+            dev.s1mp1e.client.Module target = null;
+            for (dev.s1mp1e.client.Module m : dev.s1mp1e.client.ModuleManager.all()) {
+                for (dev.s1mp1e.client.Setting st : m.settings)
+                    if (!st.hidden && (st.type == dev.s1mp1e.client.Setting.Type.DOUBLE || st.type == dev.s1mp1e.client.Setting.Type.INT)) { target = m; break; }
+                if (target != null) break;
+            }
+            ocLog("ctrldrag target module " + (target == null ? "none" : target.name));
+            open(client, new dev.s1mp1e.client.gui.S1mp1eConfigScreen(target), "ctrldrag config");
+            return;
+        }
+        if (frames == 120) {
+            cdSlider = null; cdToggle = null;
+            Object list = pdObj(currentScreen(client), "widgets");
+            if (list instanceof java.util.List<?> l) for (Object w : l) {
+                if (cdSlider == null && w instanceof dev.s1mp1e.client.gui.widget.SliderWidget sw) cdSlider = sw;
+                if (cdToggle == null && w instanceof dev.s1mp1e.client.gui.widget.ToggleWidget tw) cdToggle = tw;
+            }
+            ocLog("ctrldrag found slider " + (cdSlider != null) + " switch " + (cdToggle != null));
+            if (cdSlider == null || cdToggle == null) { frames = 0; phase = P_DRAIN; return; }
+            cdShot(client, "cd-00-rest.png");
+            return;
+        }
+        // the slider: pressed on its knob, dragged 120 px past the far end and held there
+        if (frames == 125) { cdY = (cdSlider.y0 + cdSlider.y1) / 2.0; cdX0 = cdSlider.knobXForTest(); cdMouse(client, 0, cdX0, cdY, 0); return; }
+        if (frames > 125 && frames <= 145) { cdMouse(client, 1, cdX0 + (cdSlider.x1 + 120 - cdX0) * (frames - 125) / 20.0, cdY, 1); return; }
+        if (frames == 170) { cdShot(client, "cd-01-slider-past-end.png"); return; }
+        if (frames == 172) { cdMouse(client, 2, cdSlider.x1 + 120, cdY, 0); return; }
+        if (frames == 205) { cdShot(client, "cd-02-slider-let-go.png"); return; }
+        // the switch: pressed on its knob, dragged 60 % across (the well keeps its colour), to 3 pt past the far end and
+        // held (still keeps it: iOS rN3 turns it 4.5 pt past), then pushed on past the end (it turns), held, let go
+        if (frames == 210) {
+            cdY = (cdToggle.y0 + cdToggle.y1) / 2.0;
+            cdX0 = cdToggle.knobXForTest();
+            cdDir = cdToggle.valueForTest() ? -1 : 1;
+            cdMouse(client, 0, cdX0, cdY, 0);
+            return;
+        }
+        if (frames > 210 && frames <= 222) { cdMouse(client, 1, cdX0 + cdDir * cdToggle.spanForTest() * 0.6 * (frames - 210) / 12.0, cdY, cdDir); return; }
+        if (frames == 235) { cdShot(client, "cd-03-switch-60pct.png"); return; }
+        float past3 = dev.s1mp1e.client.gui.ios.IosSpec.px(3f);
+        if (frames > 235 && frames <= 238) {
+            double x = cdX0 + cdDir * (cdToggle.spanForTest() * 0.6 + (cdToggle.spanForTest() * 0.4 + past3) * (frames - 235) / 3.0);
+            cdMouse(client, 1, x, cdY, cdDir);
+            return;
+        }
+        if (frames == 252) { ocLog("ctrldrag switch held 3 pt past the far end: well " + cdToggle.wellForTest() + " value " + cdToggle.valueForTest()); return; }
+        if (frames > 252 && frames <= 258) {
+            double x = cdX0 + cdDir * (cdToggle.spanForTest() + past3 + (40 - past3) * (frames - 252) / 6.0);
+            cdMouse(client, 1, x, cdY, cdDir);
+            if (frames == 258) cdEndAt = frames;
+            return;
+        }
+        if (frames == 261) { cdShot(client, "cd-04-switch-at-end.png"); return; }
+        if (frames == 300) { cdShot(client, "cd-05-switch-held.png"); return; }
+        if (frames == 302) { cdMouse(client, 2, cdX0 + cdDir * (cdToggle.spanForTest() + 40), cdY, 0); return; }
+        if (frames == 340) { cdShot(client, "cd-06-switch-let-go.png"); return; }
+        // iOS's release rule (rN2): the knob dragged only 30 % across and let go still flips the value
+        if (frames == 350) {
+            cdX0 = cdToggle.knobXForTest();
+            cdDir = cdToggle.valueForTest() ? -1 : 1;
+            ocLog("ctrldrag 30% test from value " + cdToggle.valueForTest());
+            cdMouse(client, 0, cdX0, cdY, 0);
+            return;
+        }
+        if (frames > 350 && frames <= 358) { cdMouse(client, 1, cdX0 + cdDir * cdToggle.spanForTest() * 0.3 * (frames - 350) / 8.0, cdY, cdDir); return; }
+        if (frames == 370) { cdMouse(client, 2, cdX0 + cdDir * cdToggle.spanForTest() * 0.3, cdY, 0); return; }
+        if (frames == 400) { cdShot(client, "cd-07-switch-30pct-let-go.png"); return; }
+        if (frames >= 410) { frames = 0; phase = P_DRAIN; }
     }
 
     // ---- pulldown: the iOS button -> menu morph of a MODE setting in the config screen (frame by frame) ----
@@ -5427,6 +5619,222 @@ public final class DevShot {
         phase = P_STOP;
     }
 
+    /** The alerts sweep: each screen opened, shot 0.12 s in (coming in) and 0.9 s in (settled), then the next. */
+    private static void stepFlexDrag(Minecraft client) {
+        long ms = System.currentTimeMillis();
+        if (fdT0 == 0L) fdT0 = ms;
+        long since = ms - fdT0;
+        switch (fdStep) {
+            case 0 -> { if (since >= 2600L) { dev.s1mp1e.client.title.TitleLayout.pressTabForTest(0); fdStep = 1; } }
+            case 1 -> { if (since >= 2750L) { dev.s1mp1e.client.title.TitleLayout.dragTabForTest(250f, 31f); fdStep = 2; } }
+            case 2 -> { if (since >= 2950L) { dev.s1mp1e.client.title.TitleLayout.dragTabForTest(560f, 31f); fdStep = 3; } }
+            case 3 -> { if (since >= 3400L) { capture(client, "bar-drag-right.png"); fdStep = 4; } }
+            case 4 -> { if (since >= 3450L) { dev.s1mp1e.client.title.TitleLayout.dragTabForTest(560f, -280f); fdStep = 5; } }
+            case 5 -> { if (since >= 3900L) { capture(client, "bar-drag-up.png"); fdStep = 6; } }
+            case 6 -> { if (since >= 3950L) { dev.s1mp1e.client.title.TitleLayout.cancelTabForTest(); fdStep = 7; } }
+            case 7 -> { if (since >= 4050L) { capture(client, "bar-release-mid.png"); fdStep = 8; } }
+            case 8 -> { if (since >= 4800L) { capture(client, "bar-release.png"); fdStep = 9; } }
+            default -> { frames = 0; phase = P_DRAIN; }
+        }
+    }
+
+    /** "merge" (glass groups): the servers tab (its accessory, + and ⋯), + pressed into ⋯, then the bar minimizing. */
+    private static void stepMerge(Minecraft client) {
+        long ms = System.currentTimeMillis();
+        if (mgT0 == 0L) mgT0 = ms;
+        long since = ms - mgT0;
+        switch (mgStep) {
+            case 0 -> { if (since >= 2600L) { dev.s1mp1e.client.title.TitleTabs.open(dev.s1mp1e.client.title.TitleTabs.SERVERS); mgStep = 1; } }
+            case 1 -> { if (since >= 4200L) { capture(client, "merge-rest.png"); mgLog(client, "rest"); mgStep = 2; } }
+            case 2 -> { if (since >= 4250L) { dev.s1mp1e.client.title.TitleLayout.pressTopForTest(0, true); mgStep = 3; } }
+            case 3 -> { if (since >= 4700L) { capture(client, "merge-press.png"); mgLog(client, "press"); dev.s1mp1e.client.title.TitleLayout.dragTopForTest(0, -60f, 0f); mgStep = 4; } }
+            case 4 -> { if (since >= 5150L) { capture(client, "merge-drag.png"); dev.s1mp1e.client.title.TitleLayout.pressTopForTest(0, false); mgStep = 5; } }
+            case 5 -> { if (since >= 5230L) { capture(client, "merge-release.png"); mgStep = 6; } }
+            case 6 -> { if (since >= 5600L) { dev.s1mp1e.client.title.TitleLayout.minimizeBarForTest(true); mgStep = 7; } }
+            case 7 -> { if (since >= 5700L) { capture(client, "merge-min-a.png"); mgStep = 8; } }
+            case 8 -> { if (since >= 5800L) { capture(client, "merge-min-b.png"); mgStep = 9; } }
+            case 9 -> { if (since >= 5900L) { capture(client, "merge-min-c.png"); mgStep = 10; } }
+            case 10 -> { if (since >= 6700L) { capture(client, "merge-min.png"); mgLog(client, "min"); mgStep = 11; } }
+            case 11 -> { if (since >= 6750L) { dev.s1mp1e.client.title.TitleLayout.minimizeBarForTest(false); mgStep = 12; } }
+            case 12 -> { if (since >= 7600L) { capture(client, "merge-open.png"); dev.s1mp1e.client.title.TitleAccessory.holdForTest = null; mgStep = 13; } }
+            default -> { frames = 0; phase = P_DRAIN; }
+        }
+    }
+
+    /** "lookflip": the servers tab, then every glass luma forced bright (UIKit flips to the light look) and dark again. */
+    /** lookflip: a screen of plain vanilla buttons (enabled, disabled, coloured text). */
+    private static net.minecraft.client.gui.screens.Screen lfButtons() {
+        return new net.minecraft.client.gui.screens.Screen(net.minecraft.network.chat.Component.literal("按鈕")) {
+            @Override
+            protected void init() {
+                int x = this.width / 2 - 100, y = this.height / 2 - 40;
+                addRenderableWidget(net.minecraft.client.gui.components.Button.builder(net.minecraft.network.chat.Component.literal("完成"), b -> { })
+                        .bounds(x, y, 200, 20).build());
+                net.minecraft.client.gui.components.Button off = net.minecraft.client.gui.components.Button.builder(
+                        net.minecraft.network.chat.Component.literal("停用的按鈕"), b -> { }).bounds(x, y + 26, 200, 20).build();
+                off.active = false;
+                addRenderableWidget(off);
+                addRenderableWidget(net.minecraft.client.gui.components.Button.builder(net.minecraft.network.chat.Component.literal("黃色的字")
+                        .withStyle(net.minecraft.ChatFormatting.YELLOW), b -> { }).bounds(x, y + 52, 98, 20).build());
+                addRenderableWidget(net.minecraft.client.gui.components.Button.builder(net.minecraft.network.chat.Component.literal("取消"), b -> { })
+                        .bounds(x + 102, y + 52, 98, 20).build());
+            }
+        };
+    }
+
+    private static void stepLookFlip(Minecraft client) {
+        long ms = System.currentTimeMillis();
+        if (lfT0 == 0L) lfT0 = ms;
+        long since = ms - lfT0;
+        switch (lfStep) {
+            case 0 -> { if (since >= 2600L) { dev.s1mp1e.client.title.TitleTabs.open(dev.s1mp1e.client.title.TitleTabs.SERVERS); lfStep = 1; } }
+            case 1 -> { if (since >= 4200L) { capture(client, "look-dark.png"); com.seagull.liquidglass.client.render.GlassGroups.testLuma = 0.97f; lfStep = 2; } }
+            case 2 -> { if (since >= 4420L) { capture(client, "look-mid.png"); lfStep = 3; } }
+            case 3 -> { if (since >= 5400L) { capture(client, "look-light.png"); com.seagull.liquidglass.client.render.GlassGroups.testLuma = 0.3f; lfStep = 4; } }
+            case 4 -> { if (since >= 6600L) { capture(client, "look-back.png"); com.seagull.liquidglass.client.render.GlassGroups.testLuma = null; lfStep = 5; } }
+            // vanilla buttons: the create-world screen
+            case 5 -> { if (since >= 6700L) { net.minecraft.client.gui.screens.worldselection.CreateWorldScreen.openFresh(client, () -> { }); lfStep = 6; } }
+            case 6 -> { if (since >= 8600L) { capture(client, "look-btn-dark.png"); com.seagull.liquidglass.client.render.GlassGroups.testLuma = 0.97f; lfStep = 7; } }
+            case 7 -> { if (since >= 9800L) { capture(client, "look-btn-light.png"); com.seagull.liquidglass.client.render.GlassGroups.testLuma = null; lfStep = 8; } }
+            // plain vanilla buttons (ButtonGlassMixin + ButtonLookLabelMixin)
+            case 8 -> { if (since >= 10000L) { client.gui.setScreen(lfButtons()); lfStep = 9; } }
+            case 9 -> { if (since >= 11800L) { capture(client, "look-vanilla-dark.png"); com.seagull.liquidglass.client.render.GlassGroups.testLuma = 0.97f; lfStep = 10; } }
+            case 10 -> { if (since >= 13000L) { capture(client, "look-vanilla-light.png"); com.seagull.liquidglass.client.render.GlassGroups.testLuma = null;
+                    client.gui.setScreen(dev.s1mp1e.client.title.TitleTabs.homeScreen()); lfStep = 11; } }
+            // a pick that renames the background capsule: the close (slowed 10x) ends in its new width
+            case 11 -> { if (since >= 15500L) { lfScene = dev.s1mp1e.client.title.TitlePanorama.scene; lfTime = dev.s1mp1e.client.title.TitlePanorama.time;
+                    dev.s1mp1e.client.title.TitleLayout.openMenuForTest(); lfStep = 12; } }
+            case 12 -> { if (since >= 17000L) { float[] b = dev.s1mp1e.client.title.TitleLayout.pickerBoxForTest();
+                    System.out.println("[S1mp1e][DevShot] picker before " + (b == null ? "none" : java.util.Arrays.toString(b)));
+                    dev.s1mp1e.client.gui.ios.MorphPopover.devTimeScale = 0.1f;
+                    dev.s1mp1e.client.title.TitleLayout.pickMenuForTest(lfScene == dev.s1mp1e.client.title.TitlePanorama.Scene.VANILLA ? 0 : 1);
+                    b = dev.s1mp1e.client.title.TitleLayout.pickerBoxForTest();
+                    System.out.println("[S1mp1e][DevShot] picker after " + (b == null ? "none" : java.util.Arrays.toString(b))); lfStep = 13; } }
+            case 13 -> { if (since >= 18400L) { capture(client, "pick-close-a.png"); lfStep = 14; } }
+            case 14 -> { if (since >= 19800L) { capture(client, "pick-close-b.png"); lfStep = 15; } }
+            case 15 -> { if (since >= 23500L) { capture(client, "pick-close-end.png"); dev.s1mp1e.client.gui.ios.MorphPopover.devTimeScale = 1f;
+                    dev.s1mp1e.client.title.TitlePanorama.choose(lfScene, lfTime);
+                    System.out.println("[S1mp1e][DevShot] background restored " + lfScene + " " + lfTime); lfStep = 16; } }
+            default -> { frames = 0; phase = P_DRAIN; }
+        }
+    }
+
+    /** "alertflex": press an alert's destructive action, slide to cancel, slide off, let go (nothing acts), then cancel. */
+    private static void stepAlertFlex(Minecraft client) {
+        long ms = System.currentTimeMillis();
+        if (afT0 == 0L) afT0 = ms;
+        long since = ms - afT0;
+        net.minecraft.client.gui.screens.Screen s = client.gui.screen();
+        switch (afStep) {
+            case 0 -> {
+                if (since >= 1500L) {
+                    afScreen = new net.minecraft.client.gui.screens.ConfirmScreen(b -> {
+                        System.out.println("[S1mp1e][DevShot] alertflex acted: " + (b ? "delete" : "cancel"));
+                        client.gui.setScreen(new net.minecraft.client.gui.screens.TitleScreen());
+                    }, net.minecraft.network.chat.Component.translatable("selectWorld.deleteQuestion"),
+                            net.minecraft.network.chat.Component.translatable("selectWorld.deleteWarning", "新的世界"),
+                            net.minecraft.network.chat.Component.translatable("selectWorld.deleteButton"), net.minecraft.network.chat.CommonComponents.GUI_CANCEL);
+                    open(client, afScreen, "open confirm-delete");
+                    afStep = 1;
+                }
+            }
+            case 1 -> { if (since >= 2600L) { afTouch(0, 0f, 0f, true); afStep = 2; } }
+            case 2 -> { if (since >= 2800L) { capture(client, "alert-press.png"); afStep = 3; } }
+            case 3 -> { if (since >= 2850L) { afMove(1, 0f, 0f); afStep = 4; } }
+            case 4 -> { if (since >= 3050L) { capture(client, "alert-scrub.png"); afStep = 5; } }
+            case 5 -> { if (since >= 3100L) { afMove(1, 260f, -150f); afStep = 6; } }
+            case 6 -> { if (since >= 3500L) { capture(client, "alert-off.png"); afStep = 7; } }
+            case 7 -> { if (since >= 3550L) { afTouch(1, 260f, -150f, false); afStep = 8; } }
+            case 8 -> { if (since >= 3650L) { capture(client, "alert-release-off.png"); System.out.println("[S1mp1e][DevShot] alertflex after off-release: " + (client.gui.screen() == afScreen ? "still open" : "closed")); afStep = 9; } }
+            case 9 -> { if (since >= 4300L) { afTouch(1, 0f, 0f, true); afStep = 10; } }
+            case 10 -> { if (since >= 4450L) { afTouch(1, 0f, 0f, false); afStep = 11; } }
+            case 11 -> { if (since >= 4900L) { capture(client, "alert-after-cancel.png"); dev.s1mp1e.client.gui.ios.IosAlert.testPointer = null; dev.s1mp1e.client.gui.ios.IosAlert.testDown = null; afStep = 12; } }
+            default -> { frames = 0; phase = P_DRAIN; }
+        }
+    }
+
+    /** Which action is which: 0 = the first button the screen gave (delete), 1 = cancel. */
+    private static void afTouch(int action, float dx, float dy, boolean down) {
+        float[] c = dev.s1mp1e.client.gui.ios.IosAlert.actionCentreForTest(afScreen, action);
+        if (c == null) { System.out.println("[S1mp1e][DevShot] alertflex: no action " + action); return; }
+        boolean r = dev.s1mp1e.client.gui.ios.IosAlert.pressForTest(afScreen, c[0] + dx, c[1] + dy, down);
+        System.out.println("[S1mp1e][DevShot] alertflex " + (down ? "down" : "up") + " at action " + action + " +" + dx + "," + dy + " handled=" + r);
+    }
+
+    private static void afMove(int action, float dx, float dy) {
+        float[] c = dev.s1mp1e.client.gui.ios.IosAlert.actionCentreForTest(afScreen, action);
+        if (c != null) dev.s1mp1e.client.gui.ios.IosAlert.testPointer = new float[] {c[0] + dx, c[1] + dy};
+    }
+
+    /** "menuflex": the servers tab's world-switch menu: press on a row, drag off the menu, let go there (nothing), then pick. */
+    private static void stepMenuFlex(Minecraft client) {
+        long ms = System.currentTimeMillis();
+        if (mfT0 == 0L) mfT0 = ms;
+        long since = ms - mfT0;
+        switch (mfStep) {
+            case 0 -> { if (since >= 2600L) { dev.s1mp1e.client.title.TitleTabs.open(dev.s1mp1e.client.title.TitleTabs.SERVERS); mfStep = 1; } }
+            case 1 -> { if (since >= 4000L) { dev.s1mp1e.client.title.TitleAccessory.switchMenuForTest(); mfStep = 2; } }
+            case 2 -> { if (since >= 5200L) { capture(client, "menu-open.png"); mfLog("open"); dev.s1mp1e.client.title.TitleAccessory.menuTouchForTest("down", 0, 0f, 0f); mfStep = 3; } }
+            case 3 -> { if (since >= 5400L) { capture(client, "menu-press.png"); dev.s1mp1e.client.title.TitleAccessory.menuTouchForTest("move", 0, 0f, -160f); mfStep = 4; } }
+            case 4 -> { if (since >= 5800L) { capture(client, "menu-drag.png"); mfLog("drag"); dev.s1mp1e.client.title.TitleAccessory.menuTouchForTest("up", 0, 0f, -160f); mfStep = 5; } }
+            case 5 -> { if (since >= 5900L) { capture(client, "menu-release-a.png"); mfStep = 6; } }
+            case 6 -> { if (since >= 6500L) { capture(client, "menu-release.png"); mfLog("after off-release"); mfStep = 7; } }
+            case 7 -> { if (since >= 6600L) { dev.s1mp1e.client.title.TitleAccessory.menuTestDone(); mfStep = 8; } }
+            default -> { frames = 0; phase = P_DRAIN; }
+        }
+    }
+
+    private static void mfLog(String what) {
+        float[] b = dev.s1mp1e.client.title.TitleAccessory.menuBoxForTest();
+        System.out.println("[S1mp1e][DevShot] menuflex " + what + ": " + (b == null ? "menu closed" : String.format(java.util.Locale.ROOT,
+                "menu open %.1f,%.1f..%.1f,%.1f", b[0], b[1], b[2], b[3])));
+    }
+
+    private static void mgLog(Minecraft client, String what) {
+        int limit = -1;
+        try {
+            limit = client.getFramerateLimitTracker().getFramerateLimit();
+        } catch (Throwable ignored) {
+        }
+        System.out.println("[S1mp1e][DevShot] merge " + what + ": glass group members " + com.seagull.liquidglass.client.render.GlassGroups.lastCount()
+                + ", menu frame limit " + limit);
+    }
+
+    private static void stepAlerts(Minecraft client) {
+        long ms = System.currentTimeMillis();
+        if (alertT0 == 0L) alertT0 = ms;
+        long since = ms - alertT0;
+        net.minecraft.client.gui.screens.Screen parent = new net.minecraft.client.gui.screens.TitleScreen();
+        String[] names = {"confirm-delete", "confirm-link", "alert", "disconnected"};
+        int k = alertStep / 3, sub = alertStep % 3;
+        if (k >= names.length) {
+            frames = 0;
+            phase = P_DRAIN;
+            return;
+        }
+        long base = 1500L + k * 1600L;
+        if (sub == 0 && since >= base) {
+            net.minecraft.client.gui.screens.Screen sc = switch (k) {
+                case 0 -> new net.minecraft.client.gui.screens.ConfirmScreen(b -> { }, net.minecraft.network.chat.Component.translatable("selectWorld.deleteQuestion"),
+                        net.minecraft.network.chat.Component.translatable("selectWorld.deleteWarning", "新的世界"),
+                        net.minecraft.network.chat.Component.translatable("selectWorld.deleteButton"), net.minecraft.network.chat.CommonComponents.GUI_CANCEL);
+                case 1 -> new net.minecraft.client.gui.screens.ConfirmLinkScreen(b -> { }, java.net.URI.create("https://example.com/s1mp1e"), false);
+                case 2 -> new net.minecraft.client.gui.screens.AlertScreen(() -> { }, net.minecraft.network.chat.Component.literal("無法加入世界"),
+                        net.minecraft.network.chat.Component.literal("這個世界是用比較新的版本存的，請先更新遊戲。"));
+                default -> new net.minecraft.client.gui.screens.DisconnectedScreen(parent, net.minecraft.network.chat.Component.translatable("connect.failed"),
+                        net.minecraft.network.chat.Component.literal("連線逾時：伺服器沒有回應。"));
+            };
+            open(client, sc, "open " + names[k]);
+            alertStep++;
+        } else if (sub == 1 && since >= base + 120L) {
+            capture(client, names[k] + "-in.png");
+            alertStep++;
+        } else if (sub == 2 && since >= base + 900L) {
+            capture(client, names[k] + ".png");
+            alertStep++;
+        }
+    }
+
     private static void stepStop(Minecraft client) {
         System.out.println("[S1mp1e][DevShot] done, quitting.");
         quit(client);
@@ -6608,6 +7016,14 @@ public final class DevShot {
     private static void shGo(Minecraft client, double x, double y, double z, float yaw, float pitch) {
         mmCmd(client, String.format(java.util.Locale.ROOT, "tp @s %.1f %.1f %.1f %.1f %.1f", x, y, z, yaw, pitch));
     }
+    /** 換視距（告訴伺服器，不存進 options.txt；測試腳本會還原它）。 */
+    private static void shSetRd(Minecraft client, int rd) {
+        try {
+            client.options.renderDistance().set(rd);
+            client.options.broadcastOptions();
+            System.out.println("[S1mp1e][DevShot] render distance set to " + rd);
+        } catch (Throwable t) { skip("set rd", t); }
+    }
     /** 站在 (x, y, z) 對著世界方向 d 看（原版的偏航：0 = 南 +z、90 = 西 −x；俯仰正的是往下）。 */
     private static void shLook(Minecraft client, double x, double y, double z, float[] d) {
         float yaw = (float) Math.toDegrees(Math.atan2(-d[0], d[2]));
@@ -6616,6 +7032,14 @@ public final class DevShot {
     }
     private static long shStageNs, shMotionNs;
     private static double shSpin, shFly;
+    /** glight：聊天畫面開著時讓游標畫 8 字（GlobalLight 的滑鼠模式）。 */
+    private static int glMouse;
+    private static long glMouseT0;
+    private static double glMx, glMy;
+
+    private static void glLog(String what) {
+        System.out.println("[S1mp1e][DevShot] light " + what + ": " + com.seagull.liquidglass.client.render.GlobalLight.debug());
+    }
     /** 連拍（#burst: / #fburst:）拍到第幾幀。 */
     private static int shBurst;
     /** 走路測試：不強制飛行（站在地上、有走路的晃動）；shWalkKey = 按住前進。 */
@@ -6709,6 +7133,15 @@ public final class DevShot {
     private static double shPanMove, shPanX, shPanY, shPanZ, shPanRate = 40.0;
 
     /** 加一個鏡頭：{等待秒數, 檔名（空字串 = 只執行不截圖）, 進入這個鏡頭時要做的事}。區段沒被選到就略過（"always" 一定執行）。 */
+    private static double shFarWait() {
+        try {
+            String v = System.getenv("S1MP1E_SHADER_FARWAIT");
+            return v == null || v.isBlank() ? 150.0 : Double.parseDouble(v.trim());
+        } catch (Throwable t) {
+            return 150.0;
+        }
+    }
+
     private static void shShot(String section, double wait, String name, Runnable setup) {
         if (!section.equals("always") && shSections != null && !shSections.contains(section)) return;
         shShots.add(new Object[] { wait, name, setup });
@@ -6765,6 +7198,32 @@ public final class DevShot {
         shShot("far", 3, "sh-f9-far-low-west.png", () -> shGo(client, cx, bg + 40, cz, 90.0F, 4.0F));
         shShot("far", 5, "sh-f10-far-dawn-east.png", () -> { mmCmd(client, "time set 300"); shGo(client, cx, bg + 40, cz, -90.0F, 4.0F); });
         shShot("far", 3, "sh-f11-far-dawn-south.png", () -> shGo(client, cx, bg + 40, cz, 0.0F, 4.0F));
+        // ---- 遠景的幀率基準（體素遠景，2026-12-12）：正午、離地 40 格，等遠景備妥再拍一張東邊，之後量幀時間（鏡頭在這裡橫搖）
+        shShot("farbench", 3.0, "", () -> { mmCmd(client, "weather clear"); mmCmd(client, "time set 6000"); shGo(client, cx, bg + 40, cz, -90.0F, 4.0F); });
+        shShot("farbench", 2.0, "#far", () -> { shFarLog = -10.0; });
+        shShot("farbench", 4, "sh-fbench-east.png", () -> shGo(client, cx, bg + 40, cz, -90.0F, 4.0F));
+        // 同一個畫面沒開光影（原版 + Sodium），拍完開回來再量幀時間
+        shShot("farbench", 4, "sh-fbench-east-van.png", () -> dev.s1mp1e.client.real.Real.devOverride(false));
+        shShot("farbench", 4, "", () -> dev.s1mp1e.client.real.Real.devOverride(null));
+        // ---- 遠景 vs 真渲染（2026-12-13 使用者：「遠景太假 我要看起來與真渲染無異」）：同一個鏡頭先用視距 32（Sodium 畫到 512 格）拍，
+        // 再把視距降到 12（192 格以外換成遠景，資料就是剛剛載入過的真區塊）拍同一個鏡頭——兩張的 200–500 格那一圈應該分不出來
+        shShot("farcmp", 3.0, "", () -> { mmCmd(client, "weather clear"); mmCmd(client, "time set 6000"); shSetRd(client, 32); shGo(client, cx, bg + 120, cz, -90.0F, 20.0F); });
+        shShot("farcmp", 3.0, "#stable", () -> {});
+        shShot("farcmp", 4, "sh-fc-a1.png", () -> shGo(client, cx, bg + 120, cz, -90.0F, 20.0F));
+        shShot("farcmp", 3, "sh-fc-a2.png", () -> shGo(client, cx, bg + 60, cz, -90.0F, 8.0F));
+        shShot("farcmp", 3, "sh-fc-a3.png", () -> shGo(client, cx, bg + 90, cz, 180.0F, 14.0F));
+        shShot("farcmp", 3.0, "", () -> shSetRd(client, 12));
+        shShot("farcmp", 3.0, "#stable", () -> {});
+        shShot("farcmp", 2.0, "#far", () -> { shFarLog = -10.0; });
+        shShot("farcmp", 4, "sh-fc-b1.png", () -> shGo(client, cx, bg + 120, cz, -90.0F, 20.0F));
+        shShot("farcmp", 3, "sh-fc-b2.png", () -> shGo(client, cx, bg + 60, cz, -90.0F, 8.0F));
+        shShot("farcmp", 3, "sh-fc-b3.png", () -> shGo(client, cx, bg + 90, cz, 180.0F, 14.0F));
+        // 同上的 B 組，但一開始就是視距 12（沒有先載入 32：看接縫的問題是不是換視距才有）
+        shShot("farcmpb", 3.0, "", () -> { mmCmd(client, "weather clear"); mmCmd(client, "time set 6000"); shSetRd(client, 12); shGo(client, cx, bg + 120, cz, -90.0F, 20.0F); });
+        shShot("farcmpb", 3.0, "#stable", () -> {});
+        shShot("farcmpb", 2.0, "#far", () -> { shFarLog = -10.0; });
+        shShot("farcmpb", 4, "sh-fc-c1.png", () -> shGo(client, cx, bg + 120, cz, -90.0F, 20.0F));
+        shShot("farcmpb", 3, "sh-fc-c3.png", () -> shGo(client, cx, bg + 90, cz, 180.0F, 14.0F));
         // ---- 遠景裡的建築：在載入範圍裡蓋一座塔，等小地圖記下來，再飛到 900 格外回頭看（地圖資料併進遠景）
         shShot("farbuild", 4.0, "", () -> {
             try { Module mm = ModuleManager.byName("Minimap"); if (mm != null) mm.setEnabled(true); } catch (Throwable t) { skip("minimap on", t); }
@@ -6961,6 +7420,19 @@ public final class DevShot {
         shShot("skyjit", 8, "#burst:16:sh-sj1-still", () -> { mmCmd(client, "weather clear"); mmCmd(client, "time set 6000"); shGo(client, cx, vy, cz, 90.0F, 2.0F); });
         shShot("skyjit", 2, "#burst:16:sh-sj2-pan", () -> { shGo(client, cx, vy, cz, 90.0F, 2.0F); shSpin = 20.0; });
         shShot("skyjit", 3, "#burst:16:sh-sj3-up", () -> { shSpin = 0.0; shGo(client, cx, vy, cz, 90.0F, -30.0F); });
+        // ---- 全域光（GlobalLight：iOS 的 LightSourceSupport）：轉頭時快捷欄邊上的高光繞著走，停下約 3 秒後淡出、回原位、淡入；
+        //      聊天畫面開著時改由游標移動帶動（2026-12-10）
+        shShot("glight", 6, "sh-gl0-rest.png", () -> { client.gui.setScreen(null); mmCmd(client, "weather clear"); mmCmd(client, "time set 6000");
+            shHud(client, false); shGo(client, cx, vy, cz, 90.0F, -55.0F); });
+        shShot("glight", 0.5, "sh-gl1-turn.png", () -> { glLog("rest"); shSpin = 120.0; });
+        shShot("glight", 0.5, "sh-gl2-turn.png", () -> glLog("turn 0.5 s"));
+        shShot("glight", 1.0, "sh-gl3-hold.png", () -> { glLog("turn 1 s"); shSpin = 0.0; });
+        shShot("glight", 5.0, "sh-gl4-back.png", () -> glLog("held 1 s"));
+        shShot("glight", 1.0, "", () -> { glLog("held 6 s"); client.gui.setScreen(new dev.s1mp1e.client.gui.S1mp1eConfigScreen()); });
+        shShot("glight", 0.7, "sh-gl5-mouse.png", () -> { glLog("settings open"); glMouse = 1; glMouseT0 = System.nanoTime(); });
+        shShot("glight", 0.7, "sh-gl6-mouse.png", () -> glLog("cursor 0.7 s"));
+        shShot("glight", 4.5, "sh-gl7-mouse-rest.png", () -> { glLog("cursor 1.4 s"); glMouse = 0; });
+        shShot("glight", 0.5, "", () -> { glLog("cursor still 4.5 s"); client.gui.setScreen(null); });
         shShot("noon", 11, "sh-01-noon-east.png", () -> { mmCmd(client, "weather clear"); mmCmd(client, "time set 6000"); shGo(client, cx, vy, cz, -90.0F, 12.0F); });
         shShot("noon", 3, "sh-02-noon-south.png", () -> shGo(client, cx, vy, cz, 0.0F, 12.0F));
         shShot("noon", 3, "sh-03-noon-west.png", () -> shGo(client, cx, vy, cz, 90.0F, 12.0F));
@@ -7447,7 +7919,7 @@ public final class DevShot {
     /**
      * 光影包的畫面檢查：照鏡頭表一張一張拍，然後量幀時間（鏡頭以每秒 40 度橫搖）：光影開、關、再開。
      * 環境變數：S1MP1E_SHADER_SECTIONS = 只拍這些區段（逗號分隔：noon,scene,entities,sunset,fullmoon,newmoon,sunrise,rain,rainbow,
-     * materials,held,end）；
+     * materials,held,end；glight = 全域光：轉頭 / 游標帶動玻璃高光，S1MP1E_LIGHT_DEBUG=1 把高光帶畫成紅色）；
      * S1MP1E_SHADER_FPS=0 = 不量幀時間。幀率上限與垂直同步維持玩家自己的設定。
      */
     private static void stepShader(Minecraft client) {
@@ -7579,6 +8051,14 @@ public final class DevShot {
             return;
         }
         double secs = (now - shT0) / 1e9;
+        if (glMouse != 0) {
+            com.mojang.blaze3d.platform.Window win = client.getWindow();
+            double ph = (now - glMouseT0) / 1e9;
+            double mx = win.getScreenWidth() * (0.5 + 0.35 * Math.sin(ph * 2.6)), my2 = win.getScreenHeight() * (0.5 + 0.25 * Math.sin(ph * 1.7));
+            client.mouseHandler.onMove(win.handle(), mx, my2, mx - glMx, my2 - glMy);
+            glMx = mx;
+            glMy = my2;
+        }
         if (shSpin != 0.0 || shFly != 0.0) {
             double mdt = shMotionNs == 0L ? 0.0 : Math.min(0.1, (now - shMotionNs) / 1e9);
             float my = player.getYRot() + (float) (shSpin * mdt);
@@ -7635,9 +8115,9 @@ public final class DevShot {
                     if (!(stable && sodiumTerrainDone()) && secs < 120.0) return;
                     System.out.println("[S1mp1e][DevShot] shader shots: world stable after " + Math.round(secs) + " s, loaded chunks " + chunks);
                 } else if ("#far".equals(s[1])) {   // 遠景地形：等附近的種子資料與網格都算好（最多 150 秒）
-                    if (secs - shFarLog > 5.0) { shFarLog = secs; System.out.println("[S1mp1e][DevShot] far t=" + Math.round(secs) + " " + dev.s1mp1e.client.real.RealFar.stats()); }
-                    if (!dev.s1mp1e.client.real.RealFar.quiet() && secs < 150.0) return;
-                    System.out.println("[S1mp1e][DevShot] far ready after " + Math.round(secs) + " s: " + dev.s1mp1e.client.real.RealFar.stats());
+                    if (secs - shFarLog > 5.0) { shFarLog = secs; System.out.println("[S1mp1e][DevShot] far t=" + Math.round(secs) + " " + (dev.s1mp1e.client.real.vox.VoxFar.active() ? dev.s1mp1e.client.real.vox.VoxFar.stats() : dev.s1mp1e.client.real.RealFar.stats())); }
+                    if (!(dev.s1mp1e.client.real.vox.VoxFar.active() ? dev.s1mp1e.client.real.vox.VoxFar.quiet() : dev.s1mp1e.client.real.RealFar.quiet()) && secs < shFarWait()) return;
+                    System.out.println("[S1mp1e][DevShot] far ready after " + Math.round(secs) + " s: " + (dev.s1mp1e.client.real.vox.VoxFar.active() ? dev.s1mp1e.client.real.vox.VoxFar.stats() : dev.s1mp1e.client.real.RealFar.stats()));
                     shFarLog = -10.0;
                 } else if (((String) s[1]).startsWith("#fburst:")) {
                     // 快速連拍：#fburst:<幀數>:<前綴> —— 每一幀讀回畫面、縮成 1/4 留在記憶體（不寫檔，幀率掉得少），讀回都到了再一次寫出
@@ -7806,9 +8286,233 @@ public final class DevShot {
     // ---- TNT countdown + item cooldown rings (S1MP1E_SHOT_MODE=tnt) ----
     private static boolean tntMode;
 
+    // ---- reload (S1MP1E_SHOT_MODE=reload)：資源重新載入（F3+T、換資源包、換語言）之後，我們留著的管線還能不能用 ----
+
+    private static boolean reloadMode;
+    private static int rlStage;
+    private static long rldT0, rldMark;
+    private static float rlYaw;
+    private static java.util.concurrent.CompletableFuture<Void> rlFuture;
+    /** 重新載入前留著的四條管線：動態模糊、彈出選單的變形玻璃、玻璃披風、刀的 GPU 蒙皮（12-06..12-09 當機堆疊裡的呼叫者）。 */
+    private static final String[][] RL_PIPES = {
+            {"dev.s1mp1e.client.post.MotionBlur", "accum", "motion blur"},
+            {"com.seagull.liquidglass.client.render.MorphGlass", "pipeline", "popover morph glass"},
+            {"dev.s1mp1e.client.cape.GlassCape", "pipeline", "glass cape"},
+            {"dev.s1mp1e.client.knife.GpuSkin", "compiled", "knife skinning"}};
+    private static final Object[] rlOld = new Object[RL_PIPES.length];
+
+    private static Object rlStatic(String cls, String name) {
+        try {
+            java.lang.reflect.Field f = Class.forName(cls).getDeclaredField(name);
+            f.setAccessible(true);
+            return f.get(null);
+        } catch (Throwable t) {
+            return null;
+        }
+    }
+
+    private static void rlTurn(LocalPlayer player) {
+        rlYaw += 4.0F;
+        player.setYRot(rlYaw);
+        player.yRotO = rlYaw;
+    }
+
+    private static void rlOpenConfig(Minecraft client) {
+        dev.s1mp1e.client.Module target = null;
+        for (dev.s1mp1e.client.Module m : dev.s1mp1e.client.ModuleManager.all()) {
+            for (dev.s1mp1e.client.Setting st : m.settings)
+                if (!st.hidden && st.type == dev.s1mp1e.client.Setting.Type.MODE && !st.isKey) { target = m; break; }
+            if (target != null) break;
+        }
+        open(client, new dev.s1mp1e.client.gui.S1mp1eConfigScreen(target), "reload pulldown config");
+    }
+
+    /** Click the config screen's first pull-down (its popover morphs out of the trigger: MorphGlass). */
+    private static boolean rlClickPullDown(Minecraft client) {
+        dev.s1mp1e.client.gui.widget.PullDownWidget pw = null;
+        Object list = pdObj(currentScreen(client), "widgets");
+        if (list instanceof java.util.List<?> l)
+            for (Object w : l) if (w instanceof dev.s1mp1e.client.gui.widget.PullDownWidget p) { pw = p; break; }
+        if (pw == null) return false;
+        float[] b = pw.triggerBox();
+        net.minecraft.client.input.MouseButtonInfo left = new net.minecraft.client.input.MouseButtonInfo(
+                com.mojang.blaze3d.platform.InputConstants.MOUSE_BUTTON_LEFT, 0);
+        currentScreen(client).mouseClicked(new net.minecraft.client.input.MouseButtonEvent((b[0] + b[2]) / 2.0, (b[1] + b[3]) / 2.0, left), false);
+        return true;
+    }
+
+    /**
+     * 12-06..12-09 在 Vulkan 的當機：資源重新載入關掉管線快取發出去的每一條管線，我們留著的舊管線一畫，驅動在綁定 / 推送描述子時讀到已釋放的
+     * 記憶體。這裡讓四條管線都先畫過（Real 光影關掉，動態模糊才是 MotionBlur 自己畫；手上的刀；第三人稱的玻璃披風；設定畫面下拉選單的
+     * 變形玻璃）→ 重新載入資源（= F3+T）→ 四個再各畫一次（修好之前，Vulkan 在重新載入後第一次畫就當掉）→ 記下舊的有沒有被關掉、有沒有換新。
+     */
+    private static void stepReload(Minecraft client) {
+        LocalPlayer player = client.player;
+        Module mb = ModuleManager.byName("MotionBlur");
+        Module real = ModuleManager.byName("RealShaders");
+        if (player == null || client.gui == null || mb == null) { frames = 0; phase = P_DRAIN; return; }
+        long ms = System.currentTimeMillis();
+        long since = ms - rldMark;
+        try {
+            if (rlStage != 9) { try { client.gui.toastManager().clear(); } catch (Throwable ignored) {} }
+            switch (rlStage) {
+                case 0 -> {
+                    try { client.options.pauseOnLostFocus = false; } catch (Throwable ignored) {}
+                    if (real != null) real.setEnabled(false);
+                    mmCmd(client, "gamemode creative");
+                    mmCmd(client, "time set noon");
+                    rldMark = ms; rlStage = 1;
+                }
+                case 1 -> { if (since >= 1500L) {
+                        Setting st = mb.setting("Blur strength");
+                        if (st != null) st.doubleValue = 0.5D;
+                        mb.setEnabled(true);
+                        rlYaw = player.getYRot();
+                        rldMark = ms; rlStage = 2; } }
+                // before the reload: motion blur + the knife (turning), the cape (third person), a popover (config pull-down)
+                case 2 -> { rlTurn(player); if (since >= 3000L) {
+                        capture(client, "reload-before.png");
+                        client.options.setCameraType(net.minecraft.client.CameraType.THIRD_PERSON_BACK);
+                        rldMark = ms; rlStage = 3; } }
+                case 3 -> { if (since >= 1500L) {
+                        client.options.setCameraType(net.minecraft.client.CameraType.FIRST_PERSON);
+                        rlOpenConfig(client);
+                        rldMark = ms; rlStage = 4; } }
+                case 4 -> { if (since >= 1500L) { rlClickPullDown(client); rldMark = ms; rlStage = 5; } }
+                case 5 -> { if (since >= 1200L) {
+                        boolean morphBefore = com.seagull.liquidglass.client.render.MorphGlass.lastDrawn;
+                        close(client);
+                        StringBuilder sb = new StringBuilder();
+                        for (int i = 0; i < RL_PIPES.length; i++) {
+                            rlOld[i] = rlStatic(RL_PIPES[i][0], RL_PIPES[i][1]);
+                            sb.append(i == 0 ? "" : ", ").append(RL_PIPES[i][2]).append(rlOld[i] != null ? " made" : " NOT MADE");
+                        }
+                        System.out.println("[S1mp1e][DevShot] reload: before the reload: " + sb + " (popover glass drawn=" + morphBefore
+                                + ", Real " + (real != null && real.enabled ? "on" : "off") + "); reloading resources like F3+T");
+                        rlFuture = client.reloadResourcePacks();
+                        rldMark = ms; rlStage = 6; } }
+                case 6 -> {
+                    rlTurn(player);
+                    if (rlFuture != null && rlFuture.isDone() && client.gui.overlay() == null) {
+                        StringBuilder sb = new StringBuilder();
+                        for (int i = 0; i < RL_PIPES.length; i++) {
+                            boolean closed = rlOld[i] instanceof com.mojang.renderpearl.api.pipeline.CompiledRenderPipeline c && c.isClosed();
+                            sb.append(i == 0 ? "" : ", ").append(RL_PIPES[i][2]).append(closed ? " CLOSED" : " open");
+                        }
+                        System.out.println("[S1mp1e][DevShot] reload: done after " + since + " ms; the old pipelines: " + sb);
+                        rldMark = ms; rlStage = 7;
+                    } else if (since > 60000L) {
+                        System.out.println("[S1mp1e][DevShot] reload: did not finish in 60 s");
+                        frames = 0; phase = P_DRAIN;
+                    }
+                }
+                // after the reload: the same four again
+                case 7 -> { rlTurn(player); if (since >= 3000L) {
+                        capture(client, "reload-after-blur.png");
+                        client.options.setCameraType(net.minecraft.client.CameraType.THIRD_PERSON_BACK);
+                        mmCmd(client, "gamemode survival");
+                        rldMark = ms; rlStage = 8; } }
+                case 8 -> { if (since >= 2000L) {
+                        capture(client, "reload-after-cape.png");
+                        client.options.setCameraType(net.minecraft.client.CameraType.FIRST_PERSON);
+                        frames = 0; rlStage = 9; } }
+                case 9 -> {
+                    if (ttScene(client, "reload-after-tooltip", () -> {
+                                ttFillInventory(client);
+                                open(client, new InventoryScreen(player), "reload inventory");
+                            }, null, s -> s instanceof InventoryScreen ? ttSlotCenter(s, 10) : null)) {
+                        close(client);
+                        rldMark = ms; rlStage = 10;
+                    }
+                }
+                case 10 -> { if (since >= 500L) {
+                        com.seagull.liquidglass.client.render.MorphGlass.lastDrawn = false;
+                        rlOpenConfig(client);
+                        rldMark = ms; rlStage = 11; } }
+                case 11 -> { if (since >= 1500L) {
+                        if (!rlClickPullDown(client)) System.out.println("[S1mp1e][DevShot] reload: no pull-down to open");
+                        rldMark = ms; rlStage = 12; } }
+                case 12 -> { if (since >= 1200L) {
+                        capture(client, "reload-after-popover.png");
+                        StringBuilder sb = new StringBuilder();
+                        for (int i = 0; i < RL_PIPES.length; i++) {
+                            Object now = rlStatic(RL_PIPES[i][0], RL_PIPES[i][1]);
+                            boolean fresh = now instanceof com.mojang.renderpearl.api.pipeline.CompiledRenderPipeline c && !c.isClosed() && now != rlOld[i];
+                            sb.append(i == 0 ? "" : ", ").append(RL_PIPES[i][2]).append(fresh ? " replaced" : now == null ? " none" : " NOT REPLACED");
+                        }
+                        System.out.println("[S1mp1e][DevShot] reload: drawn again after the reload without a crash: " + sb
+                                + " (popover glass drawn=" + com.seagull.liquidglass.client.render.MorphGlass.lastDrawn
+                                + ", tooltip split draw " + com.seagull.liquidglass.client.render.TooltipLayer.lastSplitDrawIndex + ")");
+                        close(client);
+                        frames = 0; phase = P_DRAIN; } }
+                default -> { }
+            }
+        } catch (Throwable t) {
+            skip("reload step " + rlStage, t);
+            frames = 0; phase = P_DRAIN;
+        }
+    }
+
+    // ---- guest (S1MP1E_SHOT_MODE=guest)：第二個正版帳號用啟動器的「加入」（--join → quick play）連進另一個遊戲開放的世界 ----
+
+    private static boolean guestMode;
+    /** 主人那一邊（S1MP1E_WAIT_GUEST=1）：網址出來後等朋友進來，拍玩家列表和聊天的「加入了遊戲」，等朋友離開才停止邀請。 */
+    private static boolean waitGuest;
+    private static int guestStep;
+    private static long guestT0, guestMark;
+
+    /**
+     * 朋友那一邊：遊戲一開就由 quick play 連到 e4mc 的網址。進到世界 → 記下自己的名字、伺服器位址和世界裡的玩家 → 按住 Tab 拍玩家
+     * 列表 → 8 秒後再拍一張 → 結束（離開世界）。連不上（DisconnectedScreen）就記下畫面上的原因、拍一張、結束。
+     */
+    private static void stepGuest(Minecraft client) {
+        long ms = System.currentTimeMillis();
+        if (guestT0 == 0L) guestT0 = ms;
+        long t = ms - guestT0;
+        try {
+            Screen s = currentScreen(client);
+            switch (guestStep) {
+                case 0 -> {
+                    boolean in = client.level != null && client.player != null && client.getConnection() != null
+                            && client.getSingleplayerServer() == null && s == null;
+                    if (in) {
+                        var sd = client.getCurrentServer();
+                        System.out.println("[S1mp1e][DevShot] guest: in the friend's world after " + t + " ms ("
+                                + (sd == null ? "?" : sd.ip) + ") as " + client.getUser().getName());
+                        try { client.options.pauseOnLostFocus = false; } catch (Throwable ignored) {}
+                        guestMark = ms; guestStep = 1;
+                    } else if (s instanceof net.minecraft.client.gui.screens.DisconnectedScreen) {
+                        System.out.println("[S1mp1e][DevShot] guest: COULD NOT JOIN after " + t + " ms: " + s.getNarrationMessage().getString());
+                        guestMark = ms; guestStep = 8;
+                    } else if (t > 150000L) {
+                        System.out.println("[S1mp1e][DevShot] guest: never got in after " + t + " ms (screen "
+                                + (s == null ? "none" : s.getClass().getName()) + ")");
+                        guestMark = ms; guestStep = 8;
+                    }
+                }
+                case 1 -> { if (ms - guestMark >= 5000L) { client.options.keyPlayerList.setDown(true); guestMark = ms; guestStep = 2; } }
+                case 2 -> { if (ms - guestMark >= 700L) {
+                        List<String> names = new ArrayList<>();
+                        for (var pi : client.getConnection().getOnlinePlayers()) names.add(pi.getProfile().name());
+                        System.out.println("[S1mp1e][DevShot] guest: players in this world " + names);
+                        capture(client, "guest-in.png");
+                        guestMark = ms; guestStep = 3; } }
+                case 3 -> { if (ms - guestMark >= 300L) { client.options.keyPlayerList.setDown(false); guestMark = ms; guestStep = 4; } }
+                case 4 -> { if (ms - guestMark >= 8000L) { capture(client, "guest-later.png"); frames = 0; phase = P_DRAIN; } }
+                case 8 -> { if (ms - guestMark >= 800L) { capture(client, "guest-failed.png"); frames = 0; phase = P_DRAIN; } }
+                default -> { }
+            }
+        } catch (Throwable e) {
+            skip("guest step " + guestStep, e);
+            frames = 0; phase = P_DRAIN;
+        }
+    }
+
     // ---- invite (S1MP1E_SHOT_MODE=invite)：暫停選單的「邀請朋友」→ e4mc 的網址 → 外面 ping 它 → 停止邀請 ----
 
     private static boolean inviteMode;
+    /** S1MP1E_SHOT_MODE=hostload（加上 S1MP1E_INVITE_ON_LOAD=1）：世界載入好後邀請的 sheet 要自己打開（連機分頁、啟動器的「開放世界給朋友」）。 */
+    private static boolean hostLoadMode;
     private static int invStep;
     private static long invT0, invMark;
 
@@ -7822,7 +8526,16 @@ public final class DevShot {
         if (invT0 == 0L) invT0 = ms;
         long t = ms - invT0;
         try {
+            if (hostLoadMode && invStep == 0) invStep = 100;
             switch (invStep) {
+                // hostload：不點任何東西，等邀請的 sheet 自己出來
+                case 100 -> {
+                    if (currentScreen(client) instanceof dev.s1mp1e.client.invite.InviteScreen || t > 20000L) {
+                        System.out.println("[S1mp1e][DevShot] hostload: invite sheet " + (currentScreen(client) instanceof dev.s1mp1e.client.invite.InviteScreen ? "opened by itself" : "DID NOT open") + " after " + t + " ms");
+                        invMark = ms; invStep = 101;
+                    }
+                }
+                case 101 -> { if (ms - invMark >= 500L) { capture(client, "hostload-open.png"); invMark = ms; invStep = 4; } }
                 case 0 -> { client.gui.setScreen(new net.minecraft.client.gui.screens.PauseScreen(true)); invStep = 1; }
                 case 1 -> { if (t >= 1500L) { capture(client, "invite-pause.png"); invStep = 2; } }
                 case 2 -> { if (t >= 1700L) {
@@ -7840,7 +8553,36 @@ public final class DevShot {
                         invMark = ms; invStep = 5;
                     }
                 }
-                case 5 -> { if (ms - invMark >= 800L) { capture(client, "invite.png"); dev.s1mp1e.client.invite.Invite.probeUpnpForTest(); invStep = 6; } }
+                case 5 -> { if (ms - invMark >= 800L) { capture(client, "invite.png"); dev.s1mp1e.client.invite.Invite.probeUpnpForTest();
+                        if (waitGuest) { invMark = ms; invStep = 20; } else invStep = 6; } }
+                // 等朋友（另一個遊戲、另一個正版帳號）用網址進來
+                case 20 -> {
+                    var srv = client.getSingleplayerServer();
+                    int n = srv == null ? 0 : srv.getPlayerCount();
+                    if (n >= 2) {
+                        System.out.println("[S1mp1e][DevShot] host: a friend joined " + (ms - invMark) + " ms after the address was out, players "
+                                + java.util.Arrays.toString(srv.getPlayerList().getPlayerNamesArray()));
+                        try { client.options.pauseOnLostFocus = false; } catch (Throwable ignored) {}
+                        client.gui.setScreen(null);   // 世界和聊天的「… 加入了遊戲」
+                        client.options.keyPlayerList.setDown(true);
+                        invMark = ms; invStep = 21;
+                    } else if (ms - invMark > 300000L) {
+                        System.out.println("[S1mp1e][DevShot] host: no friend joined in 300 s");
+                        capture(client, "host-nobody.png");
+                        dev.s1mp1e.client.invite.Invite.stop(); invMark = ms; invStep = 7;
+                    }
+                }
+                case 21 -> { if (ms - invMark >= 2500L) { capture(client, "host-guest.png"); invMark = ms; invStep = 22; } }
+                case 22 -> { if (ms - invMark >= 300L) { client.options.keyPlayerList.setDown(false); invMark = ms; invStep = 23; } }
+                case 23 -> {
+                    var srv = client.getSingleplayerServer();
+                    int n = srv == null ? 0 : srv.getPlayerCount();
+                    if (n < 2 || ms - invMark > 90000L) {
+                        System.out.println("[S1mp1e][DevShot] host: " + (n < 2 ? "the friend left" : "the friend is still here") + " after " + (ms - invMark) + " ms");
+                        invMark = ms; invStep = 24;
+                    }
+                }
+                case 24 -> { if (ms - invMark >= 2000L) { capture(client, "host-after.png"); dev.s1mp1e.client.invite.Invite.stop(); invMark = ms; invStep = 7; } }
                 case 6 -> { if (ms - invMark >= 40000L) { capture(client, "invite-later.png");
                         dev.s1mp1e.client.invite.Invite.stop(); invMark = ms; invStep = 7; } }
                 case 7 -> { if (ms - invMark >= 1500L) { capture(client, "invite-stopped.png"); frames = 0; phase = P_DRAIN; } }

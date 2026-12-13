@@ -31,7 +31,7 @@ public final class BossGhost {
    private static final int MARGIN = 2;
    private static final int GLASS_KNOBS = 0x80FFFF00;
    private static final int GLASS_OPACITY = 0xE6;
-   private static final int FILL_ARGB = 0xFF0A84FF;
+   private static final int FILL_ARGB = 0xFF0091FF;
    private static final int BAR_HEIGHT_FALLBACK = 5;
 
    private static final Set<UUID> drawn = new HashSet<>();

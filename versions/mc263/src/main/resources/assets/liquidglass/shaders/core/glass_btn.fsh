@@ -29,12 +29,12 @@ float lgPadFade(vec2 padFrac, vec2 elemPx, vec2 halfPx, vec2 p) {
 }
 layout(location = 0) out vec4 fragColor;
 
-const float BODY_A      = 0.13;  // resting body opacity (white)
+const float BODY_A      = 0.0;   // resting body opacity (white): none since the glass under it is iOS's (2026-12-11)
 const float LIFT_A      = 0.14;  // extra body opacity at full hover lift
-const float RIM_A       = 0.38;  // rim strength
+const float RIM_A       = 0.0;   // rim strength: none (iOS's glass draws its own edge light)
 const float RIM_PX      = 2.5;
 const float SHADOW_EXPAND = 14.0;
-const float SHADOW_FACTOR = 0.10;
+const float SHADOW_FACTOR = 0.0;    // iOS's glass casts its own shadow
 const vec2  SHADOW_OFFSET = vec2(0.0, 2.0);
 
 void main() {

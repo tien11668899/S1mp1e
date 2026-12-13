@@ -30,8 +30,8 @@ import net.minecraft.world.entity.player.Player;
 public final class AttackRingModule extends Module {
     public final Setting radius       = add(Setting.number("Ring radius", 11.0D, 4.0D, 30.0D));
     public final Setting width        = add(Setting.number("Ring width", 2.0D, 0.5D, 8.0D));
-    public final Setting color        = add(Setting.color("Ring colour", 0xFF0A84FF));
-    public final Setting readyColor   = add(Setting.color("Ready colour", 0xFF0A84FF));
+    public final Setting color        = add(Setting.color("Ring colour", 0xFF0091FF));
+    public final Setting readyColor   = add(Setting.color("Ready colour", 0xFF0091FF));
     public final Setting chroma       = add(Setting.bool("Chroma", false));
     public final Setting chromaSpeed  = add(Setting.number("Chroma speed", 1.0D, 0.1D, 5.0D));
     public final Setting glassTrack   = add(Setting.bool("Glass track", true));

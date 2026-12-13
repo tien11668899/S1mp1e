@@ -41,8 +41,9 @@ public final class TextFieldWidget extends Widget {
             // 編輯中：白字，後面一個藍色游標（和其他輸入一樣）
             GlassFont.draw(g, t, x1 - tw - 3f, cy - fh / 2f, 0xFFFFFF, alpha, false);
             long now = net.minecraft.util.Util.getMillis();
-            if (((now - caretT0) / 500L) % 2L == 0L) {
-                int cA = Math.round(alpha * 255f);
+            float caretA = com.seagull.liquidglass.client.animation.Ios.caretAlpha((now - caretT0) / 1000f);
+            if (caretA > 0f) {
+                int cA = Math.round(alpha * caretA * 255f);
                 GlassWidgets.fill(g, x1 - 2f, cy - fh / 2f, x1 - 1f, cy + fh / 2f, (cA << 24) | (IosSpec.TINT & 0xFFFFFF));
             }
             return;

@@ -42,7 +42,7 @@ public final class KeyWidget extends Widget {
         GlassFont.draw(g, t, x1 - GlassWidgets.strW(t), cy - fh / 2f, sec & 0xFFFFFF, Math.min(alpha, a), false);
         if (listening) {   // a caret after the prompt, as in type-in
             long now = net.minecraft.util.Util.getNanos();
-            float pulse = 0.30f + 0.70f * (0.5f + 0.5f * (float) Math.cos((now - listenStart) / 1.0e9 * Math.PI * 2 / 1.0));
+            float pulse = com.seagull.liquidglass.client.animation.Ios.caretAlpha((now - listenStart) / 1.0e9f);
             int cA = Math.round(alpha * 255f * pulse);
             GlassWidgets.fill(g, x1 + 1f, cy - fh / 2f, x1 + 2f, cy + fh / 2f, (cA << 24) | 0x0091FF);
         }

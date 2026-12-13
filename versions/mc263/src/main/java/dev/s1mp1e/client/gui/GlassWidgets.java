@@ -115,7 +115,7 @@ public final class GlassWidgets {
             // menu blur, so the panel uses max frost to read like mc1211's glass over the blurred background.
             int knobs = (0x00 << 24) | (clampByte(0.19f) << 16) | (0xFF << 8) | clampByte(alpha);
             TextureSetup ts = com.seagull.liquidglass.client.render.IosMaterial.THICK_DARK.textureSetup();   // iOS thick material: the full menu surface
-            add(g, new QuadState(GlassPipeline.glass(), ts, g.pose(), x0, y0, x1, y1, 12f, com.seagull.liquidglass.client.render.IosMaterial.THICK_DARK.apply(knobs), scissor()));
+            add(g, new QuadState(GlassPipeline.glassGlobal(), ts, g.pose(), x0, y0, x1, y1, 12f, com.seagull.liquidglass.client.render.IosMaterial.THICK_DARK.apply(knobs), scissor()));
             // very light dark scrim (mc1211: alpha*0.16, radius tracks the GLASS body corner = min*0.0475)
             roundRect(g, x0, y0, x1, y1, minSide * 0.0475f, (clampByte(alpha * 0.16f) << 24) | 0x1C1C1E);
             return;
@@ -137,7 +137,7 @@ public final class GlassWidgets {
         if (GlassPipeline.ensureReady() && GlassPipeline.usable()) {
             int knobs = (0x00 << 24) | (clampByte(Math.min(1f, 4f * r / minSide)) << 16) | (0xFF << 8) | clampByte(alpha);
             TextureSetup ts = bd(com.seagull.liquidglass.client.render.IosMaterial.THICK_DARK.textureSetup());   // iOS thick material: the full menu surface
-            addGlass(g, new QuadState(GlassPipeline.glass(), ts, g.pose(), x0, y0, x1, y1, 12f, com.seagull.liquidglass.client.render.IosMaterial.THICK_DARK.apply(knobs), scissor()));
+            addGlass(g, new QuadState(GlassPipeline.glassGlobal(), ts, g.pose(), x0, y0, x1, y1, 12f, com.seagull.liquidglass.client.render.IosMaterial.THICK_DARK.apply(knobs), scissor()));
             if (scrim > 0f) roundRect(g, x0, y0, x1, y1, r, (clampByte(alpha * scrim) << 24) | 0x1C1C1E);
             return;
         }
@@ -156,7 +156,7 @@ public final class GlassWidgets {
         float r = Math.min(radiusPx, minSide / 2f);
         if (GlassPipeline.ensureReady() && GlassPipeline.usable()) {
             int knobs = (0x00 << 24) | (clampByte(Math.min(1f, 4f * r / minSide)) << 16) | (0xFF << 8) | clampByte(alpha);
-            addGlass(g, new QuadState(GlassPipeline.glass(), bd(material.textureSetup()), g.pose(), x0, y0, x1, y1, 12f, material.apply(knobs), scissor()));
+            addGlass(g, new QuadState(GlassPipeline.glassGlobal(), bd(material.textureSetup()), g.pose(), x0, y0, x1, y1, 12f, material.apply(knobs), scissor()));
             if (scrim > 0f) roundRect(g, x0, y0, x1, y1, r, (clampByte(alpha * scrim) << 24) | 0x1C1C1E);
             return;
         }
@@ -242,6 +242,81 @@ public final class GlassWidgets {
         }
     }
 
+    /**
+     * A capsule of glass group {@code group} (an iOS glass container, {@link com.seagull.liquidglass.client.render.GlassGroups}):
+     * glass of one group merges where it comes close (QuartzCore's sdf_union, smoothness {@code smoothPt} pt) and has one
+     * material, its tallest member's ({@code material}: CHROME_DARK = bar glass, TOOLBAR_BUTTON = button glass). The box
+     * registered is the one drawn, through the pose (the tab bar's flex, a pressed button's lift and stretch).
+     */
+    public static void groupCapsule(GuiGraphicsExtractor g, float x0, float y0, float x1, float y1, float alpha,
+                                    com.seagull.liquidglass.client.render.IosMaterial material, int group, float smoothPt) {
+        groupCapsule(g, x0, y0, x1, y1, alpha, material, group, smoothPt, null);
+    }
+
+    /**
+     * {@link #groupCapsule} for glass whose look flips (UIKit, over a very bright backdrop): {@code key} is the widget, whose
+     * content reads the same look ({@link com.seagull.liquidglass.client.render.GlassGroups#look}); group 0 = its own.
+     */
+    public static void groupCapsule(GuiGraphicsExtractor g, float x0, float y0, float x1, float y1, float alpha,
+                                    com.seagull.liquidglass.client.render.IosMaterial material, int group, float smoothPt, Object key) {
+        if (x1 <= x0 || y1 <= y0 || alpha <= 0.004f) return;
+        if (group <= 0) group = com.seagull.liquidglass.client.render.GlassGroups.solo();
+        if (!(GlassPipeline.ensureReady() && GlassPipeline.btnUsable() && GlassPipeline.capsuleUsable())) {
+            capsule(g, x0, y0, x1, y1, alpha, material, false);
+            return;
+        }
+        org.joml.Vector2f a = g.pose().transformPosition(x0, y0, new org.joml.Vector2f());
+        org.joml.Vector2f b = g.pose().transformPosition(x1, y1, new org.joml.Vector2f());
+        float s = (float) Math.max(1, net.minecraft.client.Minecraft.getInstance().getWindow().getGuiScale());
+        float fbPerPt = s * dev.s1mp1e.client.gui.ios.IosSpec.px(1f);
+        int kind = material == com.seagull.liquidglass.client.render.IosMaterial.TOOLBAR_BUTTON
+                ? com.seagull.liquidglass.client.render.GlassGroups.KIND_BUTTON : com.seagull.liquidglass.client.render.GlassGroups.KIND_BAR;
+        int slot = com.seagull.liquidglass.client.render.GlassGroups.add(group, smoothPt * fbPerPt, kind,
+                Math.min(a.x, b.x) * s, Math.min(a.y, b.y) * s, Math.max(a.x, b.x) * s, Math.max(a.y, b.y) * s, key);
+        if (slot < 0) {
+            capsule(g, x0, y0, x1, y1, alpha, material, false);
+            return;
+        }
+        com.seagull.liquidglass.client.render.IosMaterial m = com.seagull.liquidglass.client.render.IosMaterial.GROUP;
+        addGlass(g, new QuadState(GlassPipeline.capsule(), bd(m.textureSetup()), g.pose(), x0, y0, x1, y1, 10f,
+                m.color((slot << 16) | 0xFF00 | clampByte(alpha)), scissor()));
+    }
+
+    /**
+     * The tab bar's resting selection as iOS draws it (UITabSelectionView, the launcher's): the bar's own glass under it,
+     * blurred and lifted by a colour matrix — a lighter, milky capsule (ios_glass.glsl igTabSelection). The glass backdrop
+     * holds no GUI, so the shader rebuilds the platter (px0..px1, same coordinates as the selection, in iOS pt under the
+     * bar's pose): vertex red = its centre's offset from the selection's in 2 pt steps (128 = 0), green = its half width
+     * in 2 pt steps.
+     */
+    public static void tabSelection(GuiGraphicsExtractor g, float x0, float y0, float x1, float y1, float alpha,
+                                    float px0, float px1) {
+        if (x1 <= x0 || y1 <= y0 || alpha <= 0.004f) return;
+        if (GlassPipeline.ensureReady() && GlassPipeline.btnUsable() && GlassPipeline.capsuleUsable()) {
+            com.seagull.liquidglass.client.render.IosMaterial m = com.seagull.liquidglass.client.render.IosMaterial.TAB_SELECTION;
+            int dx = Math.max(0, Math.min(255, Math.round(((px0 + px1) - (x0 + x1)) / 4f) + 128));
+            int hw = Math.max(0, Math.min(255, Math.round((px1 - px0) / 4f)));
+            addGlass(g, new QuadState(GlassPipeline.capsule(), bd(m.textureSetup()), g.pose(), x0, y0, x1, y1, 2f,
+                    m.color((dx << 16) | (hw << 8) | clampByte(alpha)), scissor()));
+        } else {
+            roundRect(g, x0, y0, x1, y1, Math.min(x1 - x0, y1 - y0) / 2f, (clampByte(alpha * 0.2f) << 24) | 0xFFFFFF);
+        }
+    }
+
+    /**
+     * An iOS 26 home-screen widget's body (SpringBoard's small widget, as the launcher's 最近更新): {@code argb} with iOS's
+     * continuous corners of radius {@code r} and the widget's rim lit by the global light (glass_widget.fsh). Without
+     * that pipeline, a plain rounded fill.
+     */
+    public static void widget(GuiGraphicsExtractor g, float x0, float y0, float x1, float y1, int argb, float r) {
+        if (x1 <= x0 || y1 <= y0 || ((argb >>> 24) & 0xFF) == 0) return;
+        if (GlassPipeline.ensureReady() && GlassPipeline.widgetUsable()) {
+            add(g, new RoundRectRenderState(GlassPipeline.widget(), g.pose(), x0, y0, x1, y1, r, argb, scissor()));
+        } else {
+            fillRound(g, x0, y0, x1, y1, argb, r);
+        }
+    }
+
     /** Coloured rounded fill (float geometry). */
     public static void fillRound(GuiGraphicsExtractor g, float x0, float y0, float x1, float y1, int argb, float r) {
         if (x1 <= x0 || y1 <= y0 || ((argb >>> 24) & 0xFF) == 0) return;
@@ -294,6 +369,69 @@ public final class GlassWidgets {
      * @param colRight   band colour right of the split / whole band when not split (ARGB)
      * @param alpha      widget / screen opacity 0..1
      */
+    /**
+     * The lens a UISlider knob lifts into, as iOS draws it (the Brightness slider's lens read from iOS's glass uniforms;
+     * the launcher's slider_lens): clear in the middle, its rim refracting what the GUI drew under it — the row, the track
+     * and the fill (a glass layer) — face 0.9 c + 0.1, a blue-grey shadow, the innerShadowView along its top; the white
+     * knob fades out over it as it lifts. (cx, cy) its centre, (hw, hh) its half size now (lift and stretch applied),
+     * {@code lift} 0 the resting knob … 1 the lens.
+     */
+    public static void sliderLens(GuiGraphicsExtractor g, float cx, float cy, float hw, float hh, float lift, float alpha) {
+        float m = clamp01(lift);
+        float x0 = cx - hw, x1 = cx + hw, y0 = cy - hh, y1 = cy + hh, r = Math.min(hw, hh);
+        float glassA = alpha * Math.min(1f, 4f * m);
+        if (glassA > 0.004f) {
+            if (GlassPipeline.ensureReady() && GlassPipeline.capsuleUsable()) {
+                beginLayer(g);
+                com.seagull.liquidglass.client.render.IosMaterial mat = com.seagull.liquidglass.client.render.IosMaterial.SLIDER_LENS;
+                addGlass(g, new QuadState(GlassPipeline.capsule(), bd(mat.textureSetup()), g.pose(), x0, y0, x1, y1,
+                        dev.s1mp1e.client.gui.ios.IosSpec.px(24f), mat.color(0xFF0000 | (clampByte(m) << 8) | clampByte(glassA)), scissor()));
+                endLayer(g);
+            } else {
+                fillRound(g, x0, y0, x1, y1, (clampByte(glassA * 0.34f) << 24) | 0x1C1C1E, r);
+            }
+        }
+        float whiteA = alpha * (1f - m);
+        if (whiteA > 0.004f) fillRound(g, x0, y0, x1, y1, (clampByte(whiteA) << 24) | 0xFFFFFF, r);
+    }
+
+    /** {@link #sliderLens}: the lens every UIKit control lifts into (the switch's CA inputs, read in rL3, are the slider
+     *  lens's scaled by its height) — switches, sliders, the scrollbar's thumb. */
+    public static void iosLens(GuiGraphicsExtractor g, float cx, float cy, float hw, float hh, float lift, float alpha) {
+        sliderLens(g, cx, cy, hw, hh, lift, alpha);
+    }
+
+    /**
+     * The tab bar's lifted selection lens as iOS draws it (Clock's, read rC2-rC4; the launcher's Material::lens): the
+     * bar under it refracted at its rim (a glass layer: it reads the GUI drawn so far), no blur, a soft black shadow and
+     * the innerShadowView along its top. {@code lift} 0 … 1.
+     */
+    public static void tabLens(GuiGraphicsExtractor g, float x0, float y0, float x1, float y1, float lift, float alpha) {
+        controlLens(g, x0, y0, x1, y1, lift, alpha, 0xFF);
+    }
+
+    /** A segmented control's lifted selection lens: UIKit's control lens (iOS lab rL7: inner refraction −h/4 over 0.1 h
+     *  of its own height, the BackdropView's 9 pt displacement, a black shadow 0.1 / 8 / 7 down and the innerShadowView
+     *  0.12 / 3 / 7), the tab bar lens's material scaled by this lens's height. */
+    public static void segmentLens(GuiGraphicsExtractor g, float x0, float y0, float x1, float y1, float lift, float alpha) {
+        controlLens(g, x0, y0, x1, y1, lift, alpha, 0x80);
+    }
+
+    private static void controlLens(GuiGraphicsExtractor g, float x0, float y0, float x1, float y1, float lift, float alpha, int red) {
+        float m = clamp01(lift);
+        float a = alpha * Math.min(1f, 4f * m);
+        if (a <= 0.004f || x1 <= x0 || y1 <= y0) return;
+        if (GlassPipeline.ensureReady() && GlassPipeline.capsuleUsable()) {
+            // (not a glass layer: inside the tab bar a layer split made the platter's rim refract the bar's own icons;
+            // the lens reads the clean backdrop, as the old lens did)
+            com.seagull.liquidglass.client.render.IosMaterial mat = com.seagull.liquidglass.client.render.IosMaterial.TAB_LENS;
+            addGlass(g, new QuadState(GlassPipeline.capsule(), bd(mat.textureSetup()), g.pose(), x0, y0, x1, y1,
+                    dev.s1mp1e.client.gui.ios.IosSpec.px(24f), mat.color((red << 16) | (clampByte(m) << 8) | clampByte(a)), scissor()));
+        } else {
+            lens(g, x0, y0, x1, y1, a);
+        }
+    }
+
     public static void knobLens(GuiGraphicsExtractor g, float cx, float cy, float hw, float hh, float morph, float lensScale,
                                 float trackX0, float trackX1, float trackHalfH, float splitX,
                                 int colLeft, int colRight, float alpha) {

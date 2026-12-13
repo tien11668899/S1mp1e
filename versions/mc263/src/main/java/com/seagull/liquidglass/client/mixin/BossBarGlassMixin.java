@@ -26,7 +26,7 @@ import org.spongepowered.asm.mixin.injection.callback.CallbackInfo;
  * Boss bar = the S1mp1e slider look (user: "血量的顏色要跟滑桿底部一樣是藍的, 藍色血量的下一層就放形狀一樣(照比例稍大,
  * 最左右邊比現在更圓)的液態玻璃"):
  * <ul>
- *   <li>the health fill is the config slider's blue ({@code 0x0A84FF}) as a capsule with fully round ends;</li>
+ *   <li>the health fill is the config slider's blue ({@code 0x0091FF}) as a capsule with fully round ends;</li>
  *   <li>under it, a liquid-glass capsule of the same shape, {@link #MARGIN} GUI px larger on every side, so the two are
  *       concentric (glass radius = fill radius + margin) and the ends are true semicircles
  *       ({@link GlassPipeline#capsule()}; the regular glass program caps the corner at a quarter of the short side).</li>
@@ -41,7 +41,7 @@ public abstract class BossBarGlassMixin {
    @Shadow @Final private static int BAR_HEIGHT;
 
    /** The config slider's fill blue (iOS systemBlue), opaque. */
-   private static final int FILL_ARGB = 0xFF0A84FF;
+   private static final int FILL_ARGB = 0xFF0091FF;
    /** Glass capsule reaches this far past the fill on every side (concentric). */
    private static final int MARGIN = 2;
    /** Frost 0.5, full-capsule corner knob, no lift; low byte = opacity. */

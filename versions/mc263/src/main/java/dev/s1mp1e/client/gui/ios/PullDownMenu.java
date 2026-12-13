@@ -31,11 +31,27 @@ public final class PullDownMenu {
     private final TriggerPainter triggerPainter;
     private final MorphPopover pop;
 
+    /** Where the text starts (pt): the check column only when the menu has checks. */
+    private final float textX;
     private int hover = -1;
     private final Motion.Spring hoverY = new Motion.Spring(Ios.TAB_TRACK, 0f);
     private final Motion.Spring hoverA = new Motion.Spring(Ios.QUICK, 0f);
     private final Motion.Clock clock = new Motion.Clock();
     private boolean hoverPlaced;
+    // a press held inside the open menu (UIKit's menu flex, rA2 / rA8): where it began (GUI px), the list view's stretch
+    // kx, ky and drift x, y on the menu spec's springs (held: tracking 0.625 / 0.262; let go: 0.5 / 0.6), its LittleGlow
+    private boolean held;
+    private float px0, py0;
+    private final com.seagull.liquidglass.client.animation.IosSpring[] flex = {
+            new com.seagull.liquidglass.client.animation.IosSpring(0f, 0.625f, 0.262f), new com.seagull.liquidglass.client.animation.IosSpring(0f, 0.625f, 0.262f),
+            new com.seagull.liquidglass.client.animation.IosSpring(0f, 0.625f, 0.262f), new com.seagull.liquidglass.client.animation.IosSpring(0f, 0.625f, 0.262f)};
+    private final com.seagull.liquidglass.client.animation.IosSpring glow = new com.seagull.liquidglass.client.animation.IosSpring(0f, 1f, 0.1f);
+    private final com.seagull.liquidglass.client.animation.IosSpring glowX = new com.seagull.liquidglass.client.animation.IosSpring(0f, 1f, 0.1f);
+    private final com.seagull.liquidglass.client.animation.IosSpring glowY = new com.seagull.liquidglass.client.animation.IosSpring(0f, 1f, 0.1f);
+    private long flexNs;
+    /** DevShot: the pointer the menu sees (GUI px) and whether the left button counts as held; null = the real ones. */
+    public static double[] testPointer;
+    public static Boolean testDown;
 
     /**
      * @param labels         the items, top to bottom
@@ -50,10 +66,11 @@ public final class PullDownMenu {
         this.selected = selected;
         this.onPick = onPick;
         this.triggerPainter = triggerPainter;
-        // size: iOS's 250 pt, wider when a label needs it (label at 58 pt, 16 pt trailing)
+        // size: iOS's 250 pt, wider when a label needs it (text at 28 pt, or 40.67 with the check column; 28 pt trailing)
         float need = 0f;
         for (String l : labels) need = Math.max(need, GlassWidgets.strW(l));
-        float w = Math.max(px(IosSpec.MENU_W), px(IosSpec.MENU_LABEL_X + IosSpec.MENU_TRAILING) + need);
+        this.textX = selected >= 0 ? IosSpec.MENU_TEXT_X_CHECK : IosSpec.MENU_TEXT_X;
+        float w = Math.max(px(IosSpec.MENU_W), px(textX + IosSpec.MENU_TRAILING) + need);
         float h = px(2f * IosSpec.MENU_INSET_V + labels.length * IosSpec.MENU_ROW);
         pop = new MorphPopover(tx0, ty0, tx1, ty1, w, h, px(IosSpec.MENU_RADIUS), screenW, screenH);
     }
@@ -86,7 +103,10 @@ public final class PullDownMenu {
         this.checked = checked;
         this.tops = tops;
         this.heights = heights;
-        float w = Math.max(px(IosSpec.MENU_W), px(IosSpec.MENU_LABEL_X + IosSpec.MENU_TRAILING) + need);
+        boolean anyCheck = false;
+        if (checked != null) for (boolean c : checked) anyCheck |= c;
+        this.textX = anyCheck ? IosSpec.MENU_TEXT_X_CHECK : IosSpec.MENU_TEXT_X;
+        float w = Math.max(px(IosSpec.MENU_W), px(textX + IosSpec.MENU_TRAILING) + need);
         float h = px(2f * IosSpec.MENU_INSET_V + contentPt);
         pop = new MorphPopover(tx0, ty0, tx1, ty1, w, h, px(IosSpec.MENU_RADIUS), screenW, screenH);
     }
@@ -120,6 +140,13 @@ public final class PullDownMenu {
     /** This frame's morph progress (0 = the trigger, 1 = the open menu). */
     public float progress() { return pop.progress(); }
 
+    /** Close into the trigger where it is each frame (it resizes when a pick changes what it shows): see
+     *  {@link MorphPopover#follow}. */
+    public PullDownMenu follow(java.util.function.Supplier<float[]> box) {
+        pop.follow(box);
+        return this;
+    }
+
     /** Advance the morph to this frame now (before the screen draws its widgets): see {@link MorphPopover#update}. */
     public void update() { pop.update(); }
 
@@ -137,19 +164,80 @@ public final class PullDownMenu {
     /** Start closing (from wherever the morph is). */
     public void close() { pop.close(); }
 
-    /** A click while the menu is up: picks an item (and closes) or dismisses. Always consumed. */
+    /**
+     * A press while the menu is up. Inside the open menu it is held (UIKit's menu): the row under the pointer is picked
+     * when it ends ({@link #render} sees the button come up), off the menu that picks nothing and keeps it open. A press
+     * outside dismisses the menu. Always consumed.
+     */
     public boolean mouseClicked(double mx, double my) {
         if (!pop.visible()) return false;
-        if (!pop.closing() && pop.progress() > 0.5f) {
-            int i = rowAt(mx, my);
-            if (i >= 0) {
-                onPick.accept(i);
-                close();
-                return true;
-            }
+        if (!pop.closing() && pop.progress() > 0.5f && mx >= pop.left() && mx < pop.left() + pop.width()
+                && my >= pop.top() && my < pop.top() + pop.height()) {
+            held = true;
+            px0 = (float) mx;
+            py0 = (float) my;
+            for (com.seagull.liquidglass.client.animation.IosSpring s : flex) s.behavior(0.625f, 0.262f);
+            glow.behavior(1f, 0.1f);
+            glow.setTarget(1f);
+            glowX.snap((float) mx);
+            glowY.snap((float) my);
+            return true;
         }
         close();
         return true;
+    }
+
+    /** The held press ends at (mx, my): the row there is picked; the stretch springs back on (0.6, 0.5). */
+    private void letGo(double mx, double my, boolean pick) {
+        held = false;
+        for (com.seagull.liquidglass.client.animation.IosSpring s : flex) {
+            s.behavior(0.5f, 0.6f);
+            s.setTarget(0f);
+        }
+        glow.behavior(1f, 0.5f);
+        glow.setTarget(0f);
+        if (!pick || pop.closing()) return;
+        int i = rowAt(mx, my);
+        if (i >= 0) {
+            onPick.accept(i);
+            close();
+        }
+    }
+
+    /** The menu's flex this frame: the held press's targets from the pointer, the springs stepped, handed to the morph. */
+    private void stepFlex(int mx, int my) {
+        boolean down = testDown != null ? testDown : ((com.seagull.liquidglass.client.mixin.MouseHandlerAccessor)
+                net.minecraft.client.Minecraft.getInstance().mouseHandler).s1mp1e$activeButton() != null;
+        if (testPointer != null) {
+            mx = (int) Math.round(testPointer[0]);
+            my = (int) Math.round(testPointer[1]);
+        }
+        if (held && !down) letGo(mx, my, true);
+        long now = net.minecraft.util.Util.getNanos();
+        float dt = flexNs == 0L ? 0f : Math.min(0.1f, (now - flexNs) / 1.0e9f);
+        flexNs = now;
+        if (held) {
+            // updateFlex with the menu spec (threshold 6000, no lift): k = ((|t| - |t_in|) + 40 |t_in| / size) / 6000
+            float u = px(1f), w = pop.width(), h = pop.height();
+            float tx = (mx - px0) / u, ty = (my - py0) / u;
+            float ix = (Math.max(pop.left(), Math.min(pop.left() + w, mx)) - px0) / u;
+            float iy = (Math.max(pop.top(), Math.min(pop.top() + h, my)) - py0) / u;
+            float kMax = 1f - Ios.FLEX_MIN_SCALE;
+            float kx = tx == 0f ? 0f : Math.min(kMax, ((Math.abs(tx) - Math.abs(ix)) + 40f * Math.abs(ix) / Math.max(1f, w / u)) / 6000f);
+            float ky = ty == 0f ? 0f : Math.min(kMax, ((Math.abs(ty) - Math.abs(iy)) + 40f * Math.abs(iy) / Math.max(1f, h / u)) / 6000f);
+            flex[0].setTarget(kx);
+            flex[1].setTarget(ky);
+            flex[2].setTarget(w * kx * Math.signum(tx));
+            flex[3].setTarget(h * ky * Math.signum(ty));
+            glowX.setTarget(Math.max(pop.left(), Math.min(pop.left() + w, mx)));
+            glowY.setTarget(Math.max(pop.top(), Math.min(pop.top() + h, my)));
+        }
+        for (com.seagull.liquidglass.client.animation.IosSpring s : flex) s.update(dt);
+        glow.update(dt);
+        glowX.update(dt);
+        glowY.update(dt);
+        float kx = flex[0].value(), ky = flex[1].value();
+        pop.setFlex(1f + kx - ky, 1f - kx + ky, flex[2].value(), flex[3].value());
     }
 
     private int rowAt(double mx, double my) {
@@ -166,6 +254,18 @@ public final class PullDownMenu {
         return -1;
     }
 
+    /** DevShot: the open menu's box (x0, y0, x1, y1, GUI px). */
+    public float[] boxForTest() {
+        return new float[] {pop.left(), pop.top(), pop.left() + pop.width(), pop.top() + pop.height()};
+    }
+
+    /** Dev/tests: pick row {@code i} the way a release on it does (the pick, then the close). */
+    public void pickForTest(int i) {
+        if (!pop.visible() || pop.closing()) return;
+        onPick.accept(i);
+        close();
+    }
+
     /** Dev/tests: the centre of row {@code i} once the menu is open, GUI px. */
     public double[] rowCenter(int i) {
         return new double[] {pop.left() + pop.width() * 0.5, pop.top() + px(IosSpec.MENU_INSET_V) + rowTop(i) + rowH(i) * 0.5};
@@ -173,6 +273,11 @@ public final class PullDownMenu {
 
     /** Draw this frame: the merged glass and the content above it (a promoted top stratum). */
     public void render(GuiGraphicsExtractor g, int mouseX, int mouseY) {
+        if (testPointer != null) {
+            mouseX = (int) Math.round(testPointer[0]);
+            mouseY = (int) Math.round(testPointer[1]);
+        }
+        stepFlex(mouseX, mouseY);
         if (!pop.begin(g)) return;
         float p = pop.progress();
         float la = 1f - p;   // the trigger's label, inside the trigger shape
@@ -180,6 +285,13 @@ public final class PullDownMenu {
         if (p > 0.01f && pop.beginContent(g)) {
             drawRows(g, p, mouseX, mouseY);
             pop.endContent(g);
+        }
+        // the held press's LittleGlow (the menu variant: 160 pt across at 0.5, following the pointer), clipped to the menu
+        float gl = Math.max(0f, Math.min(1f, glow.value()));
+        if (gl > 0.001f && !pop.closing()) {
+            float u = px(1f);
+            dev.s1mp1e.client.title.TitleWidgets.flexLight(g, glowX.value(), glowY.value(), 1.127f * 80f * u, 0.5f * 0.3935f * gl * p,
+                    pop.left(), pop.top(), pop.left() + pop.width(), pop.top() + pop.height());
         }
         pop.end(g);
     }
@@ -201,9 +313,10 @@ public final class PullDownMenu {
         hoverY.update(dt);
         hoverA.update(dt);
         if (hoverA.x > 0.01f) {
-            float hy = hoverY.x, padX = px(6f), padY = px(2f);
-            GlassWidgets.fillRound(g, padX, hy + padY, w - padX, hy + rowH - padY, ((int) (hoverA.x * p * 0.10f * 255f) << 24) | 0xFFFFFF,
-                    (rowH - 2f * padY) / 2f);
+            // the menu's highlight capsule (rA2): inset 10 pt, the row's full height, about +0.12 on the glass under it
+            float hy = hoverY.x, padX = px(IosSpec.MENU_HIGHLIGHT_INSET);
+            GlassWidgets.fillRound(g, padX, hy, w - padX, hy + rowH,
+                    ((int) (hoverA.x * p * IosSpec.MENU_HIGHLIGHT_A * 255f) << 24) | 0xFFFFFF, rowH / 2f);
         }
         float a = p * IosSpec.MENU_LABEL_ALPHA;
         float fh = GlassWidgets.fontH();
@@ -211,10 +324,10 @@ public final class PullDownMenu {
             String it = labels[i];
             float ry = inset + rowTop(i), rh = rowH(i), cy = ry + rh / 2f;
             if (it.equals("—")) {
-                // separator (dark): 545458 at 0.5, 0.5 pt (at least one screen pixel), inset 16 pt
+                // separator (dark): 545458 at 0.5, 0.5 pt (at least one screen pixel), inset 24 pt (rK1)
                 float onePx = 1f / (float) net.minecraft.client.Minecraft.getInstance().getWindow().getGuiScale();
-                float sh = Math.max(px(0.5f), onePx);
-                GlassWidgets.fillRound(g, px(16f), cy - sh / 2f, w - px(16f), cy + sh / 2f, ((int) (p * 0.5f * 255f) << 24) | 0x545458, 0f);
+                float sh = Math.max(px(0.5f), onePx), si = px(IosSpec.MENU_SEPARATOR_INSET);
+                GlassWidgets.fillRound(g, si, cy - sh / 2f, w - si, cy + sh / 2f, ((int) (p * 0.5f * 255f) << 24) | 0x545458, 0f);
                 continue;
             }
             boolean off = it.startsWith("~ "), red = it.startsWith("! ");
@@ -222,11 +335,11 @@ public final class PullDownMenu {
             float la = off ? p * 0.298f : a;
             int rgb = off ? 0xEBEBF5 : red ? 0xFF4245 : 0xFFFFFF;
             if (i == selected || (checked != null && i < checked.length && checked[i])) {
-                float cs = px(13f), cx = px(IosSpec.MENU_ICON_CX);
+                float cs = px(IosSpec.MENU_CHECK_W), cx = px(IosSpec.MENU_CHECK_CX);
                 SfIcons.drawGlyph(g, "checkmark", cx - cs / 2f, cy - cs / 2f, cx + cs / 2f, cy + cs / 2f,
                         ((int) (la * 255f) << 24) | 0xFFFFFF);
             }
-            GlassFont.draw(g, strip(it), px(IosSpec.MENU_LABEL_X), cy - fh / 2f, rgb, la, false);
+            GlassFont.draw(g, strip(it), px(textX), cy - fh / 2f, rgb, la, false);
         }
     }
 }

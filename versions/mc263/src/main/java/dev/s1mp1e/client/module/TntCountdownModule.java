@@ -10,7 +10,7 @@ import dev.s1mp1e.client.gui.TntCountdown;
  * default: it only appears while TNT is lit, and only shows what is in plain sight.
  */
 public final class TntCountdownModule extends Module {
-    public final Setting warnColour = add(Setting.color("Warn colour", 0xFFFF453A));
+    public final Setting warnColour = add(Setting.color("Warn colour", 0xFFFF4245));
     public final Setting pulse = add(Setting.bool("Pulse", true));
 
     private static TntCountdownModule instance;
@@ -28,7 +28,7 @@ public final class TntCountdownModule extends Module {
 
     public static int warnColour() {
         TntCountdownModule m = instance;
-        return m == null ? 0xFFFF453A : m.warnColour.colorValue;
+        return m == null ? 0xFFFF4245 : m.warnColour.colorValue;
     }
 
     public static boolean pulse() {

@@ -41,7 +41,20 @@ public enum IosMaterial {
    /** platformContentGlass / platformSelected: blur 45 + colour matrix (+0.235 white, desaturated) */
    CONTENT_GLASS(17, 45.0F, 1.0F, 0.0F, 0.0F, 0.0F, 0.0F, 0.0F, 0.0F),
    /** previewBackground: blur 11.2, black tint 0.088 */
-   PREVIEW_BACKGROUND(18, 11.2F, 1.0F, 0.0F, 0.0F, 0.0F, 0.0F, 0.0F, 0.0F);
+   PREVIEW_BACKGROUND(18, 11.2F, 1.0F, 0.0F, 0.0F, 0.0F, 0.0F, 0.0F, 0.0F),
+   /** the tab bar's resting selection (UITabSelectionView): the bar's own glass under it, blurred and lifted by a colour
+    *  matrix (ios_glass.glsl igTabSelection); its vertex red / green carry the platter (GlassWidgets.tabSelection) */
+   TAB_SELECTION(19, 0.0F, 1.0F, 0.0F, 0.0F, 0.0F, 0.0F, 0.0F, 0.0F),
+   /** a member of a glass group (GlassGroups): vertex red = its slot in the frame's table; drawn by glass_capsule.fsh
+    *  with the group's merged shape and material (GlassWidgets.groupCapsule) */
+   GROUP(20, 0.0F, 1.0F, 0.0F, 0.0F, 0.0F, 0.0F, 0.0F, 0.0F),
+   /** the lens a UISlider knob lifts into (ios_glass.glsl igSliderLens, GlassWidgets.sliderLens): vertex green = its lift */
+   SLIDER_LENS(21, 0.0F, 1.0F, 0.0F, 0.0F, 0.0F, 0.0F, 0.0F, 0.0F),
+   /** the tab bar's lifted selection lens (ios_glass.glsl igTabLens, GlassWidgets.tabLens): vertex green = its lift */
+   TAB_LENS(22, 0.0F, 1.0F, 0.0F, 0.0F, 0.0F, 0.0F, 0.0F, 0.0F),
+   /** UIGlassEffect's clear style (iOS lab rN2; ios_glass.glsl igClear): the backdrop itself, a little clearer
+    *  (0.075 + 1.075 c, saturation 1.06), bent at the rim (-h over 0.36 h), a 1 pt blur, no shadow - the hotbar */
+   CLEAR(23, 0.0F, 1.0F, 0.0F, 0.0F, 0.0F, 0.0F, 0.0F, 0.0F);
 
    public final int id;
    public final float blurPt;

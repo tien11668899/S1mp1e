@@ -52,6 +52,10 @@ public abstract class HudSkipMixin {
     /** The hand, the screen effects (fire, water, freezing…), the debug crosshair; what follows only needs the GUI fog. */
     @Inject(method = "render3dHud", at = @At("HEAD"), cancellable = true, require = 0)
     private void s1mp1e$hudSkipHand(CallbackInfo ci) {
+        // 原版的著色率附件：從這一幀畫好的世界算下一幀的（動態模糊改主畫面之前）
+        dev.s1mp1e.client.real.VanillaRate.afterWorld();
+        // 模組的動態模糊（原版畫世界時）在手之前混：歷史裡只有世界（和 Real 一樣，手不模糊），手、介面不畫的幀照樣能混
+        if (dev.s1mp1e.client.module.MotionBlurModule.active()) dev.s1mp1e.client.post.MotionBlur.beforeHand();
         if (!HudSkip.skipping()) return;
         RenderSystem.setShaderFog(this.fogRenderer.getBuffer(FogRenderer.FogMode.NONE));
         ci.cancel();

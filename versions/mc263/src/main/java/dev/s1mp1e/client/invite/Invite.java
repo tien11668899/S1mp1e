@@ -131,27 +131,40 @@ public final class Invite {
         return domain;
     }
 
-    // ================================================================ Geyser 的設定
+    // ================================================================ 進入世界就開放（連機分頁、啟動器的「開放世界給朋友」）
+
+    /** 要開放的世界在這之後載入就自動邀請（0 = 沒有）；5 分鐘內沒載入就作廢。 */
+    private static volatile long hostAt;
+    private static boolean propChecked;
+
+    /** 下一個載入好的單人世界一進去就對外開放、跳出邀請的 sheet。 */
+    public static void hostOnLoad() {
+        hostAt = System.currentTimeMillis();
+    }
+
+    public static void cancelHost() {
+        hostAt = 0L;
+    }
 
     /**
-     * 有 Floodgate 時，Geyser 的 {@code java.auth-type} 要是 floodgate（基岩版玩家用 Xbox 帳號就能進來，不需要 Java 版帳號；
-     * Geyser 預設 online、不會自己換）。Geyser 在遊戲開始時寫設定檔：在 preLaunch 和每次開放世界之前改。只動那一行。
+     * 每個遊戲刻（Minecraft.tick 的最後）：啟動器用 {@code -Ds1mp1e.invite=1} 開遊戲時（它的「開放世界給朋友」，同時用
+     * quickPlay 直接進世界）也算一次；世界載入好、畫面上沒有別的畫面時打開邀請的 sheet（打開就開始邀請）。
      */
-    public static void ensureGeyserConfig() {
-        try {
-            if (!geyser() || !floodgate()) return;
-            java.nio.file.Path p = FabricLoader.getInstance().getConfigDir().resolve("Geyser-Fabric").resolve("config.yml");
-            if (!java.nio.file.Files.isRegularFile(p)) return;
-            String s = java.nio.file.Files.readString(p, java.nio.charset.StandardCharsets.UTF_8);
-            // 「  auth-type: online」那一行（行尾可能有 \r）：換成 floodgate，縮排和換行照舊
-            String t = s.replaceFirst("(?m)^([ \\t]+auth-type:[ \\t]*)(?:online|offline)([ \\t]*\\r?)$", "$1floodgate$2");
-            if (!t.equals(s)) {
-                java.nio.file.Files.writeString(p, t, java.nio.charset.StandardCharsets.UTF_8);
-                System.out.println("[S1mp1e] invite: Geyser auth-type set to floodgate");
-            }
-        } catch (Throwable t) {
-            System.out.println("[S1mp1e] invite: could not update Geyser's config: " + t);
+    public static void tick(Minecraft mc) {
+        if (!propChecked) {
+            propChecked = true;
+            // 啟動器的「開放世界給朋友」：-Ds1mp1e.invite=1（S1MP1E_INVITE_ON_LOAD=1 給 DevShot 測試用）
+            if ("1".equals(System.getProperty("s1mp1e.invite")) || "1".equals(System.getenv("S1MP1E_INVITE_ON_LOAD"))) hostOnLoad();
         }
+        long at = hostAt;
+        if (at == 0L) return;
+        if (System.currentTimeMillis() - at > 300_000L) {
+            hostAt = 0L;
+            return;
+        }
+        if (mc.level == null || mc.player == null || mc.getSingleplayerServer() == null || mc.gui.screen() != null) return;
+        hostAt = 0L;
+        mc.gui.setScreen(new InviteScreen(null));
     }
 
     // ================================================================ 開放 / 停止
@@ -163,7 +176,7 @@ public final class Invite {
         if (s == null) return false;
         if (s.isPublished()) return true;
         domain = null;
-        ensureGeyserConfig();
+        GeyserConfig.ensureFloodgateAuth();
         int port = HttpUtil.getAvailablePort();
         if (!s.publishServer(MinecraftServer.MultiplayerScope.LAN, port)) {
             mc.gui.hud.getChat().addClientSystemMessage(Component.translatable("commands.publish.failed"));

@@ -438,7 +438,9 @@ public final class GlassCape {
         if (rt == null || rt.width <= 0 || rt.height <= 0 || rt.getColorTexture() == null || rt.getDepthTextureView() == null) return;
         GpuDevice dev = RenderSystem.getDevice();
         GpuFormat format = rt.getColorTexture().getFormat();
-        if (pipeline == null || pipelineFormat != format) {
+        // a resource reload (resource packs, language, F3+T, Real switches) closes every pipeline the cache handed out;
+        // Vulkan then crashes in the NVIDIA driver on the next bind / push-descriptor call (12-09 crashes): compile again
+        if (pipeline == null || pipeline.isClosed() || pipelineFormat != format) {
             pipeline = compile(format);
             pipelineFormat = format;
         }
