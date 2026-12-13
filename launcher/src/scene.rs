@@ -122,6 +122,34 @@ pub struct VibrantGpu {
     pub glow: [f32; 4],
     /// big glow opacity
     pub big: [f32; 4],
+    /// glass capsules (and an open menu) being pressed, `FLEX_GLOWS` at most, five vec4 each: clip box A (centre px,
+    /// half size pt), clip box B (the same, half 0 = none), (radius A, radius B, BigGlow opacity, –), LittleGlow
+    /// (centre px, sigma pt, peak alpha), LittleGlow's vibrantColorMatrix (a, b, –, –)
+    pub flex: [[f32; 4]; 20],
+    /// how many of them
+    pub flex_n: [f32; 4],
+}
+
+/// Pressed glass lit by UIFlexInteraction's glows in one frame, at most.
+pub const FLEX_GLOWS: usize = 4;
+
+impl Scene {
+    /// The page with its modal layer laid on top as plain overlay (software drawing has a single pass).
+    pub fn flattened(&self) -> Scene {
+        let mut s = self.clone();
+        s.modal = None;
+        if let Some(m) = &self.modal {
+            s.overlay_rects.extend(m.content_rects.iter().copied());
+            s.overlay_sprites.extend(m.content_sprites.iter().copied());
+            s.texts.extend(m.content_texts.iter().cloned());
+            s.glass.extend(m.glass.iter().copied());
+            s.overlay_rects.extend(m.overlay_rects.iter().copied());
+            s.overlay_sprites.extend(m.overlay_sprites.iter().copied());
+            s.texts.extend(m.texts.iter().cloned());
+            s.groups.extend(m.groups.iter().cloned());
+        }
+        s
+    }
 }
 
 /// Content drawn into a layer of its own and composited over everything with a Gaussian blur and an opacity — a CALayer
@@ -143,9 +171,28 @@ pub struct BlurGroup {
 /// At most this many blur groups per frame (a morphing menu uses three).
 pub const MAX_GROUPS: usize = 4;
 
-#[derive(Default)]
+/// The account page's 3D skin (skin3d.rs): drawn into a texture of its own with depth, then laid onto the page content
+/// over its rects and pictures and under its text.
+#[derive(Clone)]
+pub struct SkinView {
+    /// where on the page (pt)
+    pub rect: [f32; 4],
+    pub pose: crate::skin3d::Pose,
+    /// the skin (64 × 64, straight alpha, as the game draws it) and its version: the GPU's copy follows the version
+    pub texture: std::sync::Arc<image::RgbaImage>,
+    pub generation: u64,
+    /// the highlight's colour (rgb) and strength (a)
+    pub tint: [f32; 4],
+    pub opacity: f32,
+}
+
+#[derive(Clone, Default)]
 pub struct Scene {
     pub time: f32,
+    /// the background panorama's turn (radians, Minecraft's yaw: clockwise from above; 0 = its front face)
+    pub bg_yaw: f32,
+    /// falling snow over it (none: amount 0)
+    pub bg_snow: crate::render::Snow,
     /// light appearance (software drawing picks its flat colours by it)
     pub light: bool,
     pub content_rects: Vec<RectGpu>,
@@ -168,6 +215,11 @@ pub struct Scene {
     pub selected_texts: Vec<Text>,
     pub selected_sprites: Vec<SpriteGpu>,
     pub vibrant: VibrantGpu,
+    /// this frame's pressed capsules' lights (`VibrantGpu::flex`)
+    pub flex_glows: Vec<[[f32; 4]; 5]>,
+    /// menus, sheets and alerts: a second scene drawn over this one once it is finished, which it sees as its
+    /// background (its glass refracts the whole page, page text included; its dimming lies under its glass)
+    pub modal: Option<Box<Scene>>,
     pub overlay_rects: Vec<RectGpu>,
     pub overlay_sprites: Vec<SpriteGpu>,
     pub texts: Vec<Text>,
@@ -175,4 +227,6 @@ pub struct Scene {
     pub groups: Vec<BlurGroup>,
     /// picture atlas slots to upload before drawing
     pub image_uploads: Vec<crate::ui::images::Upload>,
+    /// the account page's 3D skin, when it shows
+    pub skin: Option<SkinView>,
 }

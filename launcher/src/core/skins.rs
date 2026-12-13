@@ -92,12 +92,11 @@ pub fn check_skin(png: &[u8]) -> Result<bool> {
     }
 }
 
-/// The face (8×8 at 8,8) with its hat layer (8×8 at 40,8) over it, scaled up without smoothing to `px`, premultiplied.
+/// The face (8×8 at 8,8) with its hat layer (8×8 at 40,8) over it, scaled up without smoothing to `px`, premultiplied
+/// — as the game draws the skin (an old 64 × 32 skin's hat layer without a single clear texel is no hat).
 pub fn face(skin_png: &[u8], px: u32) -> Option<Vec<u8>> {
-    let img = image::load_from_memory_with_format(skin_png, image::ImageFormat::Png).ok()?.to_rgba8();
-    if img.width() != 64 || !(img.height() == 64 || img.height() == 32) {
-        return None;
-    }
+    let raw = image::load_from_memory_with_format(skin_png, image::ImageFormat::Png).ok()?.to_rgba8();
+    let img = super::skin_edit::normalize(&raw).ok()?;
     let mut out = vec![0u8; (px * px * 4) as usize];
     for y in 0..px {
         for x in 0..px {

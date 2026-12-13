@@ -1,0 +1,10 @@
+{
+  "preset": "amplified (原版「巨大化」)",
+  "seed": -7647057786179020855,
+  "note": "lake ice and icebergs melted to water (S1MP1E_PANO_MELT=1); camera 20 blocks above the water",
+  "melted": 225027,
+  "x": -5563.5, "z": 6455.5, "eyeY": 83.00, "water": 63, "yaw0": 319.0,
+  "score": 0.6718, "biome": "cold_ocean",
+  "faces": "0 yaw0, 1 yaw0+90, 2 yaw0+180, 3 yaw0-90, 4 up (pitch -90), 5 down (pitch +90); FOV 90, Minecraft yaw (0 = +Z south, 90 = -X west)",
+  "times": {"day": 4000, "dusk": 12650, "night": 18000, "dawn": 215450}
+}

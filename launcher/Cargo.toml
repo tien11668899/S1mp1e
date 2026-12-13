@@ -1,6 +1,6 @@
 [package]
 name = "s1mp1e-launcher"
-version = "0.3.2"
+version = "0.4.0"
 edition = "2021"
 description = "S1mp1e launcher — Rust + wgpu, Liquid Glass from iOS 26's own numbers"
 
@@ -17,7 +17,14 @@ path = "src/main.rs"
 name = "s1mp1e-sign"
 path = "src/bin/sign.rs"
 
+# DevShot panorama captures → assets/panorama (dev tool, not shipped)
+[[bin]]
+name = "s1mp1e-pano"
+path = "src/bin/pano.rs"
+
 [dependencies]
+# the 連機 page's LAN listener shares port 4445 with a running game (SO_REUSEADDR before bind)
+socket2 = "0.6"
 # UI
 wgpu = "30"
 winit = "0.30"

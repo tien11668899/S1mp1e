@@ -28,9 +28,11 @@ pub(crate) mod install;
 pub(crate) mod java;
 pub(crate) mod junction;
 pub(crate) mod knives;
+pub(crate) mod lan;
 pub(crate) mod launch;
 pub(crate) mod lock;
 pub(crate) mod logs;
+pub(crate) mod mcping;
 pub(crate) mod meta;
 pub(crate) mod modcheck;
 pub(crate) mod modlib;
@@ -44,6 +46,7 @@ pub(crate) mod modshare;
 pub(crate) mod modules_cfg;
 pub(crate) mod nbt;
 pub(crate) mod net;
+pub(crate) mod news;
 pub(crate) mod options;
 pub(crate) mod paths;
 pub(crate) mod perf;
@@ -56,6 +59,7 @@ pub(crate) mod servers;
 pub(crate) mod settings;
 pub(crate) mod shell;
 pub(crate) mod shots;
+pub(crate) mod skin_edit;
 pub(crate) mod skins;
 pub(crate) mod translate;
 pub(crate) mod update;
@@ -207,6 +211,10 @@ pub struct Settings {
     pub reduce_transparency: bool,
     /// ask before a launch when the game is set to borderless fullscreen (「無邊框全螢幕提醒」)
     pub fullscreen_check: bool,
+    /// the 注意事項 the player has seen (ui::TIPS_VERSION): shown once by a launcher that changes them
+    pub tips_seen: u32,
+    /// the home page's update card the player closed (its version, e.g. "26.4"): it stays closed
+    pub promo_closed: String,
 }
 
 /// The accent colours iOS offers as system colours.
@@ -243,6 +251,8 @@ impl Default for Settings {
             accent: Accent::Blue,
             reduce_transparency: false,
             fullscreen_check: true,
+            tips_seen: 0,
+            promo_closed: String::new(),
         }
     }
 }
@@ -288,7 +298,10 @@ pub enum IconSrc {
     /// a picture the UI draws itself (the title bar's window buttons); never asked of the core
     Chrome(u16),
     /// the launcher's own icon (its dark-mode version or not) at a pixel size, made by the UI; never asked of the core
-    AppIcon { dark: bool, px: u32 },
+    AppIcon {
+        dark: bool,
+        px: u32,
+    },
 }
 
 #[derive(Clone, Debug, PartialEq, Default)]
@@ -404,6 +417,24 @@ pub struct Snapshot {
     pub update: Option<(String, String, Option<f32>)>,
     /// the selected version's mod profiles (names)
     pub mod_profiles: Vec<String>,
+    /// 最近更新: S1mp1e's recent changes, newest first (core::news)
+    pub news: Vec<NewsItem>,
+}
+
+/// One entry of 最近更新 (glass-mods/news.json): a day, a short title, a sentence or two, the versions it is for.
+#[derive(Clone, Debug, Default, PartialEq)]
+pub struct NewsItem {
+    /// "YYYY-MM-DD"
+    pub date: String,
+    pub title: String,
+    pub body: String,
+    /// what it is for ("啟動器", "26.4", …)
+    pub tags: Vec<String>,
+    /// the full write-up, in paragraphs (shown when the widget is opened; the body when there is none)
+    pub detail: Vec<String>,
+    /// its symbol and the colour it is drawn in, by name (ui::news_view::entry_icon / entry_color)
+    pub icon: String,
+    pub color: String,
 }
 
 /// The CS2 knife pack: what is installed, the newest one, the module's switch, a download in progress (0..1).
@@ -438,6 +469,7 @@ impl Default for Snapshot {
             knives: Knives::default(),
             update: None,
             mod_profiles: Vec::new(),
+            news: news::bundled(),
         }
     }
 }
@@ -468,8 +500,16 @@ pub enum Command {
     PlayAnyway,
     /// launch and join this server ("host" / "host:port") as the game starts
     JoinServer(String),
+    /// 連機: join a friend at the version their world runs (asked with a server list ping; else the selected one)
+    JoinFriend(String),
     /// launch straight into this world (its folder under saves\) — 1.20 and later; older versions just start
     PlayWorld(String),
+    /// launch straight into this world and open it to friends once it loads (連機 → 開放世界給朋友; the S1mp1e mod
+    /// reads -Ds1mp1e.invite=1 and shows its 邀請朋友 sheet)
+    HostWorld(String),
+    /// the 連機 page showed: start listening for LAN worlds (once) and say which connection mods 26.3 has; answered by
+    /// `Event::ConnectMods`, then `Event::LanWorlds` whenever the LAN list changes
+    Connect,
     /// the answer to the borderless-fullscreen question: switch to exclusive fullscreen, stop asking; then launch
     FullscreenAnswer {
         exclusive: bool,
@@ -496,12 +536,15 @@ pub enum Command {
     },
     /// download the newer launcher, verify it, start its installer and close
     InstallUpdate,
-    /// a Microsoft account's skin and capes; answered by `Event::Look` and the face as `Event::Icon`
+    /// an account's skin and capes; answered by `Event::Skin` (a Microsoft account's own skin, or the game's default
+    /// skin for an offline name), `Event::Look` and the face as `Event::Icon`
     AccountLook(String),
-    /// upload a PNG as the account's skin (the variant is read from the picture)
+    /// upload a skin (a 64 × 64 PNG's bytes) for a Microsoft account, with its arms: slim or classic (the player
+    /// confirmed it)
     SetSkin {
         id: String,
-        file: PathBuf,
+        png: Vec<u8>,
+        slim: bool,
     },
     /// show one of the account's capes, or none
     SetCape {
@@ -793,6 +836,10 @@ pub enum Event {
         shots: Vec<(PathBuf, u64)>,
     },
     /// how a server answered (`Err`: why it did not)
+    /// the LAN worlds heard on this network: (name, "ip:port")
+    LanWorlds(Vec<(String, String)>),
+    /// the 26.3 connection mods: (mod, what it is for, version or "" when it is not installed)
+    ConnectMods(Vec<(String, String, String)>),
     ServerStatus {
         addr: String,
         status: Result<servers::Status, String>,
@@ -803,6 +850,12 @@ pub enum Event {
     Look {
         id: String,
         capes: Vec<skins::Cape>,
+        slim: bool,
+    },
+    /// an account's skin (a PNG's bytes: its own, or the game's default for it) and whether its arms are slim
+    Skin {
+        id: String,
+        png: std::sync::Arc<Vec<u8>>,
         slim: bool,
     },
 }

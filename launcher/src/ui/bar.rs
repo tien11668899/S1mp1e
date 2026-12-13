@@ -9,7 +9,8 @@ use crate::scene::{Align, PillGpu, Text, VibrantGpu, Weight};
 use crate::tabbar::{BarState, CENTRES, SIZE};
 
 /// In the bar's order (slot); `ui::SLOT_PAGE` says which page each one shows.
-pub const TABS: [(&str, Icon); 5] = [("開始遊戲", Icon::Play), ("世界", Icon::Globe), ("模組", Icon::Puzzle), ("帳號", Icon::Person), ("設定", Icon::Gear)];
+pub const TABS: [(&str, Icon); 6] =
+    [("開始遊戲", Icon::Play), ("世界", Icon::Globe), ("連機", Icon::People), ("模組", Icon::Puzzle), ("帳號", Icon::Person), ("設定", Icon::Gear)];
 
 /// Where the bar sits in the window (top-left, points): centred, 21 pt above the bottom.
 pub fn origin(w: f32, h: f32) -> [f32; 2] {
@@ -32,8 +33,8 @@ pub fn luma_rows(a: f32, b: f32, offset: f32) -> [[f32; 4]; 3] {
 /// A Gaussian-blurred disk of radius R with sigma R (CALayer shadowRadius = sigma) has its peak at 1 − e^(−1/2) and
 /// the mass of a Gaussian with sigma 1.127·R.
 const GLOW_RADIUS: f32 = 46.5;
-const GLOW_PEAK: f32 = 0.3935;
-const GLOW_SIGMA: f32 = 1.127 * GLOW_RADIUS;
+pub const GLOW_PEAK: f32 = 0.3935;
+pub const GLOW_SIGMA: f32 = 1.127 * GLOW_RADIUS;
 
 /// The minimized bar (tabBarMinimizeBehavior, read rT1): the 351 × 62 platter becomes a 48 pt circle inset 7 pt at its
 /// left end, holding only the selected tab's icon.
@@ -65,27 +66,41 @@ pub fn lerp2(a: [f32; 2], b: [f32; 2], t: f32) -> [f32; 2] {
     [a[0] + (b[0] - a[0]) * t, a[1] + (b[1] - a[1]) * t]
 }
 
-/// `m`: how far the bar is minimized (0..1); `sel`: the selected tab (the one left in the circle).
-pub fn draw(p: &mut Painter, bar: &BarState, w: f32, h: f32, m: f32, sel: usize) {
+/// `m`: how far the bar is minimized (0..1); `sel`: the selected tab (the one left in the circle); `face`: the bar's
+/// luma-following face (Ui::glass_face) — its look (0 dark … 1 light) also sets the content's and the selection's
+/// colour matrices, which iOS switches with the look.
+pub fn draw(p: &mut Painter, bar: &BarState, w: f32, h: f32, m: f32, sel: usize, face: &crate::glass::Face) {
+    let look = face.look;
     let scale = p.scale;
     let [bar_x, bar_y] = origin(w, h);
-    let ps = bar.platter_scale;
+    // the platter's flex (UIFlexInteraction: lift, and the finger's stretch and drift); the lens and the content go with it
+    let [psx, psy] = bar.platter_scale;
+    let drift = bar.platter_drift;
+    let ps = (psx + psy) * 0.5;
     let local_c = [SIZE[0] * 0.5, SIZE[1] * 0.5];
-    let centre0 = [bar_x + local_c[0], bar_y + local_c[1]];
-    let map = |l: [f32; 2]| [centre0[0] + (l[0] - local_c[0]) * ps, centre0[1] + (l[1] - local_c[1]) * ps];
+    let centre0 = [bar_x + local_c[0] + drift[0], bar_y + local_c[1] + drift[1]];
+    let map = |l: [f32; 2]| [centre0[0] + (l[0] - local_c[0]) * psx, centre0[1] + (l[1] - local_c[1]) * psy];
     let px = |q: [f32; 2]| [q[0] * scale, q[1] * scale];
     // minimized: the platter shrinks to its circle and the content gathers into it
     let plat = platter_rect(w, h, m);
-    let centre = [plat[0] + plat[2] * 0.5, plat[1] + plat[3] * 0.5];
-    let half = [plat[2] * ps * 0.5, plat[3] * ps * 0.5];
-    p.scene.glass.push(Material::CLOCK_TAB_BAR.themed(p.light).to_gpu(&Shape::capsule(half[0] * 2.0, half[1] * 2.0), px(centre), 1.0));
+    let centre = [plat[0] + plat[2] * 0.5 + drift[0], plat[1] + plat[3] * 0.5 + drift[1]];
+    let half = [plat[2] * psx * 0.5, plat[3] * psy * 0.5];
+    let mut mat = Material::CLOCK_TAB_BAR.with_face(face, SIZE[1]);
+    if look >= 0.5 {
+        mat.vibrant = Material::TAB_BAR_LIGHT.vibrant;
+    }
+    // the bar, its bottom accessory (and a minimized bar's circle) are one glass group, as UITabBar's container is
+    // (smoothness 6, the bar's material): dragged into the accessory the bar merges with it
+    p.scene
+        .glass
+        .push(mat.to_gpu(&Shape::capsule(half[0] * 2.0, half[1] * 2.0), px(centre), 1.0).grouped(crate::glass::GROUP_TAB_BAR, crate::glass::SMOOTH_TAB_BAR));
     let circ = circle(w, h);
     let circ_c = [circ[0] + circ[2] * 0.5, circ[1] + circ[3] * 0.5];
 
     // lens geometry (visual, squished), in window points; minimized, the circle itself is the selection (its icon is
     // drawn as the selected copy)
     let lens_c = lerp2(map(bar.lens_centre), circ_c, m);
-    let lens_half0 = [bar.lens_size[0] * ps * 0.5, bar.lens_size[1] * ps * 0.5];
+    let lens_half0 = [bar.lens_size[0] * psx * 0.5, bar.lens_size[1] * psy * 0.5];
     let lens_half = [lens_half0[0] + (circ[2] * 0.5 - lens_half0[0]) * m, lens_half0[1] + (circ[3] * 0.5 - lens_half0[1]) * m];
     let lens_r = lens_half[0].min(lens_half[1]);
     let selection = bar.selection_opacity * (1.0 - m);
@@ -95,7 +110,8 @@ pub fn draw(p: &mut Painter, bar: &BarState, w: f32, h: f32, m: f32, sel: usize)
         let capture_px_per_pt = 0.25 * 3.0;
         let lod = (scale / capture_px_per_pt).max(1.0).log2() + 2.0f32.log2();
         // dark (Clock, rC2): a 1.116, b −0.158, offset 0.135; light (Phone, rLt2): a 1.2, b −0.07, offset −0.2
-        let cm = if p.light { luma_rows(1.2, -0.07, -0.2) } else { luma_rows(1.116, -0.158, 0.135) };
+        let (cd, cl) = (luma_rows(1.116, -0.158, 0.135), luma_rows(1.2, -0.07, -0.2));
+        let cm: [[f32; 4]; 3] = std::array::from_fn(|i| lerp4(cd[i], cl[i], look));
         p.scene.pills.push(PillGpu {
             rect: [lens_c[0] * scale, lens_c[1] * scale, lens_half[0], lens_half[1]],
             shape: [lens_r, lod, selection, 0.0],
@@ -161,11 +177,8 @@ pub fn draw(p: &mut Painter, bar: &BarState, w: f32, h: f32, m: f32, sel: usize)
     // (Phone); selected 0.5·c + tint (dark) or 0.5·c + (tint − 0.5) (light). The tint is the app's accent: Clock's is
     // orange, ours is Settings' systemBlue (style::Palette::tint).
     let tint = p.tint;
-    let (normal, sel_offset) = if p.light {
-        ([1.0, -0.9, 0.0, 0.0], [tint[0] - 0.5, tint[1] - 0.5, tint[2] - 0.5, 0.0])
-    } else {
-        ([1.0, -0.95, 0.95, 0.0], [tint[0], tint[1], tint[2], 0.0])
-    };
+    let normal = lerp4([1.0, -0.95, 0.95, 0.0], [1.0, -0.9, 0.0, 0.0], look);
+    let sel_offset = lerp4([tint[0], tint[1], tint[2], 0.0], [tint[0] - 0.5, tint[1] - 0.5, tint[2] - 0.5, 0.0], look);
     p.scene.vibrant = VibrantGpu {
         normal,
         sel_scale: [0.5, 0.5, 0.5, 0.0],
@@ -179,7 +192,8 @@ pub fn draw(p: &mut Painter, bar: &BarState, w: f32, h: f32, m: f32, sel: usize)
         bar: [centre[0] * scale, centre[1] * scale, half[0], half[1]],
         glow,
         // LittleGlow vibrantColorMatrix: dark a 15 b −5 (Clock rC4), light a 2.727 b −0.91 (Phone rS1)
-        big: if p.light { [bar.big_glow, 2.727, -0.91, 0.0] } else { [bar.big_glow, 15.0, -5.0, 0.0] },
+        big: [bar.big_glow, 15.0 + (2.727 - 15.0) * look, -5.0 + (-0.91 + 5.0) * look, 0.0],
+        ..Default::default()
     };
 }
 
@@ -188,9 +202,4 @@ pub fn contains(w: f32, h: f32, pt: [f32; 2]) -> Option<f32> {
     let [x, y] = origin(w, h);
     let l = [pt[0] - x, pt[1] - y];
     ((0.0..=SIZE[0]).contains(&l[0]) && (0.0..=SIZE[1]).contains(&l[1])).then_some(l[0])
-}
-
-/// Bar-local x for any window point (drags may leave the bar).
-pub fn local_x(w: f32, h: f32, pt: [f32; 2]) -> f32 {
-    pt[0] - origin(w, h)[0]
 }

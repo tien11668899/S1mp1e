@@ -30,6 +30,8 @@ pub struct Request {
     pub install_only: bool,
     /// a world (its folder under saves\) to open as the game starts
     pub world: Option<String>,
+    /// open that world to friends once it loads (the S1mp1e mod reads -Ds1mp1e.invite=1)
+    pub invite: bool,
 }
 
 /// `prepare` stopped after installing, as asked (`Request::install_only`).
@@ -290,7 +292,11 @@ pub async fn prepare(ctx: Ctx, store: glass::Store, req: Request, notify: Notify
             Vec::new()
         }
     };
-    let extra_jvm = if settings.perf_pack && !req.perf_disabled { perf::jvm_flags(&mc, loader, java_major, settings.memory_mb, &user_jvm) } else { Vec::new() };
+    let mut extra_jvm =
+        if settings.perf_pack && !req.perf_disabled { perf::jvm_flags(&mc, loader, java_major, settings.memory_mb, &user_jvm) } else { Vec::new() };
+    if req.invite {
+        extra_jvm.push("-Ds1mp1e.invite=1".to_string());
+    }
     // the window size, and a server to join as the game starts
     let mut extra_game = Vec::new();
     if let Some([w, h]) = settings.resolution {

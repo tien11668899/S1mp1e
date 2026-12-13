@@ -113,6 +113,8 @@ mod tests {
             accent: crate::core::Accent::Green,
             reduce_transparency: true,
             fullscreen_check: false,
+            tips_seen: 1,
+            promo_closed: "26.4".into(),
         };
         let mut store = Store::new(p.clone());
         assert!(store.save(&s).unwrap().is_none());

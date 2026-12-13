@@ -26,6 +26,22 @@ pub fn ease_in_out(t: f32) -> f32 {
     bez(u, y1, y2)
 }
 
+/// A CAMediaTimingFunction / CSS cubic-bezier (x1, y1, x2, y2): progress at time fraction `t` (0…1).
+pub fn cubic_bezier(x1: f32, y1: f32, x2: f32, y2: f32, t: f32) -> f32 {
+    let t = t.clamp(0.0, 1.0);
+    let bez = |u: f32, a: f32, b: f32| 3.0 * (1.0 - u) * (1.0 - u) * u * a + 3.0 * (1.0 - u) * u * u * b + u * u * u;
+    let dbez = |u: f32, a: f32, b: f32| 3.0 * (1.0 - u) * (1.0 - u) * a + 6.0 * (1.0 - u) * u * (b - a) + 3.0 * u * u * (1.0 - b);
+    let mut u = t;
+    for _ in 0..8 {
+        let d = dbez(u, x1, x2);
+        if d.abs() < 1e-6 {
+            break;
+        }
+        u = (u - (bez(u, x1, x2) - t) / d).clamp(0.0, 1.0);
+    }
+    bez(u, y1, y2)
+}
+
 /// A measured curve (time s, value) read at `t` with Catmull-Rom interpolation; returns the value and its slope (/s).
 /// Before the first point it holds the first value, after the last the last.
 pub fn sample_curve(table: &[(f32, f32)], t: f32) -> (f32, f32) {

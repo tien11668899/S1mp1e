@@ -45,6 +45,10 @@ enum Internal {
     UiGone,
     Progress(Stage, u64, u64),
     Notice(Level, String, String),
+    /// the LAN listener heard a change
+    Lan(Vec<(String, String)>),
+    /// 連機: the version a friend's world runs (the server list ping), then join it
+    FriendVersion(String, Option<String>),
     Prepared(u64, Result<Box<play::Prepared>, String>, bool),
     /// where the player is in the running game (its log), for Discord
     Scene(u64, game::Scene),
@@ -117,6 +121,8 @@ pub(crate) fn spawn_with(
 }
 
 struct Engine {
+    /// the 連機 page's LAN listener runs (started once)
+    lan_started: bool,
     tx: Sender<Event>,
     wake: Box<dyn Fn() + Send + Sync>,
     itx: Sender<Internal>,
@@ -159,6 +165,8 @@ struct Engine {
     /// a newer launcher release, and its download's progress
     launcher_update: Option<super::update::Release>,
     launcher_update_busy: Option<f32>,
+    /// 最近更新 (core::news): the compiled-in list, the cached download or a newer fetched one
+    news: Vec<super::NewsItem>,
     /// Discord Rich Presence (started the first time it is needed) and what it shows: (details, since)
     discord: Option<super::discord::Presence>,
     discord_game: Option<(String, u64)>,
@@ -209,6 +217,7 @@ impl Engine {
         let modw = ModWork { packs: engine_mods::load_packs(&data.cache()), ..Default::default() };
         let play_time = playtime::path().map(|p| playtime::load(&p)).unwrap_or_default();
         let mut e = Engine {
+            lan_started: false,
             tx,
             wake,
             itx,
@@ -241,6 +250,7 @@ impl Engine {
             knives_cancel: None,
             launcher_update: None,
             launcher_update_busy: None,
+            news: Vec::new(),
             discord: None,
             discord_game: None,
             play: None,
@@ -267,6 +277,10 @@ impl Engine {
         // a newer launcher, quietly (tests never ask)
         #[cfg(not(test))]
         e.game_command(Command::CheckUpdate { manual: false });
+        // 最近更新: what this launcher or its cache knows now, a newer list from GitHub when there is one
+        e.news = super::news::load(&e.data.cache());
+        #[cfg(not(test))]
+        e.fetch_news();
         e
     }
 
@@ -350,6 +364,8 @@ impl Engine {
                     }
                 }
                 Internal::Notice(l, t, d) => self.notice(l, t, d),
+                Internal::Lan(list) => self.emit(Event::LanWorlds(list)),
+                Internal::FriendVersion(addr, v) => self.join_friend(addr, v),
                 Internal::Prepared(id, r, cancelled) => self.prepared(id, r, cancelled),
                 Internal::Scene(id, scene) => {
                     if self.running.as_ref().is_some_and(|r| r.id == id) {
@@ -399,6 +415,55 @@ impl Engine {
 
     // ------------------------------------------------------------------------------------------------- events
 
+    /// The 26.3 connection mods for the 連機 page: which of e4mc, Geyser and Floodgate are in its mods folder, with
+    /// the version read from the file name ("" when one is not there).
+    /// 連機: a friend's world only takes players of its own version (26.3 and 26.4 turn each other away). The ping told
+    /// which one it runs: switch to it when this launcher has it, then join like 伺服器 → 加入.
+    fn join_friend(&mut self, addr: String, v: Option<String>) {
+        match v {
+            Some(v) if super::versions::SUPPORTED.iter().any(|s| s.mc == v) => {
+                if self.settings.version != v {
+                    self.log.info(&format!("join: the friend's world runs {v}, switching to it"));
+                    let mut s = self.settings.clone();
+                    s.version = v;
+                    self.set_settings(s);
+                }
+            }
+            Some(v) => {
+                self.log.info(&format!("join: the friend's world runs {v}, which this launcher has no build for; joining with {}", self.settings.version))
+            }
+            None => self.log.info("join: no answer to the version ping; joining with the selected version"),
+        }
+        self.modw.join = Some(addr);
+        self.modw.world = None;
+        self.modw.invite = false;
+        self.play();
+    }
+
+    fn connect_mods(&self) -> Vec<(String, String, String)> {
+        // the selected 26.x version's mods (the connection mods live on 26.3 and 26.4)
+        let mc = if self.settings.version.starts_with("26.") { self.settings.version.clone() } else { super::versions::DEFAULT.to_owned() };
+        let names: Vec<String> = std::fs::read_dir(self.game.instance_mods(&mc))
+            .map(|rd| rd.filter_map(|e| e.ok()).map(|e| e.file_name().to_string_lossy().to_ascii_lowercase()).filter(|n| n.ends_with(".jar")).collect())
+            .unwrap_or_default();
+        let find = |prefix: &str| -> String {
+            names
+                .iter()
+                .find(|n| n.starts_with(prefix))
+                .map(|n| {
+                    let rest = &n[prefix.len()..];
+                    let start = rest.find(|c: char| c.is_ascii_digit()).unwrap_or(rest.len());
+                    rest[start..].chars().take_while(|c| c.is_ascii_digit() || *c == '.').collect::<String>().trim_end_matches('.').to_owned()
+                })
+                .unwrap_or_default()
+        };
+        vec![
+            ("e4mc".into(), "Java 版朋友的中繼網址".into(), find("e4mc-")),
+            ("Geyser".into(), "基岩版朋友的入口".into(), find("geyser-fabric-")),
+            ("Floodgate".into(), "基岩版用 Xbox 帳號登入".into(), find("floodgate-fabric-")),
+        ]
+    }
+
     fn emit(&self, e: Event) {
         let _ = self.tx.send(e);
         (self.wake)();
@@ -439,6 +504,7 @@ impl Engine {
             knives: self.knives.clone(),
             update: self.launcher_update.as_ref().map(|r| (r.version.clone(), r.notes.clone(), self.launcher_update_busy)),
             mod_profiles: super::modprofiles::load(&self.game, &self.settings.version).into_keys().collect(),
+            news: self.news.clone(),
         };
         self.emit(Event::Snapshot(Box::new(s)));
     }
@@ -747,12 +813,39 @@ impl Engine {
             Command::Play => {
                 self.modw.join = None;
                 self.modw.world = None;
+                self.modw.invite = false;
                 self.play();
             }
             Command::JoinServer(addr) => {
                 self.modw.join = Some(addr);
                 self.modw.world = None;
+                self.modw.invite = false;
                 self.play();
+            }
+            Command::JoinFriend(addr) => {
+                let itx = self.itx.clone();
+                let _ = std::thread::Builder::new().name("friend ping".into()).spawn(move || {
+                    let v = super::mcping::version(&addr, std::time::Duration::from_secs(3)).map(|(name, _)| name);
+                    let _ = itx.send(Internal::FriendVersion(addr, v));
+                });
+            }
+            Command::HostWorld(folder) => {
+                self.modw.world = Some(folder);
+                self.modw.join = None;
+                self.modw.invite = true;
+                self.play();
+            }
+            Command::Connect => {
+                if !self.lan_started {
+                    self.lan_started = true;
+                    let itx = self.itx.clone();
+                    if let Err(e) = super::lan::spawn(move |list| {
+                        let _ = itx.send(Internal::Lan(list));
+                    }) {
+                        self.log.warn(&format!("LAN listener: {e}"));
+                    }
+                }
+                self.emit(Event::ConnectMods(self.connect_mods()));
             }
             Command::FullscreenAnswer { exclusive, never_again } => {
                 let mc = self.settings.version.clone();
@@ -771,6 +864,7 @@ impl Engine {
             Command::PlayWorld(folder) => {
                 self.modw.world = Some(folder);
                 self.modw.join = None;
+                self.modw.invite = false;
                 self.play();
             }
             Command::MoveSettings { from, to } => {
@@ -1184,6 +1278,7 @@ impl Engine {
             join: self.modw.join.clone(),
             install_only,
             world: self.modw.world.clone(),
+            invite: self.modw.invite && self.modw.world.is_some(),
         };
         let ntx = self.itx.clone();
         let notify: play::Notify = Arc::new(move |l, t, d| {
@@ -1286,6 +1381,7 @@ impl Engine {
                 let _ = lock.write_info(&LockInfo { launcher_pid: std::process::id(), game_pid: Some(running.pid), mc: mc.clone(), since: util::now_secs() });
                 self.log.info(&format!("{mc} started (pid {})", running.pid));
                 self.modw.join = None;
+                self.modw.invite = false;
                 let into_world = self.modw.world.take().is_some();
                 // once the game is up: on battery, other programs on the GPU
                 let (ntx, game_pid) = (self.itx.clone(), running.pid);
@@ -1612,8 +1708,8 @@ mod tests {
             .unwrap();
         let h = Harness::start(&data, &game, Some(old.clone()));
         let s = h.snapshot();
-        assert_eq!(s.versions.len(), 24);
-        assert_eq!(s.versions[0].id, "26.3");
+        assert_eq!(s.versions.len(), 25);
+        assert_eq!(s.versions[0].id, "26.4");
         assert!(s.versions.iter().all(|v| !v.installed && !v.glass));
         assert_eq!(s.settings.memory_mb, 3072);
         assert_eq!(s.settings.graphics, GraphicsApi::Vulkan);

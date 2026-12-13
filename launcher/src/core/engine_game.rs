@@ -31,9 +31,36 @@ pub(super) enum GameMsg {
     Look(String, Result<(skins::Profile, Option<Vec<u8>>), String>, Option<super::super::play::AccountUpdate>),
     /// a skin / cape change finished (account id, result)
     LookChanged(String, Result<String, String>, Option<super::super::play::AccountUpdate>),
+    /// the game's default skin for an account (its PNG and arms), read from an installed jar — or none installed
+    DefaultSkin(String, Option<(Vec<u8>, bool)>),
+    /// glass-mods/news.json from GitHub (its bytes)
+    // fetched only outside tests (engine start): unused in a test build
+    #[cfg_attr(test, allow(dead_code))]
+    News(Result<Vec<u8>, String>),
 }
 
 impl Engine {
+    /// 最近更新 from GitHub, quietly: a newer list replaces the one shown and is cached.
+    #[cfg_attr(test, allow(dead_code))]
+    pub(super) fn fetch_news(&self) {
+        let itx = self.itx.clone();
+        self.spawn_task(async move {
+            let cl = net::client();
+            let r = net::get_bytes(&cl, &super::super::news::url(), &Cancel::new(), super::super::news::MAX_BYTES).await.map_err(|e| user_message(&e));
+            let _ = itx.send(Internal::Game(GameMsg::News(r)));
+        });
+    }
+
+    /// The game's own default skin for `uuid`, read off this thread from an installed client jar (the selected version's
+    /// first): answered as `Event::Skin`.
+    fn default_skin(&self, id: String, uuid: String) {
+        let (versions, prefer, itx) = (self.game.versions(), self.settings.version.clone(), self.itx.clone());
+        self.spawn_task(async move {
+            let found = tokio::task::spawn_blocking(move || super::super::skin_edit::default_skin(&versions, Some(&prefer), &uuid)).await.ok().flatten();
+            let _ = itx.send(Internal::Game(GameMsg::DefaultSkin(id, found)));
+        });
+    }
+
     pub(super) fn game_command(&mut self, c: Command) {
         match c {
             Command::GameContent => self.game_content(),
@@ -118,13 +145,16 @@ impl Engine {
             Command::AccountLook(id) => {
                 let Some(acc) = self.accounts.get(&id).cloned() else { return };
                 if acc.kind != super::super::accounts::Kind::Microsoft {
-                    return;
+                    // an offline name wears the game's default skin for its UUID
+                    return self.default_skin(id, acc.uuid.clone());
                 }
-                // the cached skin first, so the face shows at once
+                // the cached skin first, so the face and the model show at once (its arms as last seen)
                 let cached = self.data.cache().join("skins").join(format!("{}.png", acc.uuid));
+                let slim_mark = cached.with_extension("slim");
                 if let Ok(b) = std::fs::read(&cached) {
                     if let Some(rgba) = skins::face(&b, 96) {
                         self.emit(Event::Icon { src: IconSrc::Face(id.clone()), rgba: Arc::new(rgba), size: 96 });
+                        self.emit(Event::Skin { id: id.clone(), png: Arc::new(b), slim: slim_mark.exists() });
                     }
                 }
                 let (itx, notify) = (self.itx.clone(), self.quiet_notify());
@@ -147,6 +177,11 @@ impl Engine {
                         if let Some(t) = &tex {
                             let _ = super::super::util::create_parent(&cached);
                             let _ = super::super::util::write_atomic(&cached, t);
+                            if p.slim {
+                                let _ = std::fs::write(&slim_mark, b"slim");
+                            } else {
+                                let _ = std::fs::remove_file(&slim_mark);
+                            }
                         }
                         Ok::<_, anyhow::Error>((p, tex))
                     }
@@ -155,19 +190,15 @@ impl Engine {
                     let _ = itx.send(Internal::Game(GameMsg::Look(id, r, update)));
                 });
             }
-            Command::SetSkin { id, file } => {
+            Command::SetSkin { id, png, slim } => {
                 let Some(acc) = self.accounts.get(&id).cloned() else { return };
-                let png = match std::fs::metadata(&file) {
-                    Ok(m) if m.len() <= 64 << 10 => std::fs::read(&file).ok(),
-                    _ => None,
-                };
-                let Some(png) = png else {
-                    return self.notice(Level::Warning, "無法使用這個外觀".into(), "外觀必須是 64 KB 以內的 PNG".into());
-                };
-                let slim = match skins::check_skin(&png) {
-                    Ok(slim) => slim,
-                    Err(e) => return self.notice(Level::Warning, "無法使用這個外觀".into(), user_message(&e)),
-                };
+                if acc.kind != super::super::accounts::Kind::Microsoft {
+                    return self.notice(Level::Info, "離線名稱沒有外觀".into(), "只有 Microsoft 帳號可以換外觀。".into());
+                }
+                // the picture has to be one the services take (its arms are the player's choice, not guessed from it)
+                if let Err(e) = skins::check_skin(&png) {
+                    return self.notice(Level::Warning, "無法使用這個外觀".into(), user_message(&e));
+                }
                 let (itx, notify) = (self.itx.clone(), self.quiet_notify());
                 self.spawn_task(async move {
                     let cl = net::client();
@@ -432,6 +463,17 @@ impl Engine {
                     self.snapshot();
                 }
             }
+            GameMsg::News(r) => match r.map(|b| (super::super::news::parse(&b), b)) {
+                Ok((Ok(items), bytes)) => {
+                    if super::super::news::is_newer(&items, &self.news) && items != self.news {
+                        let _ = util::write_atomic(&self.data.cache().join("news.json"), &bytes);
+                        self.news = items;
+                        self.snapshot();
+                    }
+                }
+                Ok((Err(e), _)) => self.log.info(&format!("news file rejected: {e:#}")),
+                Err(e) => self.log.info(&format!("news not fetched: {e}")),
+            },
             GameMsg::UpdateDone(r) => {
                 self.launcher_update_busy = None;
                 let started = r.and_then(|p| super::super::update::run(&p).map_err(|e| user_message(&e)));
@@ -451,11 +493,25 @@ impl Engine {
                         if let Some(rgba) = tex.as_deref().and_then(|t| skins::face(t, 96)) {
                             self.emit(Event::Icon { src: IconSrc::Face(id.clone()), rgba: Arc::new(rgba), size: 96 });
                         }
+                        match tex {
+                            Some(t) => self.emit(Event::Skin { id: id.clone(), png: Arc::new(t), slim: p.slim }),
+                            // no skin of its own: the game shows its default for the account's UUID
+                            None => {
+                                if let Some(acc) = self.accounts.get(&id) {
+                                    let uuid = acc.uuid.clone();
+                                    self.default_skin(id.clone(), uuid);
+                                }
+                            }
+                        }
                         self.emit(Event::Look { id, capes: p.capes, slim: p.slim });
                     }
                     Err(e) => self.log.warn(&format!("account look: {e}")),
                 }
             }
+            GameMsg::DefaultSkin(id, found) => match found {
+                Some((png, slim)) => self.emit(Event::Skin { id, png: Arc::new(png), slim }),
+                None => self.log.info("default skin: no installed game jar has one"),
+            },
             GameMsg::LookChanged(id, r, update) => {
                 self.keep_account_update(update);
                 match r {

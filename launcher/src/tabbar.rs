@@ -18,10 +18,11 @@
 
 use crate::motion::{Filter2, Spring, STEP};
 
-pub const SIZE: [f32; 2] = [351.0, 62.0];
-/// Five tabs (UITabBarController in iOS 26, lab rT2): buttons 74 × 54, one every 67.25 pt, 4 pt in from the
-/// platter's ends; the selection rests as the button's own 74 × 54 capsule.
-pub const CENTRES: [f32; 5] = [41.0, 108.25, 175.5, 242.75, 310.0];
+pub const SIZE: [f32; 2] = [418.25, 62.0];
+/// Six tabs on the read five-tab geometry (UITabBarController in iOS 26, lab rT2): buttons 74 × 54, one every 67.25 pt,
+/// 4 pt in from the platter's ends, so the platter is 2 · 41 + 5 · 67.25 wide; the selection rests as the button's own
+/// 74 × 54 capsule.
+pub const CENTRES: [f32; 6] = [41.0, 108.25, 175.5, 242.75, 310.0, 377.25];
 pub const REST: [f32; 2] = [74.0, 54.0];
 pub const LIFT_GROWTH: f32 = 16.0;
 /// A lifted lens may hang 4 pt past the outer tab centres (51 … 300).
@@ -43,13 +44,42 @@ const MOVING: (f32, f32) = (0.53, 1.0);
 const MOVING_DELAY: f32 = 0.235;
 const GLOW_RELEASE_RATE: f32 = 10.0;
 const GLOW_FOLLOW: (f32, f32) = (0.1, 1.0);
-pub const PLATTER_LIFT: f32 = 0.043;
+/// The platter's own UIFlexInteraction, read frame by frame on the Clock bar (rA9, 2026-12-11: the transform presentation
+/// modifier on the _UIMultiLayer UIKit wraps _UITabBarPlatterView in while it is pressed). Its target is the lift plus the
+/// finger's updateFlex stretch and drift — per axis k = ((|t| − |t_in|) + 40·|t_in| / min(size, 160)) / 8793 (t: travel
+/// since the touch, t_in: the part inside the platter); scale x = 1 + lift + kx − ky, scale y = 1 + lift − kx + ky;
+/// drift = size·k toward the finger; lift = 14.14 pt / the longer side (0.04028 on Clock's 351 pt bar, exactly) — and
+/// the presented transform follows it on springs: held (0.314, 0.625), let go back to identity (0.36, 0.6) (fits on five
+/// drags: 0.306–0.326 / 0.62–0.64, release 0.348–0.350 / 0.59–0.60). The lens and the content go with the platter.
+const PLATTER_LIFT_PT: f32 = 14.14;
+const PLATTER_THRESHOLD: f32 = 8793.0;
+const PLATTER_INSIDE_MAX: f32 = 160.0;
+const PLATTER_PRESS: (f32, f32) = (0.314, 0.625);
+const PLATTER_RELEASE: (f32, f32) = (0.36, 0.6);
 pub const BUTTON_LIFT: f32 = 0.16;
+
+/// Where a bar's tabs are, in bar-local points along its length: their centres, the bar's size (along, across) and a
+/// tab's resting selection capsule (along, across). The bottom tab bar is the read Clock geometry (`Layout::bottom`);
+/// the account page's vertical bar reuses the same motion with its own layout (along = down the bar).
+#[derive(Clone, Debug, PartialEq)]
+pub struct Layout {
+    pub centres: Vec<f32>,
+    pub size: [f32; 2],
+    pub rest: [f32; 2],
+}
+
+impl Layout {
+    pub fn bottom() -> Layout {
+        Layout { centres: CENTRES.to_vec(), size: SIZE, rest: REST }
+    }
+}
 
 struct Touch {
     down_t: f32,
     down_x: f32,
     x: f32,
+    down_y: f32,
+    y: f32,
     moved: bool,
     up_t: Option<f32>,
     tab: usize,
@@ -57,6 +87,7 @@ struct Touch {
 
 pub struct TabBar {
     pub selected: usize,
+    layout: Layout,
     t: f32,
     touch: Option<Touch>,
     lift: Spring,
@@ -73,6 +104,8 @@ pub struct TabBar {
     glow_x: Spring,
     glow_release: Option<(f32, f32)>,
     glow_on: bool,
+    /// the platter's flex: scale x, scale y, drift x, drift y (pt), each following the finger's target
+    plat: [Spring; 4],
 }
 
 pub struct Glow {
@@ -83,7 +116,9 @@ pub struct Glow {
 
 /// What the renderer needs this frame (bar-local points, before the platter scale).
 pub struct BarState {
-    pub platter_scale: f32,
+    /// the platter's flex scale per axis and its drift toward the finger (pt)
+    pub platter_scale: [f32; 2],
+    pub platter_drift: [f32; 2],
     pub lens_centre: [f32; 2],
     pub lens_size: [f32; 2],
     pub lift: f32,
@@ -98,10 +133,11 @@ pub struct BarState {
     pub ios: [f32; 7],
 }
 
-pub fn nearest(x: f32) -> usize {
+/// The tab whose centre is nearest to `x`.
+fn nearest_in(centres: &[f32], x: f32) -> usize {
     let mut best = 0;
-    for (i, c) in CENTRES.iter().enumerate() {
-        if (x - c).abs() < (x - CENTRES[best]).abs() {
+    for (i, c) in centres.iter().enumerate() {
+        if (x - c).abs() < (x - centres[best]).abs() {
             best = i;
         }
     }
@@ -110,9 +146,17 @@ pub fn nearest(x: f32) -> usize {
 
 impl TabBar {
     pub fn new(selected: usize) -> Self {
-        let x = CENTRES[selected];
+        Self::with_layout(selected, Layout::bottom())
+    }
+
+    /// A bar with its own tabs (at least one).
+    pub fn with_layout(selected: usize, layout: Layout) -> Self {
+        let layout = if layout.centres.is_empty() { Layout { centres: vec![layout.size[0] * 0.5], ..layout } } else { layout };
+        let selected = selected.min(layout.centres.len() - 1);
+        let x = layout.centres[selected];
         TabBar {
             selected,
+            layout,
             t: 0.0,
             touch: None,
             lift: Spring::new(0.0, LIFT.0, LIFT.1),
@@ -128,6 +172,7 @@ impl TabBar {
             glow_x: Spring::new(x, GLOW_FOLLOW.0, GLOW_FOLLOW.1),
             glow_release: None,
             glow_on: false,
+            plat: [1.0, 1.0, 0.0, 0.0].map(|x| Spring::new(x, PLATTER_PRESS.0, PLATTER_PRESS.1)),
         }
     }
 
@@ -135,18 +180,45 @@ impl TabBar {
         self.touch.as_ref().is_some_and(|t| t.up_t.is_none())
     }
 
-    /// Finger down at bar-local x.
+    /// New tabs (the accounts changed): the selection stays on its tab when there still is one; nothing jumps.
+    pub fn set_layout(&mut self, layout: Layout) {
+        if layout == self.layout || layout.centres.is_empty() || self.is_touching() {
+            return;
+        }
+        let sel = self.selected.min(layout.centres.len() - 1);
+        let x = layout.centres[sel];
+        self.layout = layout;
+        self.selected = sel;
+        self.lens = Spring::new(x, TRAVEL.0, TRAVEL.1);
+        self.prev_x = x;
+        self.glow_x = Spring::new(x, GLOW_FOLLOW.0, GLOW_FOLLOW.1);
+    }
+
+    fn nearest(&self, x: f32) -> usize {
+        nearest_in(&self.layout.centres, x)
+    }
+
+    /// Finger down at bar-local x (on the bar's centre line).
     pub fn press(&mut self, x: f32) {
+        self.press_at([x, self.layout.size[1] * 0.5]);
+    }
+
+    /// Finger down at a bar-local point.
+    pub fn press_at(&mut self, p: [f32; 2]) {
         if self.is_touching() {
             return;
         }
-        let tab = nearest(x);
-        self.touch = Some(Touch { down_t: self.t, down_x: x, x, moved: false, up_t: None, tab });
+        let x = p[0];
+        let tab = self.nearest(x);
+        self.touch = Some(Touch { down_t: self.t, down_x: x, x, down_y: p[1], y: p[1], moved: false, up_t: None, tab });
+        for s in &mut self.plat {
+            s.retune(PLATTER_PRESS.0, PLATTER_PRESS.1);
+        }
         self.lift.target = 1.0;
         self.lens.retune(TRAVEL.0, TRAVEL.1);
-        self.lens.target = CENTRES[tab];
+        self.lens.target = self.layout.centres[tab];
         self.follow = false;
-        self.offset0 = CENTRES[tab] - x;
+        self.offset0 = self.layout.centres[tab] - x;
         self.press.retune(PRESS_IN.0, PRESS_IN.1);
         self.press.target = 1.0;
         self.moving = Spring::new(0.0, MOVING.0, MOVING.1);
@@ -156,8 +228,16 @@ impl TabBar {
     }
 
     pub fn drag(&mut self, x: f32) {
+        let y = self.touch.as_ref().map_or(self.layout.size[1] * 0.5, |t| t.y);
+        self.drag_at([x, y]);
+    }
+
+    /// The finger at a bar-local point (it may be off the bar).
+    pub fn drag_at(&mut self, p: [f32; 2]) {
+        let x = p[0];
         let Some(t) = self.touch.as_mut().filter(|t| t.up_t.is_none()) else { return };
         t.x = x;
+        t.y = p[1];
         if !t.moved && (x - t.down_x).abs() > 0.01 {
             t.moved = true;
             self.follow = true;
@@ -169,13 +249,17 @@ impl TabBar {
         let now = self.t;
         let Some(t) = self.touch.as_mut().filter(|t| t.up_t.is_none()) else { return self.selected };
         t.up_t = Some(now);
-        let tab = if self.follow { nearest(self.lens.x) } else { t.tab };
+        let tab = if self.follow { nearest_in(&self.layout.centres, self.lens.x) } else { t.tab };
         self.selected = tab;
         self.follow = false;
         self.lens.retune(TRAVEL.0, TRAVEL.1);
-        self.lens.target = CENTRES[tab];
+        self.lens.target = self.layout.centres[tab];
         self.press.retune(PRESS_OUT.0, PRESS_OUT.1);
         self.press.target = 0.0;
+        for (s, rest) in self.plat.iter_mut().zip([1.0, 1.0, 0.0, 0.0]) {
+            s.retune(PLATTER_RELEASE.0, PLATTER_RELEASE.1);
+            s.target = rest;
+        }
         self.glow_release = Some((1.0 + self.moving.x, now));
         tab
     }
@@ -183,13 +267,13 @@ impl TabBar {
     /// Select a tab without a touch (a link elsewhere in the UI): the selection travels there on the tab spring
     /// without lifting, as UITabBarController's selectedIndex does.
     pub fn select(&mut self, tab: usize) {
-        if self.is_touching() || tab >= CENTRES.len() {
+        if self.is_touching() || tab >= self.layout.centres.len() {
             return;
         }
         self.selected = tab;
         self.follow = false;
         self.lens.retune(TRAVEL.0, TRAVEL.1);
-        self.lens.target = CENTRES[tab];
+        self.lens.target = self.layout.centres[tab];
     }
 
     pub fn advance(&mut self, dt: f32) {
@@ -223,7 +307,8 @@ impl TabBar {
             let w = std::f32::consts::TAU / OFFSET_DECAY;
             let tau = t - touch.down_t;
             let offset = self.offset0 * (1.0 + w * tau) * (-w * tau).exp();
-            let target = (touch.x + offset).clamp(CENTRES[0] - REACH, CENTRES[CENTRES.len() - 1] + REACH);
+            let c = &self.layout.centres;
+            let target = (touch.x + offset).clamp(c[0] - REACH, c[c.len() - 1] + REACH);
             let k = 1.0 - (-FOLLOW_RATE * STEP).exp();
             let nx = self.lens.x + (target - self.lens.x) * k;
             self.lens.v = (nx - self.lens.x) / STEP;
@@ -243,6 +328,27 @@ impl TabBar {
 
         // flex interaction
         self.press.step(STEP);
+        let size = self.layout.size;
+        if let Some(tc) = self.touch.as_ref().filter(|tc| tc.up_t.is_none()) {
+            let t = [tc.x - tc.down_x, tc.y - tc.down_y];
+            let t_in = [tc.x.clamp(0.0, size[0]) - tc.down_x, tc.y.clamp(0.0, size[1]) - tc.down_y];
+            let k: [f32; 2] = std::array::from_fn(|a| {
+                if t[a] == 0.0 {
+                    0.0
+                } else {
+                    // movementMin/MaxScale 0.9 … 1.1: a mouse can go far past where a finger could
+                    (((t[a].abs() - t_in[a].abs()) + 40.0 * t_in[a].abs() / size[a].min(PLATTER_INSIDE_MAX)) / PLATTER_THRESHOLD).min(0.1)
+                }
+            });
+            let lift = PLATTER_LIFT_PT / size[0].max(size[1]);
+            let target = [1.0 + lift + k[0] - k[1], 1.0 + lift - k[0] + k[1], size[0] * k[0] * t[0].signum(), size[1] * k[1] * t[1].signum()];
+            for (s, x) in self.plat.iter_mut().zip(target) {
+                s.target = x;
+            }
+        }
+        for s in &mut self.plat {
+            s.step(STEP);
+        }
         let dragging = self.touch.as_ref().is_some_and(|tc| tc.up_t.is_none() && tc.moved && t - tc.down_t >= MOVING_DELAY);
         if dragging {
             self.moving.target = 1.0;
@@ -267,12 +373,19 @@ impl TabBar {
             || self.squish.v.abs() > 0.2
             || self.glow_on
             || self.press.x > 0.001
+            || !self.plat[0].settled(0.0002)
+            || !self.plat[1].settled(0.0002)
+            || !self.plat[2].settled(0.01)
+            || !self.plat[3].settled(0.01)
     }
 
     pub fn state(&self) -> BarState {
         let p = self.lift.x.clamp(0.0, 1.0);
-        let w = REST[0] + LIFT_GROWTH * p;
-        let h = REST[1] + LIFT_GROWTH * p;
+        let rest = self.layout.rest;
+        let w = rest[0] + LIFT_GROWTH * p;
+        let h = rest[1] + LIFT_GROWTH * p;
+        // across the bar: its middle (31 on the bottom bar), the LittleGlow a point below it (32)
+        let mid = self.layout.size[1] * 0.5;
         let dw = self.squish.s;
         let dh = -0.97 * dw;
         let shift = -0.2 * dw;
@@ -282,11 +395,12 @@ impl TabBar {
                 Some((s0, t0)) => 4.0 - (4.0 - s0) * (-(GLOW_RELEASE_RATE) * (self.t - t0)).exp(),
                 None => 1.0 + m,
             };
-            Glow { centre: [self.glow_x.x, 32.0], scale, opacity: LITTLE_GLOW_OPACITY * self.press.x.max(0.0) * (1.0 - 0.5 * m) }
+            Glow { centre: [self.glow_x.x, mid + 1.0], scale, opacity: LITTLE_GLOW_OPACITY * self.press.x.max(0.0) * (1.0 - 0.5 * m) }
         });
         BarState {
-            platter_scale: 1.0 + PLATTER_LIFT * p,
-            lens_centre: [self.lens.x + shift, 31.0],
+            platter_scale: [self.plat[0].x, self.plat[1].x],
+            platter_drift: [self.plat[2].x, self.plat[3].x],
+            lens_centre: [self.lens.x + shift, mid],
             lens_size: [w + dw, h + dh],
             lift: p,
             glass_opacity: (4.0 * p).min(1.0),

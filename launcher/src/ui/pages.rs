@@ -14,16 +14,15 @@ pub struct Row {
     pub subtitle: Option<(String, [f32; 4])>,
     pub acc: Acc,
     pub hit: Option<Hit>,
-    /// a trailing icon button (e.g. remove)
-    pub trailing: Option<(Icon, Hit)>,
     /// a picture in place of the icon tile (mod / project icon); the tile shows until it is loaded
     pub picture: Option<crate::core::IconSrc>,
+    /// greyed out: nothing to do now (no hit, no highlight)
+    pub disabled: bool,
 }
 
 pub enum Acc {
     None,
     Chevron,
-    Check,
     Switch(Hit, bool),
     Value(String),
     ValueChevron(String),
@@ -34,7 +33,7 @@ pub enum Acc {
 
 impl Row {
     pub fn new(title: impl Into<String>) -> Self {
-        Row { icon: None, title: title.into(), subtitle: None, acc: Acc::None, hit: None, trailing: None, picture: None }
+        Row { icon: None, title: title.into(), subtitle: None, acc: Acc::None, hit: None, picture: None, disabled: false }
     }
     fn icon(mut self, i: Icon, tile: [f32; 4]) -> Self {
         self.icon = Some((i, tile));
@@ -52,12 +51,12 @@ impl Row {
         self.subtitle = Some((s.into(), c));
         self
     }
-    fn trailing(mut self, i: Icon, h: Hit) -> Self {
-        self.trailing = Some((i, h));
-        self
-    }
     fn picture(mut self, src: Option<crate::core::IconSrc>) -> Self {
         self.picture = src;
+        self
+    }
+    fn disabled(mut self, d: bool) -> Self {
+        self.disabled = d;
         self
     }
 }
@@ -100,7 +99,25 @@ struct Tool {
 
 /// Space the floating tab bar takes at the bottom (21 + 62 + 16).
 const BOTTOM: f32 = 99.0;
+
+/// 帳號's vertical account bar: on the window controls' left edge, below their row. Every 36 pt face has the same 10 pt
+/// round it — to the bar's sides, to the next face, to the bar's ends — so the bar is 56 wide, the faces 46 apart and
+/// the ends 5 pt beyond the first and last item; the selection circle (48: the bottom bar's capsule, inset 4) then
+/// keeps 4 pt on every side and sits concentric with the bar's rounded ends, as the bottom bar's does with its ends.
+const ACCOUNT_BAR_X: f32 = super::chrome::ROW_EDGE;
+const ACCOUNT_BAR_Y: f32 = 84.0;
+const ACCOUNT_BAR_W: f32 = 56.0;
+const ACCOUNT_AVATAR: f32 = 36.0;
+const ACCOUNT_GAP: f32 = (ACCOUNT_BAR_W - ACCOUNT_AVATAR) * 0.5;
+const ACCOUNT_ITEM: f32 = ACCOUNT_AVATAR + ACCOUNT_GAP;
+const ACCOUNT_BAR_PAD: f32 = ACCOUNT_GAP * 0.5;
+/// The selection's resting circle: inset 4 from the bar's sides, as the bottom bar's capsule is from its platter.
+const ACCOUNT_SELECTION: f32 = ACCOUNT_BAR_W - 8.0;
 const TOP: f32 = 28.0;
+
+/// The version the home page's update card offers, and its new content (the game's own zh_TW names).
+const PROMO_VERSION: &str = "26.4";
+const PROMO_NEWS: &str = "寒冰洞窟、凍屍、冰錐與冰晶、冰凍效果";
 
 fn gb(mb: u32) -> String {
     let g = mb as f32 / 1024.0;
@@ -123,6 +140,49 @@ fn stage_name(s: Stage) -> &'static str {
     }
 }
 
+/// Where a pressed glass button's content goes: UIFlexInteraction transforms the whole button, content included.
+#[derive(Clone, Copy, Debug)]
+pub(super) struct Flexed {
+    /// the glass's centre now (pt)
+    c: [f32; 2],
+    /// its scale on each axis
+    sx: f32,
+    sy: f32,
+    /// the button at rest
+    r: [f32; 4],
+    /// the glass's look now (0 dark … 1 light; luma-following glass flips over very bright / dark backdrops) and the
+    /// content colours on it (label, secondary label)
+    look: f32,
+    ink: [f32; 4],
+    ink2: [f32; 4],
+}
+
+impl Flexed {
+    /// A point of the button at rest, `u`, `v` pt from its top-left, where the press has put it.
+    pub(super) fn at(&self, u: f32, v: f32) -> [f32; 2] {
+        [self.c[0] + (u - self.r[2] * 0.5) * self.sx, self.c[1] + (v - self.r[3] * 0.5) * self.sy]
+    }
+
+    /// The content's scale (text and icons keep their shape: the mean of the two axes).
+    pub(super) fn s(&self) -> f32 {
+        (self.sx * self.sy).max(0.0).sqrt()
+    }
+
+    /// The button's box now.
+    pub(super) fn rect(&self) -> [f32; 4] {
+        let (w, h) = (self.r[2] * self.sx, self.r[3] * self.sy);
+        [self.c[0] - w * 0.5, self.c[1] - h * 0.5, w, h]
+    }
+
+    /// A line of text placed at `o` (a point already mapped by `at`), scaled with the button.
+    pub(super) fn label(&self, text: &str, o: [f32; 2], size: f32, weight: Weight, color: [f32; 4], align: Align) -> Text {
+        let k = self.s();
+        let mut t = label(text, o[0], o[1], size * k, weight, color, align);
+        t.line_height = (size * 1.21).round() * k;
+        t
+    }
+}
+
 impl Ui {
     pub(super) fn draw(&mut self, p: &mut Painter) {
         let [w, h] = self.size;
@@ -134,6 +194,7 @@ impl Ui {
             1 => self.page_mods(p),
             2 => self.page_accounts(p),
             3 => self.page_settings(p),
+            5 => self.page_connect(p),
             _ => self.page_world(p),
         }
         // the Mods page: the search field is the tab bar's bottom accessory; scrolling down minimizes the bar and
@@ -148,7 +209,9 @@ impl Ui {
             self.mods_select_bar(p);
         } else {
             let bar_state = self.tabbar.state();
-            bar::draw(p, &bar_state, w, h, m, self.tabbar.selected);
+            // the bar's glass follows the luma behind it like the other UIKit glass (look, face, content)
+            let face = self.glass_face(super::LookKey::TabBar, crate::glass::Adaptive::Bar, bar::platter_rect(w, h, m), crate::tabbar::SIZE[1], p.scale);
+            bar::draw(p, &bar_state, w, h, m, self.tabbar.selected, &face);
         }
         if a > 0.005 {
             // the bottom scroll edge (rT1: from 64.8 pt above the bars down, a 0.6 backdrop): the list calms down
@@ -159,6 +222,15 @@ impl Ui {
             self.mods_accessory(p, m, a);
         }
         self.draw_notices(p);
+        // 最近更新 opened full screen: over the finished page, as an app over the home screen
+        if self.news_open.is_some() {
+            p.begin_modal();
+            self.draw_news(p);
+        }
+        // menus, sheets, alerts and the drop overlay lie over the finished page (render: a second pass over it)
+        if self.menu.is_some() || self.sheet.is_some() || self.drop_hover || self.val(Key::DropHover, 0.0) > 0.002 {
+            p.begin_modal();
+        }
         self.draw_menu(p);
         self.draw_sheet(p);
         self.draw_drop(p);
@@ -172,15 +244,23 @@ impl Ui {
             return;
         }
         let [w, h] = self.size;
-        p.rect(Layer::Overlay, [0.0, 0.0, w, h], [0.0; 4], [0.0, 0.0, 0.0, 0.35 * a]);
+        p.rect(Layer::Content, [0.0, 0.0, w, h], [0.0; 4], [0.0, 0.0, 0.0, 0.35 * a]);
         let (cw, ch) = (360.0f32.min(w - 48.0), 150.0);
         let r = [(w - cw) * 0.5, (h - ch) * 0.5 - 20.0 + 12.0 * (1.0 - a), cw, ch];
-        p.scene.glass.push(Material::EDIT_MENU.to_gpu(&Shape::new(cw, ch, 32.0), [(r[0] + cw * 0.5) * p.scale, (r[1] + ch * 0.5) * p.scale], a.max(0.02)));
+        let g = Material::EDIT_MENU.to_gpu(&Shape::new(cw, ch, 32.0), [(r[0] + cw * 0.5) * p.scale, (r[1] + ch * 0.5) * p.scale], a.max(0.02));
+        p.sc().glass.push(g);
         let fade = |c: [f32; 4]| style::with_alpha(c, a);
         p.icon(Layer::Overlay, Icon::Download, [r[0] + cw * 0.5, r[1] + 40.0], 34.0, fade(pal.tint));
-        p.text(Layer::Overlay, label("放開以安裝", r[0] + cw * 0.5, r[1] + 68.0, font::TITLE3, Weight::Semibold, fade(pal.label), Align::Center));
-        let mc = self.snap.settings.version.clone();
-        let sub = format!("模組會裝到 {mc}，.mrpack 會匯入整套");
+        // on the account page a picture goes onto the skin editor's part
+        let (title, sub) = if self.skin_drop_target() {
+            let part = self.skin.part;
+            let target = if self.skin.outer { part.outer_name() } else { part.name() };
+            (format!("放開以貼到{target}"), format!("圖片會貼到{target}的{}；外觀檔只換這個部位", self.skin.paste.name()))
+        } else {
+            let mc = self.snap.settings.version.clone();
+            ("放開以安裝".to_string(), format!("模組會裝到 {mc}，.mrpack 會匯入整套"))
+        };
+        p.text(Layer::Overlay, label(&title, r[0] + cw * 0.5, r[1] + 68.0, font::TITLE3, Weight::Semibold, fade(pal.label), Align::Center));
         p.text(Layer::Overlay, label(&sub, r[0] + cw * 0.5, r[1] + 100.0, font::FOOTNOTE, Weight::Regular, fade(pal.secondary), Align::Center));
     }
 
@@ -190,18 +270,21 @@ impl Ui {
         let pal = self.pal;
         let [w, h] = self.size;
         let snap = self.snap.clone();
-        p.text_on_image(Layer::Content, label("S1mp1e", 32.0, TOP, font::LARGE_TITLE, Weight::Bold, pal.label, Align::Left));
+        // no large title (user 2026-12-12: 「把左上的s1mple刪掉」): the cards start below the window's top row
+        self.promo_card(p);
+        self.news_stack(p);
 
         // account chip, top right (the 44 pt glass of Settings' round buttons)
         let active = snap.accounts.iter().find(|a| a.active);
         let name = active.map_or("登入".to_owned(), |a| a.name.clone());
         let tw = p.measure(&name, font::BODY, Weight::Medium);
         let chip_w = 10.0 + 26.0 + 8.0 + tw + 16.0;
-        let chip = [w - 24.0 - chip_w, 22.0, chip_w, 44.0];
-        self.glass_button(p, Hit::AccountChip, Material::NAV_BUTTON, chip);
-        p.icon(Layer::Overlay, Icon::PersonCircle, [chip[0] + 10.0 + 13.0, chip[1] + 22.0], 26.0, pal.label);
-        p.text(Layer::Overlay, label(&name, chip[0] + 44.0, chip[1] + 22.0 - 8.5, font::BODY, Weight::Medium, pal.label, Align::Left));
-        p.hit(Hit::AccountChip, chip);
+        // on the window's top row, as far from the right edge as the window controls from the left (chrome::ROW_*)
+        let chip = [w - super::chrome::ROW_EDGE - chip_w, super::chrome::ROW_CY - 22.0, chip_w, 44.0];
+        let xf = self.glass_button(p, Hit::AccountChip, Material::bar(chip[3], p.light), chip);
+        p.icon(Layer::Overlay, Icon::PersonCircle, xf.at(10.0 + 13.0, 22.0), 26.0 * xf.s(), xf.ink);
+        let o = xf.at(44.0, 22.0 - 8.5);
+        p.text(Layer::Overlay, xf.label(&name, o, font::BODY, Weight::Medium, xf.ink, Align::Left));
 
         // one row above the tab bar, as wide as it: the version picker on the left, Play on the right — both 48 tall in
         // the glass of Settings' floating search bar
@@ -213,6 +296,9 @@ impl Ui {
         let icon_cy = bar_y + crate::tabbar::SIZE[1] * 0.5;
         let corner = h - icon_cy - ph * 0.5;
         p.app_icon(Layer::Content, [corner, icon_cy - ph * 0.5, ph, ph]);
+        // the background picker in the bottom-right corner, the icon's mirror image (same centre line, same distance
+        // from the corner); an icon-only circle when the window leaves no room beside the tab bar
+        self.backdrop_capsule(p, icon_cy, corner, ph);
         let row_y = bar_y - 24.0 - ph;
         let ver = snap.versions.iter().find(|v| v.id == snap.settings.version);
         let ver_label = ver.map_or(snap.settings.version.clone(), |v| v.label());
@@ -221,7 +307,12 @@ impl Ui {
         let pw = row_w - vw - 12.0;
         let play = [bar_x + vw + 12.0, row_y, pw, ph];
         let busy = matches!(snap.game, GameState::Preparing { .. } | GameState::Running { .. });
-        self.glass_button(p, Hit::Play, Material::SEARCH_BAR.themed(p.light), play);
+        // the version picker and Play share one glass group (a floating bar's, smoothness 12): pressed or dragged into
+        // each other they merge
+        let play_row = Some((crate::glass::GROUP_PLAY_ROW, crate::glass::SMOOTH_BAR));
+        self.glass_group = play_row;
+        let xf = self.glass_button(p, Hit::Play, Material::regular(ph, p.light), play);
+        self.glass_group = None;
         let (title, progress) = match &snap.game {
             GameState::Preparing { stage, done, total } => {
                 let f = if *total > 0 { (*done as f32 / *total as f32).clamp(0.0, 1.0) } else { 0.0 };
@@ -230,12 +321,23 @@ impl Ui {
             GameState::Running { .. } => ("遊戲執行中".to_owned(), None),
             _ => ("Play".to_owned(), None),
         };
-        p.text(Layer::Overlay, label(&title, play[0] + pw * 0.5, play[1] + (ph - 20.0) * 0.5, font::TITLE3, Weight::Semibold, pal.label, Align::Center));
+        let o = xf.at(pw * 0.5, (ph - 20.0) * 0.5);
+        p.text(Layer::Overlay, xf.label(&title, o, font::TITLE3, Weight::Semibold, xf.ink, Align::Center));
         if let Some(f) = progress {
-            let shown = self.anim(Key::Progress, f, spring::DEFAULT);
-            let track = [play[0] + 24.0, play[1] + ph - 9.0, pw - 48.0, 3.0];
-            p.rect(Layer::Overlay, track, [1.5; 4], [1.0, 1.0, 1.0, 0.18]);
-            p.rect(Layer::Overlay, [track[0], track[1], track[2] * shown, 3.0], [1.5; 4], pal.tint);
+            // UIProgressView (rK1): 4 pt, round ends; a new value is reached in 0.35 s, linearly
+            let (from, to, t0) = self.progress_tween;
+            let now_shown = from + (to - from) * ((self.time - t0) / PROGRESS_TWEEN).clamp(0.0, 1.0);
+            if (f - to).abs() > 1e-4 {
+                self.progress_tween = (now_shown, f, self.time);
+            }
+            let (from, to, t0) = self.progress_tween;
+            let shown = from + (to - from) * ((self.time - t0) / PROGRESS_TWEEN).clamp(0.0, 1.0);
+            let t0 = xf.at(24.0, ph - 10.0);
+            let track = [t0[0], t0[1], (pw - 48.0) * xf.sx, 4.0];
+            // track: systemFill (rA1 pixels: dark (0.47, 0.47, 0.49) at 0.36); fill: the tint
+            let fill_c = [0.47059, 0.47059, 0.50196, 0.36 + (0.2 - 0.36) * xf.look];
+            p.rect(Layer::Overlay, track, [2.0; 4], fill_c);
+            p.rect(Layer::Overlay, [track[0], track[1], track[2] * shown, 4.0], [2.0; 4], pal.tint);
         }
         if !busy {
             p.hit(Hit::Play, play);
@@ -243,44 +345,29 @@ impl Ui {
         // stop button next to it while the game runs or installs
         if busy {
             let b = [play[0] + pw + 12.0, play[1] + 2.0, 44.0, 44.0];
-            self.glass_button(p, Hit::Stop, Material::NAV_BUTTON, b);
+            let xf = self.glass_button(p, Hit::Stop, Material::bar(b[3], p.light), b);
             p.icon(
                 Layer::Overlay,
                 if matches!(snap.game, GameState::Running { .. }) { Icon::Stop } else { Icon::Xmark },
-                [b[0] + 22.0, b[1] + 22.0],
-                22.0,
+                xf.at(22.0, 22.0),
+                22.0 * xf.s(),
                 pal.red,
             );
-            p.hit(Hit::Stop, b);
         }
 
         // the version picker
         let menu_open = self.menu.as_ref().is_some_and(|m| m.kind == MenuKind::Version);
-        // pressed the way the home screen's Edit capsule is (UIFlexInteraction): glass and content grow together by
-        // 17 pt of its width, a little glow fades in 1 pt above its centre, the content is highlighted
+        // pressed the iOS way (UIFlexInteraction: lift, lights under the finger); while its menu is out the morph
+        // draws it (and carries its lights)
         let fh = Hit::VersionCapsule;
-        let fs = 1.0 + spring::FLEX_GROW / vw * self.val(Key::Press(fh), 0.0);
-        let (fcx, fcy) = (cap[0] + vw * 0.5, cap[1] + ph * 0.5);
         if !menu_open {
-            let g = Material::SEARCH_BAR.themed(p.light).to_gpu(&Shape::capsule(vw * fs, ph * fs), [fcx * p.scale, fcy * p.scale], 1.0);
-            p.scene.glass.push(g);
+            self.glass_group = play_row;
+            let xf = self.flex_glass(p, fh, Material::regular(ph, p.light), cap, 1.0);
+            self.glass_group = None;
             let hl = self.highlight(fh);
-            let at = |u: f32, v: f32| [fcx + (u - vw * 0.5) * fs, fcy + (v - ph * 0.5) * fs];
-            let o = at(16.0, (ph - font::BODY_LINE) * 0.5);
-            let mut t = label(&ver_label, o[0], o[1], font::BODY * fs, Weight::Semibold, highlighted(pal.label, hl), Align::Left);
-            t.line_height = font::BODY_LINE * fs;
-            p.text(Layer::Overlay, t);
-            p.icon(Layer::Overlay, Icon::UpDown, at(vw - 20.0, ph * 0.5), 15.0 * fs, highlighted(pal.secondary, hl));
-        }
-        // the little glow (a white Gaussian of shadow radius 21, peak 1 − e^−½), clipped to the capsule; let go, it
-        // spreads ×3.78 as it fades — also over the menu that opens from the capsule
-        let glow = self.val(Key::FlexGlow(fh), 0.0);
-        let spread = self.val(Key::FlexSpread(fh), 0.0).clamp(0.0, 1.0);
-        if glow > 0.001 && spread < 0.999 {
-            let a = glow.clamp(0.0, 1.0) * (1.0 - spread).powf(0.7) * 0.3935;
-            let sigma = 1.127 * spring::FLEX_GLOW_RADIUS * (1.0 + (spring::FLEX_SPREAD_SCALE - 1.0) * spread) * fs;
-            let bx = [fcx - vw * fs * 0.5, fcy - ph * 0.5 * fs, vw * fs, ph * fs];
-            p.capsule_glow(Layer::Overlay, bx, [fcx, fcy - fs], sigma, [1.0, 1.0, 1.0, 1.0], a);
+            let o = xf.at(16.0, (ph - font::BODY_LINE) * 0.5);
+            p.text(Layer::Overlay, xf.label(&ver_label, o, font::BODY, Weight::Semibold, highlighted(xf.ink, hl), Align::Left));
+            p.icon(Layer::Overlay, Icon::UpDown, xf.at(vw - 20.0, ph * 0.5), 15.0 * xf.s(), highlighted(xf.ink2, hl));
         }
         p.hit(Hit::VersionCapsule, cap);
 
@@ -327,43 +414,319 @@ impl Ui {
         }
     }
 
-    /// A glass button with iOS 26's press (glass-live-values.md "Press (lift)"): the body turns into a clear lens
-    /// (face and refraction fade out, the backdrop shows sharp) while a foreground ring of refraction (offset −3.3
-    /// over 16 pt) and aberration fades in, and it grows +16 pt wide (×1.22 at most) and ×1.2 tall. Lift on the lens
-    /// spring (damping 0.62, response 0.27, +18 /s), land on (0.70, 0.485) no sooner than 0.18 s after the press.
-    pub(super) fn glass_button(&mut self, p: &mut Painter, h: Hit, m: Material, r: [f32; 4]) -> f32 {
-        let q = self.glass_lens(p, h, m, r, 1.0);
+    /// The update card on 開始遊戲, under the title: the newest version this launcher supports, offered while another one
+    /// is selected, until the player switches to it (tap the card: it becomes the selected version, Play installs it) or
+    /// closes it (×, remembered). The list is the version's real new content, in the game's own zh_TW names.
+    fn promo_card(&mut self, p: &mut Painter) {
+        let pal = self.pal;
+        let s = &self.snap.settings;
+        let offered = self.snap.versions.iter().any(|v| v.id == PROMO_VERSION);
+        let show = offered && s.version != PROMO_VERSION && s.promo_closed != PROMO_VERSION;
+        let a = self.anim(Key::Promo, if show { 1.0 } else { 0.0 }, spring::DEFAULT).clamp(0.0, 1.0);
+        if a < 0.01 {
+            return;
+        }
+        let w = self.size[0];
+        // its left edge on the window controls' (user 2026-12-12: 「紅綠燈現在還是沒有視覺對齊」 — they stood 10 pt out)
+        let side = super::chrome::ROW_EDGE;
+        let (cw, ch) = (372.0f32.min(w - 2.0 * side), 118.0);
+        // pressed, the card sinks a little as iOS's cards do; it settles up 8 pt as it appears
+        let q = self.val(Key::Press(Hit::PromoCard), 0.0).clamp(0.0, 1.0);
+        let k = (1.0 - 0.03 * q) * (0.96 + 0.04 * a);
+        let (cx, cy) = (side + cw * 0.5, TOP + 52.0 + ch * 0.5 + 8.0 * (1.0 - a));
+        let at = |u: f32, v: f32| [cx + (u - cw * 0.5) * k, cy + (v - ch * 0.5) * k];
+        p.scene.glass.push(Material::EDIT_MENU.to_gpu(&Shape::new(cw * k, ch * k, 26.0 * k), [cx * p.scale, cy * p.scale], a.max(0.02)));
+        let fade = |c: [f32; 4]| style::with_alpha(c, a);
+        // the 注意事項 sheet's inner veil: the text stays readable over a bright sky
+        let dark = pal.label[0] > 0.5;
+        let c0 = at(0.0, 0.0);
+        p.rect(Layer::Overlay, [c0[0], c0[1], cw * k, ch * k], [26.0 * k; 4], fade(if dark { [0.0, 0.0, 0.0, 0.42] } else { [1.0, 1.0, 1.0, 0.6] }));
+        let chip = if dark { [1.0, 1.0, 1.0, 0.12] } else { [0.0, 0.0, 0.0, 0.06] };
+        // the tile: a frosted square with an ice-blue snowflake
+        let t0 = at(16.0, 16.0);
+        p.rect(Layer::Overlay, [t0[0], t0[1], 46.0 * k, 46.0 * k], [11.0 * k; 4], fade(chip));
+        let tc = at(39.0, 39.0);
+        p.icon(Layer::Overlay, Icon::Snowflake, tc, 28.0 * k, fade([0.392, 0.824, 1.0, 1.0]));
+        let o = at(74.0, 15.0);
+        let title = format!("Minecraft {PROMO_VERSION} 已推出");
+        p.text(Layer::Overlay, label(&title, o[0], o[1], font::TITLE3 * k, Weight::Semibold, fade(pal.label), Align::Left));
+        let o = at(74.0, 40.0);
+        p.text(Layer::Overlay, label(PROMO_NEWS, o[0], o[1], font::FOOTNOTE * k, Weight::Regular, fade(pal.secondary), Align::Left));
+        // the switch button: a filled capsule in the accent colour (what tapping the card does)
+        let btn = format!("切換到 {PROMO_VERSION}");
+        let bw = p.measure(&btn, font::BODY, Weight::Semibold) + 28.0;
+        let b0 = at(74.0, ch - 16.0 - 30.0);
+        p.rect(Layer::Overlay, [b0[0], b0[1], bw * k, 30.0 * k], [15.0 * k; 4], fade(pal.tint));
+        let bc = at(74.0 + bw * 0.5, ch - 16.0 - 15.0);
+        p.text(Layer::Overlay, label(&btn, bc[0], bc[1] - 8.5 * k, font::BODY * k, Weight::Semibold, fade([1.0, 1.0, 1.0, 1.0]), Align::Center));
+        // close: a small round button in the corner
+        let xc = at(cw - 12.0 - 13.0, 12.0 + 13.0);
+        p.rect(Layer::Overlay, [xc[0] - 13.0 * k, xc[1] - 13.0 * k, 26.0 * k, 26.0 * k], [13.0 * k; 4], fade(chip));
+        p.icon(Layer::Overlay, Icon::Xmark, xc, 11.0 * k, fade(pal.secondary));
+        if show {
+            p.hit(Hit::PromoCard, [side, TOP + 52.0, cw, ch]);
+            p.hit(Hit::PromoClose, [side + cw - 12.0 - 26.0 - 6.0, TOP + 52.0 + 6.0, 38.0, 38.0]);
+        }
+    }
+
+    /// 最近更新: iOS's home-screen widget stack (ui/stack.rs) under the title — and under the update card while that
+    /// shows — one entry of glass-mods/news.json a page; dragged or wheeled through, circular.
+    fn news_stack(&mut self, p: &mut Painter) {
+        let news = &self.snap.news;
+        if news.is_empty() {
+            return;
+        }
+        self.stack.count = news.len();
+        let pal = self.pal;
+        let [sw, sh] = super::stack::SIZE;
+        let promo = self.val(Key::Promo, 0.0).clamp(0.0, 1.0);
+        // under the promo card, on the same left edge as it and the window controls
+        let (x, y) = (super::chrome::ROW_EDGE, TOP + 52.0 + (118.0 + 24.0) * promo);
+        // the window must leave it room above the play row
+        let [_, bar_y] = bar::origin(self.size[0], self.size[1]);
+        if y + sh + 26.0 > bar_y - 24.0 - 48.0 - 40.0 {
+            return;
+        }
+        let now = self.time;
+        self.stack.appear(now);
+        // opened full screen, the card is the widget: it shows again once the card is back in its place
+        if self.news_open.is_some() {
+            p.text_on_image(
+                Layer::Content,
+                label("最近更新", x + sw * 0.5, y + sh + 5.0, font::FOOTNOTE, Weight::Medium, [1.0, 1.0, 1.0, 0.95], Align::Center),
+            );
+            p.hit(Hit::NewsStack, [x, y, sw, sh]);
+            return;
+        }
+        let look = self.stack.look(now);
+        let clip = [x + look.clip[0], y + look.clip[1], look.clip[2], look.clip[3]];
+        // the glass well (SpringBoard's glass group) shows where the pages leave room, while they page
+        let scaled = look.pages.iter().any(|pg| pg.3 < 0.999);
+        if look.grown > 0.001 || scaled {
+            let s = p.scale;
+            let g =
+                Material::STACK_WELL.to_gpu(&Shape::new(clip[2], clip[3], look.corner), [(clip[0] + clip[2] * 0.5) * s, (clip[1] + clip[3] * 0.5) * s], 1.0);
+            p.sc().glass.push(g);
+        }
+        let bg = if pal.light { [1.0, 1.0, 1.0, 1.0] } else { super::stack::BACKGROUND };
+        for &(_, e, dy, s) in &look.pages {
+            let Some(item) = news.get(e) else { continue };
+            let (pw, ph) = (sw * s, sh * s);
+            let page = [x + (sw - pw) * 0.5, y + (sh - ph) * 0.5 + dy, pw, ph];
+            // the part inside the clip (UIKit clips the widgets to the grown, rounded clip)
+            let top = page[1].max(clip[1]);
+            let bottom = (page[1] + ph).min(clip[1] + clip[3]);
+            if bottom - top < 0.5 {
+                continue;
+            }
+            let r_page = super::stack::CORNER * s;
+            // where the clip cuts a page, its corner there follows the clip's, concentric with it
+            let r_cut = (look.corner - (page[0] - clip[0])).max(0.0).min(r_page);
+            let cut_top = top > page[1] + 0.01;
+            let cut_bottom = bottom < page[1] + ph - 0.01;
+            let (rt, rb) = (if cut_top { r_cut } else { r_page }, if cut_bottom { r_cut } else { r_page });
+            let vis = [page[0], top, pw, bottom - top];
+            p.rect(Layer::Overlay, vis, [rt, rt, rb, rb], bg);
+            if !cut_top && !cut_bottom && !pal.light {
+                p.rim(Layer::Overlay, page, r_page, super::stack::RIM_AMOUNT, super::stack::RIM);
+            }
+            news_page(p, Layer::Overlay, &pal, item, page, s, vis, 1.0);
+        }
+        // the page control: vertical dots right of the clip, the current entry white
+        if look.dots_alpha > 0.002 {
+            let n = look.dot_alpha.len();
+            let dx = clip[0] + clip[2] + super::stack::DOT_GAP + super::stack::DOT * 0.5;
+            let cy = y + sh * 0.5;
+            for (i, a) in look.dot_alpha.iter().enumerate() {
+                let dy = (i as f32 - (n as f32 - 1.0) * 0.5) * super::stack::DOT_PITCH;
+                let d = super::stack::DOT;
+                let c = if pal.light { [0.0, 0.0, 0.0, a * look.dots_alpha] } else { [1.0, 1.0, 1.0, a * look.dots_alpha] };
+                p.rect(Layer::Overlay, [dx - d * 0.5, cy + dy - d * 0.5, d, d], [d * 0.5; 4], c);
+            }
+        }
+        // the stack's name under it, as a home-screen icon's label
+        p.text_on_image(Layer::Content, label("最近更新", x + sw * 0.5, y + sh + 5.0, font::FOOTNOTE, Weight::Medium, [1.0, 1.0, 1.0, 0.95], Align::Center));
+        p.hit(Hit::NewsStack, [x, y, sw, sh]);
+    }
+
+    /// The background picker: the version picker's own capsule (its read layout: label 16 pt in, chevrons 20 pt from
+    /// the end), in the bottom-right corner. The narrowest window (760 pt) still leaves it room beside the tab bar.
+    fn backdrop_capsule(&mut self, p: &mut Painter, cy: f32, corner: f32, ph: f32) {
+        let text = self.backdrop.label(self.bg_hour());
+        let cw = (p.measure(&text, font::BODY, Weight::Semibold) + 16.0 + 22.0 + 12.0).max(120.0);
+        let cap = [self.size[0] - corner - cw, cy - ph * 0.5, cw, ph];
+        let fh = Hit::BackdropCapsule;
+        let menu_open = self.menu.as_ref().is_some_and(|m| m.kind == MenuKind::Backdrop);
+        // pressed like the version capsule (UIFlexInteraction)
+        if !menu_open {
+            let xf = self.flex_glass(p, fh, Material::regular(ph, p.light), cap, 1.0);
+            let hl = self.highlight(fh);
+            let o = xf.at(16.0, (ph - font::BODY_LINE) * 0.5);
+            p.text(Layer::Overlay, xf.label(&text, o, font::BODY, Weight::Semibold, highlighted(xf.ink, hl), Align::Left));
+            p.icon(Layer::Overlay, Icon::UpDown, xf.at(cw - 20.0, ph * 0.5), 15.0 * xf.s(), highlighted(xf.ink2, hl));
+        }
+        p.hit(fh, cap);
+    }
+
+    /// The picker's menu, an iOS pull-down of two groups (the scenes, then the times of day; a scene without times
+    /// greys them out) with a check on each chosen one. Rows 0–1 scenes, 2 the separator, 3–7 times.
+    fn backdrop_menu(&self) -> Vec<String> {
+        use super::backdrop::{self as bd, Scene};
+        let sel = self.backdrop;
+        let mut items = Vec::new();
+        for sc in bd::SCENES {
+            let ok = sc != Scene::Vanilla || bd::vanilla_known() != Some(false);
+            let name = if ok { sc.name().to_owned() } else { format!("{}（尚未安裝遊戲）", sc.name()) };
+            items.push(if !ok {
+                format!("~ {name}")
+            } else if sel.scene == sc {
+                format!("✓ {name}")
+            } else {
+                name
+            });
+        }
+        items.push("—".into());
+        for t in bd::TIMES {
+            let name = t.name();
+            items.push(if !sel.scene.has_times() {
+                format!("~ {name}")
+            } else if sel.time == t {
+                format!("✓ {name}")
+            } else {
+                name.to_owned()
+            });
+        }
+        items
+    }
+
+    /// A glass button pressed the way iOS 26 presses glass buttons (UIKit's `_UIFlexInteraction`, ui/flex.rs, read
+    /// 2026-12-10): it lifts — glass and content together — by its variant's points, stretches a little toward the
+    /// finger, and BigGlow / LittleGlow light it, LittleGlow following the finger. It never turns into a clear lens:
+    /// that is the press of lens controls (switch knobs, the tab bar's selection), not of buttons.
+    pub(super) fn glass_button(&mut self, p: &mut Painter, h: Hit, m: Material, r: [f32; 4]) -> Flexed {
+        let f = self.flex_glass(p, h, m, r, 1.0);
         p.hit(h, r);
-        q
+        f
+    }
+
+    /// A 44 pt round liquid-glass button holding an ✕, `appear` 0 … 1, with its hit once shown: UIKit's button glass with
+    /// the face it takes over a backdrop of luma `backdrop` (given: the luma map sees the page, not what a modal layer
+    /// draws over it) on a presented (elevated) layer, pressed the iOS way (flex). Clock's Add Alarm ✕ (rW9) is drawn
+    /// 37 over its sheet's 28: the dark look's black and white 0.05 higher, as UIKit's glass is under a sheet (rA4) —
+    /// a fit on that one frame; the shader's own highlight gives the rim (iOS: a pixel of 42–57 on black, Files rW8).
+    pub(super) fn close_button(&mut self, p: &mut Painter, h: Hit, r: [f32; 4], backdrop: f32, appear: f32) {
+        if appear <= 0.002 {
+            return;
+        }
+        let light = p.light;
+        let mut face = crate::glass::Face::of(crate::glass::Adaptive::Button, light, backdrop, r[3]);
+        if !light {
+            face.black += 0.05;
+            face.white += 0.05;
+        }
+        let xf = self.glass_lens(p, h, Material::regular(r[3], light).with_face(&face, r[3]), r, appear);
+        // iOS's ✕ (rW9: xmark Body / Bold / Large, 18 × 18 pt, 4 pt strokes)
+        p.icon(Layer::Overlay, Icon::XmarkBold, xf.at(r[2] * 0.5, r[3] * 0.5), 24.0 * xf.s(), style::with_alpha(xf.ink, xf.ink[3] * appear));
+        if appear > 0.5 {
+            p.hit(h, r);
+        }
     }
 
     /// `glass_button`'s glass alone (no hit), `appear` 0 … 1 as iOS's appear amount.
-    fn glass_lens(&mut self, p: &mut Painter, h: Hit, m: Material, r: [f32; 4], appear: f32) -> f32 {
-        // lift / land are started by the touch (pointer_down, Ui::advance); drawing only reads the spring
-        // (it may dip below 0 as it lands: the glass shrinks a little before settling, as iOS's does)
-        let q = self.val(Key::Press(h), 0.0).clamp(-0.2, 1.3);
-        let (w, hh) = (r[2], r[3]);
-        let gw = w * (1.0 + 16.0 / w).min(1.22);
-        let gh = hh * 1.2;
-        let cw = w + (gw - w) * q;
-        let ch = hh + (gh - hh) * q;
-        let qc = q.clamp(0.0, 1.0);
-        let mut g = m.themed(p.light).pressed(qc).to_gpu(&Shape::capsule(cw, ch), [(r[0] + w * 0.5) * p.scale, (r[1] + hh * 0.5) * p.scale], appear);
-        g.warp = [-3.3 * qc, 1.0 / 16.0, 1.0, 0.0];
-        // aberration −5 whose angle follows the touch: point it from the button centre to the pointer
-        let ang = (self.pointer[1] - (r[1] + hh * 0.5)).atan2(self.pointer[0] - (r[0] + w * 0.5));
-        g.aberr = [5.0 * qc, ang, 16.0, qc];
-        p.scene.glass.push(g);
-        q
+    fn glass_lens(&mut self, p: &mut Painter, h: Hit, m: Material, r: [f32; 4], appear: f32) -> Flexed {
+        self.flex_glass(p, h, m, r, appear)
+    }
+
+    /// The glass of a capsule under UIFlexInteraction, and where its content goes now.
+    pub(super) fn flex_glass(&mut self, p: &mut Painter, h: Hit, m: Material, r: [f32; 4], appear: f32) -> Flexed {
+        let spec = super::flex::spec(r[2], r[3]);
+        // the lift is started by the touch (pointer_down); let go it lands on a bouncy spring and dips below 1
+        let q = self.val(Key::Press(h), 0.0).clamp(-0.3, 1.3);
+        let lift = super::flex::lift_scale(&spec, r[2], r[3]) - 1.0;
+        // the finger's stretch and drift on their own springs (FlexPress::stretch): held they track the finger, let go
+        // they spring back from wherever they are, with the lift
+        let (kx, ky, dx, dy) =
+            self.flex.iter().rev().find(|f| f.hit == h).map_or((0.0, 0.0, 0.0, 0.0), |f| (f.stretch[0].x, f.stretch[1].x, f.stretch[2].x, f.stretch[3].x));
+        let sx = 1.0 + lift * q + kx - ky;
+        let sy = 1.0 + lift * q - kx + ky;
+        let c = [r[0] + r[2] * 0.5 + dx, r[1] + r[3] * 0.5 + dy];
+        // S1MP1E_FLEXLOG=<file> (devtools): every frame's press transform of the pressed buttons, for continuity checks
+        if let Some(path) = crate::dev::var("S1MP1E_FLEXLOG").filter(|_| self.flex.iter().any(|f| f.hit == h)) {
+            let line = format!("{:.4},{h:?},{q:.5},{kx:.5},{ky:.5},{dx:.3},{dy:.3},{sx:.5},{sy:.5},{:.3},{:.3}\n", self.time, c[0], c[1]);
+            if let Ok(mut f) = std::fs::OpenOptions::new().create(true).append(true).open(path) {
+                let _ = std::io::Write::write_all(&mut f, line.as_bytes());
+            }
+        }
+        let (w, hh) = (r[2] * sx, r[3] * sy);
+        // UIKit glass follows the luma behind it: its face, its look and the content on it (Ui::glass_face)
+        let (m, look) = if m.adaptive != crate::glass::Adaptive::Off {
+            let face = self.glass_face(super::LookKey::Hit(h), m.adaptive, r, r[3], p.scale);
+            (m.with_face(&face, r[3]), face.look)
+        } else {
+            (m.themed(p.light), if p.light { 1.0 } else { 0.0 })
+        };
+        let mut g = m.to_gpu(&Shape::capsule(w, hh), [c[0] * p.scale, c[1] * p.scale], appear);
+        // inside a glass group (iOS glass container) it merges with the group's other glass when they come close
+        if let Some((id, k)) = self.glass_group {
+            g = g.grouped(id, k);
+        }
+        // into the layer being drawn: a button over a modal layer (最近更新's ✕) is drawn with it, not under it
+        p.sc().glass.push(g);
+        // the lights, clipped to the glass: LittleGlow under the finger (carried along if the page moves the button)
+        for f in self.flex.iter().filter(|f| f.hit == h) {
+            let rel = f.glow_rel();
+            let at = [r[0] + r[2] * 0.5 + rel[0], r[1] + r[3] * 0.5 + rel[1]];
+            let g = f.glow_gpu(self.time, (c, [w * 0.5, hh * 0.5], w.min(hh) * 0.5), at, 1.0, p.scale, p.light);
+            p.sc().flex_glows.push(g);
+        }
+        let (ink, ink2) = super::Ui::glass_ink(look);
+        Flexed { c, sx, sy, r, look, ink, ink2 }
+    }
+
+    /// UIFlexInteraction's press on something that is not glass (the Mods page's status cards: 「長按也要會像按鈕一樣
+    /// 能長按後左右拉」): the same lift, stretch toward the finger and drift as a glass button, the lights under the finger
+    /// clipped to it (corner `radius`), and where its content goes now.
+    fn flex_xf(&mut self, p: &mut Painter, h: Hit, r: [f32; 4], radius: f32) -> Flexed {
+        let spec = super::flex::spec(r[2], r[3]);
+        let q = self.val(Key::Press(h), 0.0).clamp(-0.3, 1.3);
+        let lift = super::flex::lift_scale(&spec, r[2], r[3]) - 1.0;
+        let (kx, ky, dx, dy) =
+            self.flex.iter().rev().find(|f| f.hit == h).map_or((0.0, 0.0, 0.0, 0.0), |f| (f.stretch[0].x, f.stretch[1].x, f.stretch[2].x, f.stretch[3].x));
+        let sx = 1.0 + lift * q + kx - ky;
+        let sy = 1.0 + lift * q - kx + ky;
+        let c = [r[0] + r[2] * 0.5 + dx, r[1] + r[3] * 0.5 + dy];
+        if let Some(path) = crate::dev::var("S1MP1E_FLEXLOG").filter(|_| self.flex.iter().any(|f| f.hit == h)) {
+            let line = format!("{:.4},{h:?},{q:.5},{kx:.5},{ky:.5},{dx:.3},{dy:.3},{sx:.5},{sy:.5},{:.3},{:.3}\n", self.time, c[0], c[1]);
+            if let Ok(mut f) = std::fs::OpenOptions::new().create(true).append(true).open(path) {
+                let _ = std::io::Write::write_all(&mut f, line.as_bytes());
+            }
+        }
+        let (w, hh) = (r[2] * sx, r[3] * sy);
+        for f in self.flex.iter().filter(|f| f.hit == h) {
+            let rel = f.glow_rel();
+            let at = [r[0] + r[2] * 0.5 + rel[0], r[1] + r[3] * 0.5 + rel[1]];
+            let g = f.glow_gpu(self.time, (c, [w * 0.5, hh * 0.5], radius * (sx * sy).max(0.0).sqrt()), at, 1.0, p.scale, p.light);
+            p.scene.flex_glows.push(g);
+        }
+        let look = if p.light { 1.0 } else { 0.0 };
+        let (ink, ink2) = super::Ui::glass_ink(look);
+        Flexed { c, sx, sy, r, look, ink, ink2 }
     }
 
     // ---------------------------------------------------------------- lists
 
     /// Page title + returns the column (x, width) and the first content y, already scrolled.
     fn page_head(&mut self, p: &mut Painter, title: &str, subtitle: Option<&str>) -> (f32, f32, f32) {
+        // the large title shares the window controls' row: on a narrow window the column keeps clear of them
+        let clear = super::chrome::controls_rest_right() + 16.0;
+        self.page_head_clear(p, title, subtitle, clear)
+    }
+
+    /// `page_head` with the column kept `clear` pt from the window's left (and right) edge.
+    fn page_head_clear(&mut self, p: &mut Painter, title: &str, subtitle: Option<&str>, clear: f32) -> (f32, f32, f32) {
         let pal = self.pal;
         let [w, _] = self.size;
-        let cw = (w - 48.0).min(640.0);
+        let cw = (w - 48.0).min(640.0).min(w - 2.0 * clear);
         let x = (w - cw) * 0.5;
         let y0 = TOP - self.scroll[self.page()].value;
         p.text(Layer::Content, label(title, x, y0, font::LARGE_TITLE, Weight::Bold, pal.label, Align::Left));
@@ -401,7 +764,9 @@ impl Ui {
     fn section(&mut self, p: &mut Painter, x: f32, w: f32, mut y: f32, header: Option<&str>, rows: Vec<Row>, footer: Option<&str>) -> f32 {
         let pal = self.pal;
         if let Some(hd) = header {
-            y += list::HEADER_GAP;
+            // after a footer the header is 38 tall with its label 16 down (UITableView, rK1); otherwise 48 / 26
+            let after_footer = (y - self.list_footer_end).abs() < 0.01;
+            y += if after_footer { list::HEADER_GAP - 10.0 } else { list::HEADER_GAP };
             p.text(Layer::Content, label(hd, x + 16.0, y + list::HEADER_TEXT_Y, font::BODY, Weight::Bold, pal.secondary, Align::Left));
             y += list::HEADER;
         } else {
@@ -409,7 +774,10 @@ impl Ui {
         }
         let n = rows.len();
         for (i, row) in rows.into_iter().enumerate() {
-            let rh = if row.subtitle.is_some() { 62.0 } else { list::ROW };
+            // a greyed-out row takes no presses
+            let row = if row.disabled { Row { hit: None, ..row } } else { row };
+            let title_c = if row.disabled { pal.tertiary } else { pal.label };
+            let rh = if row.subtitle.is_some() { list::SUBTITLE_ROW } else { list::ROW };
             let r = [x, y, w, rh];
             let top = if i == 0 { list::RADIUS } else { 0.0 };
             let bottom = if i + 1 == n { list::RADIUS } else { 0.0 };
@@ -436,8 +804,9 @@ impl Ui {
             if pictured {
                 tx = x + list::ICON_TEXT_X;
             } else if let Some((icon, tile)) = row.icon {
-                p.rect(Layer::Content, [ix, iy, list::ICON, list::ICON], [7.0; 4], tile);
-                p.icon(Layer::Content, icon, [ix + list::ICON * 0.5, iy + list::ICON * 0.5], 19.0, pal.label);
+                let k = if row.disabled { 0.4 } else { 1.0 };
+                p.rect(Layer::Content, [ix, iy, list::ICON, list::ICON], [7.0; 4], style::with_alpha(tile, k));
+                p.icon(Layer::Content, icon, [ix + list::ICON * 0.5, iy + list::ICON * 0.5], 19.0, style::with_alpha(pal.label, k));
                 tx = x + list::ICON_TEXT_X;
             }
             // trailing accessory
@@ -446,10 +815,6 @@ impl Ui {
                 Acc::Chevron => {
                     p.icon(Layer::Content, Icon::ChevronRight, [right - 5.0, y + rh * 0.5], 13.0, pal.tertiary);
                     right -= 18.0;
-                }
-                Acc::Check => {
-                    p.icon(Layer::Content, Icon::Check, [right - 8.0, y + rh * 0.5], 18.0, pal.tint);
-                    right -= 26.0;
                 }
                 Acc::Value(v) => {
                     p.text(Layer::Content, label(v, right, y + (rh - font::BODY_LINE) * 0.5, font::BODY, Weight::Regular, pal.secondary, Align::Right));
@@ -501,38 +866,34 @@ impl Ui {
                 }
                 Acc::None => {}
             }
-            if let Some((icon, h)) = row.trailing {
-                let c = [right - 14.0, y + rh * 0.5];
-                let hot = self.hover == Some(h);
-                p.icon(Layer::Content, icon, c, 18.0, if hot { pal.red } else { pal.tertiary });
-                p.hit(h, [c[0] - 16.0, c[1] - 16.0, 32.0, 32.0]);
-                right -= 36.0;
-            }
             // title (+ subtitle), clipped before the accessory
             let clip = Some([tx, y, (right - tx).max(10.0), rh]);
             if let Some((sub, sc)) = &row.subtitle {
-                let mut t = label(&row.title, tx, y + 12.0, font::BODY, Weight::Regular, pal.label, Align::Left);
+                let mut t = label(&row.title, tx, y + 11.0, font::BODY, Weight::Regular, title_c, Align::Left);
                 t.clip = clip;
                 p.text(Layer::Content, t);
-                let mut s = label(sub, tx, y + 33.0, font::FOOTNOTE, Weight::Regular, *sc, Align::Left);
+                let mut s = label(sub, tx, y + 28.0, font::FOOTNOTE, Weight::Regular, *sc, Align::Left);
+                s.line_height = font::FOOTNOTE_LINE;
                 s.clip = clip;
                 p.text(Layer::Content, s);
             } else {
-                let mut t = label(&row.title, tx, y + (rh - font::BODY_LINE) * 0.5, font::BODY, Weight::Regular, pal.label, Align::Left);
+                let mut t = label(&row.title, tx, y + (rh - font::BODY_LINE) * 0.5, font::BODY, Weight::Regular, title_c, Align::Left);
                 t.clip = clip;
                 p.text(Layer::Content, t);
             }
             if i + 1 < n {
-                p.rect(Layer::Content, [tx, y + rh - 0.5, x + w - list::TRAIL - tx, 0.5], [0.0; 4], pal.separator);
+                p.rect(Layer::Content, [tx, y + rh - 1.0, x + w - list::TRAIL - tx, 1.0], [0.0; 4], pal.separator);
             }
             y += rh;
         }
         if let Some(f) = footer {
-            let mut t = label(f, x + 16.0, y + 7.0, font::FOOTNOTE, Weight::Regular, pal.secondary, Align::Left);
+            let mut t = label(f, x + 16.0, y + 6.0, font::FOOTNOTE, Weight::Regular, pal.secondary, Align::Left);
+            t.line_height = font::FOOTNOTE_LINE;
             t.max_width = w - 32.0;
             t.lines = 3;
             p.text(Layer::Content, t);
-            y += list::FOOTER + if f.chars().count() > 46 { 14.0 } else { 0.0 };
+            y += list::FOOTER + if f.chars().count() > 46 { font::FOOTNOTE_LINE } else { 0.0 };
+            self.list_footer_end = y;
         }
         y
     }
@@ -546,8 +907,11 @@ impl Ui {
         if dragging {
             t = self.switch_knob;
         }
-        // the well changes colour at release only, never during a drag (read)
-        let well = self.anim(Key::Well(h), on as u8 as f32, if on { spring::WELL_ON } else { spring::WELL_OFF });
+        // the well's colour (UISwitch's SwitchWellPosition: a 630 pt gradient strip slid on these springs, a linear mix):
+        // the value, or while the knob is held the end it last turned to — dragged across, the well turns once the
+        // finger is 4.5 pt past the far end, not at the middle (iOS labs rL9, rN3)
+        let well_on = if self.switch_drag.is_some_and(|d| d.0 == h) { self.switch_well } else { on };
+        let well = self.anim(Key::Well(h), well_on as u8 as f32, if well_on { spring::WELL_ON } else { spring::WELL_OFF });
         // lift / land are started by the touch (pointer_down, Ui::advance); drawing only reads the spring
         // the landing dips below 0 (iOS: the knob shrinks to 36 × 23.3 before settling at 37 × 24)
         let lift = self.val(Key::Press(h), 0.0).clamp(-0.2, 1.2);
@@ -555,23 +919,32 @@ impl Ui {
         let knob_x = style::switch::TRAVEL * t;
         let mut jelly = 1.0;
         // keeps running until the stretch has settled (stopping it early made the lens jump as it landed)
-        if self.down == Some(h) || lift.abs() > 0.001 || self.jelly.s.abs() > 1e-4 || self.jelly.v.abs() > 1e-3 {
+        // (the jelly of every UIKit lens, read on the slider (rL5): the speed's change through a spring, y = 1 / x)
+        // (one jelly, the last pressed switch's: the others on the page stay round)
+        let owns = self.jelly_owner == Some(h);
+        if owns && (self.down == Some(h) || lift.abs() > 0.001 || self.jelly.s.abs() > 1e-4 || self.jelly.v.abs() > 1e-3) {
             let dt = self.last_dt;
             let v = self.jelly_prev.map_or(0.0, |px| (knob_x - px) / dt);
             self.jelly_prev = Some(knob_x);
+            self.jelly_vslow += (v - self.jelly_vslow) * (1.0 - (-dt / spring::SLIDER_JELLY_TAU).exp());
+            let target = spring::SLIDER_JELLY_K * (v - self.jelly_vslow);
             let n = (dt / crate::motion::STEP).ceil().max(1.0);
             for _ in 0..n as u32 {
-                self.jelly.step(spring::JELLY_K * v, spring::JELLY.0, spring::JELLY.1, dt / n);
+                self.jelly.step(target, spring::SLIDER_JELLY.0, spring::SLIDER_JELLY.1, dt / n);
             }
-            jelly = 1.0 + self.jelly.s;
+            jelly = 1.0 + self.jelly.s.clamp(-0.3, 0.3);
+        } else if owns {
+            self.jelly_vslow = 0.0;
         }
         p.rect(Layer::Content, r, [14.0; 4], style::mix(pal.switch_off, pal.switch_on, well));
         let k = style::switch::KNOB;
         let cx = r[0] + 2.0 + k[0] * 0.5 + style::switch::TRAVEL * t;
         let cy = r[1] + r[3] * 0.5;
         let l = style::switch::LENS;
-        let kw = (k[0] + (l[0] - k[0]) * lift) * jelly;
-        let kh = (k[1] + (l[1] - k[1]) * lift) * (2.0 - jelly);
+        let bw = k[0] + (l[0] - k[0]) * lift;
+        let kw = bw * jelly;
+        let kh = (k[1] + (l[1] - k[1]) * lift) / jelly;
+        let cx = cx - spring::SLIDER_JELLY_SHIFT * bw * (jelly - 1.0);
         // the white fill gives way to the lens (opacity 1 − lift)
         p.rect(Layer::Content, [cx - kw * 0.5, cy - kh * 0.5, kw, kh], [kh * 0.5; 4], [1.0, 1.0, 1.0, (1.0 - lift).clamp(0.0, 1.0)]);
         ctrl_log(&format!(
@@ -588,7 +961,10 @@ impl Ui {
         ));
         if lift > 0.01 {
             let pl = lift.min(1.0);
-            p.scene.glass.push(Material::control_lens_gpu(pl, &Shape::capsule(kw, kh), [cx * p.scale, cy * p.scale]));
+            p.scene.glass.push(Material::switch_lens_gpu(pl, &Shape::capsule(kw, kh), [cx * p.scale, cy * p.scale]));
+            // the lens's innerShadowView (rL3: 0.135 / 3.37 / 7.86 at the 1.12 peak = 0.12 / 3 / 7 × the lift)
+            let lf = lift.clamp(0.0, 1.2);
+            p.inner_shadow(Layer::Overlay, [cx - kw * 0.5, cy - kh * 0.5, kw, kh], kh * 0.5, 7.0 * lf, (3.0 * lf).max(0.3), [0.0, 0.0, 0.0, 0.12 * lf]);
         }
         p.hit(h, [r[0] - 6.0, r[1] - 8.0, r[2] + 12.0, r[3] + 16.0]);
     }
@@ -625,23 +1001,38 @@ impl Ui {
         self.page_end(y + 56.0);
     }
 
-    /// iOS 26 navigation bar items: glass capsules at the top right of the large title.
+    /// iOS 26 navigation bar items (rK1 nav): 44 pt glass platters (r 22) on the title row, the item 36 pt inside; a
+    /// text item's platter is its title + 12 pt, at least 44 (Body 14 regular).
     fn mods_top_buttons(&mut self, p: &mut Painter, x: f32, w: f32) {
         let pal = self.pal;
-        let y0 = TOP - self.scroll[self.page()].value + 2.0;
+        let y0 = Self::nav_item_y(TOP - self.scroll[self.page()].value);
         let right = x + w;
-        // "…": a 36 pt glass circle; "選取" / "完成": a glass capsule left of it
-        let more = [right - 36.0, y0, 36.0, 36.0];
-        self.glass_button(p, Hit::ModMore, Material::SEARCH_BAR, more);
-        p.icon(Layer::Overlay, Icon::Ellipsis, [more[0] + 18.0, more[1] + 18.0], 18.0, pal.label);
+        // "…": a 44 pt glass circle; "選取" / "完成": a platter left of it
+        let more = [right - 44.0, y0, 44.0, 44.0];
+        // the navigation bar's items are one glass group (NavigationBarPlatterContainer, smoothness 12)
+        self.glass_group = Some((crate::glass::GROUP_NAV, crate::glass::SMOOTH_BAR));
+        let xf = self.glass_button(p, Hit::ModMore, Material::bar(44.0, p.light), more);
+        p.icon(Layer::Overlay, Icon::Ellipsis, xf.at(22.0, 22.0), 18.0 * xf.s(), xf.ink);
         if self.mods.tab == super::mods::Tab::Installed {
             let t = if self.mods.selecting { "完成" } else { "選取" };
-            let tw = p.measure(t, font::BODY, Weight::Semibold) + 28.0;
-            let sel = [more[0] - 8.0 - tw, y0, tw, 36.0];
-            self.glass_button(p, Hit::ModSelect, Material::SEARCH_BAR, sel);
-            let c = if self.mods.selecting { pal.tint } else { pal.label };
-            p.text(Layer::Overlay, label(t, sel[0] + tw * 0.5, sel[1] + (36.0 - font::BODY_LINE) * 0.5, font::BODY, Weight::Semibold, c, Align::Center));
+            // a text item of a real app's navigation bar (read 2026-12-11 with iOS in Chinese: Clock's and Reminders'
+            // 「編輯」 is Body 17 bold, 34 pt wide, in a 66 × 44 glass platter — the text + 32 (12 + 4 a side); English
+            // "Edit" 32 → 64): the text + 32, at least 44
+            let tw = (p.measure(t, font::TITLE3, Weight::Semibold) + 32.0).max(44.0);
+            let sel = [more[0] - 8.0 - tw, y0, tw, 44.0];
+            let xf = self.glass_button(p, Hit::ModSelect, Material::bar(44.0, p.light), sel);
+            let c = if self.mods.selecting { pal.tint } else { xf.ink };
+            let o = xf.at(tw * 0.5, (44.0 - 20.333) * 0.5);
+            let mut lt = xf.label(t, o, font::TITLE3, Weight::Semibold, c, Align::Center);
+            lt.line_height = 20.333 * xf.s();
+            p.text(Layer::Overlay, lt);
         }
+        self.glass_group = None;
+    }
+
+    /// A 44 pt navigation item centred on the large title's line (31 pt, 37 tall) whose top is `title_y`.
+    fn nav_item_y(title_y: f32) -> f32 {
+        title_y + 37.0 * 0.5 - 22.0
     }
 
     /// UISegmentedControl as iOS 26 draws it (lab rG1): a 32 pt capsule track, equal segments, the selection a capsule
@@ -649,24 +1040,80 @@ impl Ui {
     /// Returns the y below it.
     fn segmented(&mut self, p: &mut Painter, r: [f32; 4], labels: &[&str], sel: usize, group: u8, hit: fn(u8) -> Hit) -> f32 {
         let pal = self.pal;
+        // UISegmentedControl (rA1 / rA3): the segments split the whole width, the selection is its segment inset 2 pt
+        // on every side (a 361 × 32 control: segments 120 / 120 / 121, the lens 116 × 28 at +2)
         let n = labels.len().max(1) as f32;
-        let seg_w = (r[2] - 4.0) / n;
-        let pos = self.anim(Key::Segment(group), sel as f32, spring::SEGMENT);
+        let seg_w = r[2] / n;
+        self.seg_geom[(group as usize).min(super::SEGMENTED - 1)] = (r, labels.len());
+        // pressed on the selected segment and slid, the lens is the finger's (Ui::pointer_move); otherwise it springs
+        let pos = match self.seg_drag_at(group) {
+            Some(x) => (x - r[0]) / seg_w - 0.5,
+            None => self.anim(Key::Segment(group), sel as f32, spring::SEGMENT),
+        };
         let track = if pal.light { [0.4627, 0.4627, 0.502, 0.12] } else { [0.4627, 0.4627, 0.502, 0.24] };
         p.rect(Layer::Content, r, [r[3] * 0.5; 4], track);
-        let thumb = [r[0] + 2.0 + seg_w * pos, r[1] + 2.0, seg_w, r[3] - 4.0];
-        let thumb_c = if pal.light { [1.0, 1.0, 1.0, 1.0] } else { [0.3882, 0.3882, 0.4, 1.0] };
-        p.rect(Layer::Content, [thumb[0], thumb[1] + 1.0, thumb[2], thumb[3]], [thumb[3] * 0.5; 4], [0.0, 0.0, 0.0, if pal.light { 0.06 } else { 0.0 }]);
-        p.rect(Layer::Content, thumb, [thumb[3] * 0.5; 4], thumb_c);
+        let thumb = [r[0] + seg_w * pos + 2.0, r[1] + 2.0, seg_w - 4.0, r[3] - 4.0];
+        // the selection is a _UILiquidLensView (rA1): a touch lifts it into a clear lens 1.3 × as wide and 1.55 × as
+        // tall (76 × 28 → 98.8 × 43.2) on the lens springs, stretched by its speed on the way (x 0.87 … 1.10, y = 2 − x)
+        // and landed again when it has arrived
+        let lift = (0..labels.len()).map(|i| self.val(Key::Press(hit(i as u8)), 0.0)).fold(0.0f32, f32::max).clamp(-0.2, 1.2);
+        let gi = (group as usize).min(super::SEGMENTED - 1);
+        let cx = thumb[0] + thumb[2] * 0.5;
+        let mut jelly = 1.0;
+        if lift.abs() > 0.001 || self.seg_jelly[gi].s.abs() > 1e-4 || self.seg_jelly[gi].v.abs() > 1e-3 {
+            let dt = self.last_dt;
+            let v = self.seg_prev[gi].map_or(0.0, |px| (cx - px) / dt);
+            self.seg_vslow[gi] += (v - self.seg_vslow[gi]) * (1.0 - (-dt / spring::SLIDER_JELLY_TAU).exp());
+            let target = spring::SLIDER_JELLY_K * (v - self.seg_vslow[gi]);
+            let steps = (dt / crate::motion::STEP).ceil().max(1.0);
+            for _ in 0..steps as u32 {
+                self.seg_jelly[gi].step(target, spring::SLIDER_JELLY.0, spring::SLIDER_JELLY.1, dt / steps);
+            }
+            jelly = 1.0 + self.seg_jelly[gi].s.clamp(-0.3, 0.3);
+        } else {
+            self.seg_vslow[gi] = 0.0;
+        }
+        self.seg_prev[gi] = Some(cx);
+        let l = lift.max(0.0);
+        // lifted it is the resting selection plus 24 × 16 pt (rN1: 116 × 28 → 140 × 44, 126 × 28 → 150 × 44)
+        let bw = thumb[2] + 24.0 * l;
+        let (kw, kh) = (bw * jelly, (thumb[3] + 16.0 * l) / jelly);
+        let cx = cx - spring::SLIDER_JELLY_SHIFT * bw * (jelly - 1.0);
+        let cy = thumb[1] + thumb[3] * 0.5;
+        // at rest the lens shows a fill: dark (235, 235, 245) at 0.3 (rA3, the lens's own background view), light white
+        let thumb_c = if pal.light { [1.0, 1.0, 1.0, 1.0] } else { [0.9216, 0.9216, 0.9608, 0.3] };
+        // the resting fill gives way to the lens (opacity 1 − lift, as the switch's knob)
+        let fill_a = (1.0 - lift).clamp(0.0, 1.0);
+        let kr = [cx - kw * 0.5, cy - kh * 0.5, kw, kh];
+        p.rect(Layer::Content, [kr[0], kr[1] + 1.0, kr[2], kr[3]], [kh * 0.5; 4], [0.0, 0.0, 0.0, if pal.light { 0.06 * fill_a } else { 0.0 }]);
+        p.rect(Layer::Content, kr, [kh * 0.5; 4], style::with_alpha(thumb_c, fill_a));
+        if l > 0.001 {
+            p.scene.glass.push(Material::segment_lens_gpu(l.min(1.0), &Shape::capsule(kw, kh), [cx * p.scale, cy * p.scale]));
+            // its innerShadowView, as every UIKit lens (rL7: 0.12 / 3 / (0, 7))
+            let lf = l.min(1.2);
+            p.inner_shadow(Layer::Overlay, kr, kh * 0.5, 7.0 * lf, (3.0 * lf).max(0.3), [0.0, 0.0, 0.0, 0.12 * lf]);
+        }
+        // slid by its lens, the bold label is the one under the lens (rN2)
+        let bold = self.seg_drag_at(group).map_or(sel, |x| (((x - r[0]) / seg_w).floor().max(0.0) as usize).min(labels.len().saturating_sub(1)));
         for (i, l) in labels.iter().enumerate() {
-            let cx = r[0] + 2.0 + seg_w * (i as f32 + 0.5);
-            let on = i == sel;
+            let cx = r[0] + seg_w * (i as f32 + 0.5);
+            let on = i == bold;
+            // a held segment that is not selected dims its label (rN1)
+            let la = self.seg_label_alpha(group, i as u8);
             // iOS 26 (lab rG1): 13 pt, the selected segment bold, the others semibold
             p.text(
                 Layer::Content,
-                label(*l, cx, r[1] + (r[3] - 15.67) * 0.5, 13.0, if on { Weight::Bold } else { Weight::Semibold }, pal.label, Align::Center),
+                label(
+                    *l,
+                    cx,
+                    r[1] + (r[3] - 15.67) * 0.5,
+                    13.0,
+                    if on { Weight::Bold } else { Weight::Semibold },
+                    style::with_alpha(pal.label, la),
+                    Align::Center,
+                ),
             );
-            p.hit(hit(i as u8), [r[0] + 2.0 + seg_w * i as f32, r[1], seg_w, r[3]]);
+            p.hit(hit(i as u8), [r[0] + seg_w * i as f32, r[1], seg_w, r[3]]);
         }
         r[1] + r[3]
     }
@@ -729,32 +1176,46 @@ impl Ui {
             let cw = (w - gap * (n - 1.0)) / n;
             for (k, StatusCard { icon, color: col, title, detail: sub, button, hit }) in cards.into_iter().enumerate() {
                 let r = [x + (cw + gap) * k as f32, y, cw, 76.0];
-                let pressed = self.down == Some(hit) && inside(r, self.pointer);
+                // pressed like a glass button (UIFlexInteraction): lifted with its content, stretched toward the finger
+                // and dragged along by it, its lights under the finger; let go it springs back from where it was
+                let xf = self.flex_xf(p, hit, r, 22.0);
+                let s = xf.s();
                 let hv = self.anim(Key::Hover(hit), (self.hover == Some(hit) && self.down.is_none()) as u8 as f32, spring::DEFAULT);
-                let fill = style::mix(style::mix(pal.cell, pal.cell_hover, hv), pal.cell_pressed, pressed as u8 as f32);
-                p.rect(Layer::Content, r, [22.0; 4], fill);
+                let fill = style::mix(pal.cell, pal.cell_hover, hv);
+                p.rect(Layer::Content, xf.rect(), [22.0 * s; 4], fill);
                 p.hit(hit, r);
-                let c = [r[0] + 36.0, r[1] + 38.0];
-                p.rect(Layer::Content, [c[0] - 20.0, c[1] - 20.0, 40.0, 40.0], [20.0; 4], col);
-                p.icon(Layer::Content, icon, c, 22.0, [1.0, 1.0, 1.0, 1.0]);
+                let c = xf.at(36.0, 38.0);
+                p.rect(Layer::Content, [c[0] - 20.0 * s, c[1] - 20.0 * s, 40.0 * s, 40.0 * s], [20.0 * s; 4], col);
+                p.icon(Layer::Content, icon, c, 22.0 * s, [1.0, 1.0, 1.0, 1.0]);
+                // the content in the card's own coordinates, placed by the press
                 let right = match button {
                     Some(b) => {
-                        let used = self.get_button(p, b, hit, r[0] + r[2] - 16.0, c[1]);
-                        r[0] + r[2] - 16.0 - used
+                        let tw = p.measure(b, 15.0, Weight::Bold) + 32.0;
+                        let (bx, by) = (r[2] - 16.0 - tw, 38.0 - 15.0);
+                        let pressed = self.down == Some(hit) && inside(r, self.pointer);
+                        let bfill = if pal.light {
+                            [0.4627, 0.4627, 0.502, if pressed { 0.24 } else { 0.12 }]
+                        } else {
+                            [0.4627, 0.4627, 0.502, if pressed { 0.36 } else { 0.24 }]
+                        };
+                        let bo = xf.at(bx, by);
+                        p.rect(Layer::Content, [bo[0], bo[1], tw * xf.sx, 30.0 * xf.sy], [15.0 * s; 4], bfill);
+                        p.text(Layer::Content, xf.label(b, xf.at(bx + tw * 0.5, by + 6.0), 15.0, Weight::Bold, pal.tint, Align::Center));
+                        bx - 8.0
                     }
                     None => {
-                        p.icon(Layer::Content, Icon::ChevronRight, [r[0] + r[2] - 22.0, c[1]], 13.0, pal.tertiary);
-                        r[0] + r[2] - 36.0
+                        p.icon(Layer::Content, Icon::ChevronRight, xf.at(r[2] - 22.0, 38.0), 13.0 * s, pal.tertiary);
+                        r[2] - 36.0
                     }
                 };
-                let tx = r[0] + 68.0;
+                let tx = 68.0;
                 let t = p.fit_line(&title, 15.0, Weight::Semibold, right - tx);
                 // one line: centred on the icon; two: the detail under it
-                let ty = if sub.is_empty() { c[1] - 9.0 } else { r[1] + 17.0 };
-                p.text(Layer::Content, label(&t, tx, ty, 15.0, Weight::Semibold, pal.label, Align::Left));
+                let ty = if sub.is_empty() { 38.0 - 9.0 } else { 17.0 };
+                p.text(Layer::Content, xf.label(&t, xf.at(tx, ty), 15.0, Weight::Semibold, pal.label, Align::Left));
                 if !sub.is_empty() {
-                    let s = p.fit_line(&sub, font::FOOTNOTE, Weight::Regular, right - tx);
-                    p.text(Layer::Content, label(&s, tx, r[1] + 41.0, font::FOOTNOTE, Weight::Regular, pal.secondary, Align::Left));
+                    let sl = p.fit_line(&sub, font::FOOTNOTE, Weight::Regular, right - tx);
+                    p.text(Layer::Content, xf.label(&sl, xf.at(tx, 41.0), font::FOOTNOTE, Weight::Regular, pal.secondary, Align::Left));
                 }
             }
             y += 76.0;
@@ -762,12 +1223,7 @@ impl Ui {
         if snap.mods.is_empty() {
             let installed = snap.versions.iter().any(|v| v.id == snap.settings.version && v.installed);
             let t = if installed { "這個版本還沒有模組" } else { "這個版本還沒安裝" };
-            p.text(Layer::Content, label(t, x + w * 0.5, y + 40.0, font::BODY, Weight::Semibold, pal.label, Align::Center));
-            p.text(
-                Layer::Content,
-                label("到「探索」找模組，或把 .jar、.mrpack 拖進視窗", x + w * 0.5, y + 64.0, font::FOOTNOTE, Weight::Regular, pal.secondary, Align::Center),
-            );
-            y += 100.0;
+            y = self.empty_state(p, x, w, y, Some(Icon::Puzzle), t, "到「探索」找模組，或把 .jar、.mrpack 拖進視窗");
         } else {
             let visible: Vec<String> = self.mods.visible(&snap.mods).iter().map(|m| m.file.clone()).collect();
             let index = |f: &str| snap.mods.iter().position(|m| m.file == f).unwrap_or(0);
@@ -1333,47 +1789,37 @@ impl Ui {
 
     /// Select mode: a glass toolbar where the tab bar was (iOS: the tab bar gives way to the selection's actions).
     fn mods_select_bar(&mut self, p: &mut Painter) {
+        // iOS 26's toolbar (rK1 nav): no platter of its own — each item is its own 48 pt glass, a text item a capsule
+        // 16 pt wider than its title each side (Body 17 semibold, tinted), on the tab bar's centre line (28 pt above the
+        // bottom); the count stands as plain text at the start
         let pal = self.pal;
         let [w, h] = self.size;
         let n = self.mods.selected.len();
         let bw = crate::tabbar::SIZE[0] + 74.0;
-        let r = [(w - bw) * 0.5, h - 21.0 - 62.0, bw, 62.0];
-        p.scene.glass.push(Material::CLOCK_TAB_BAR.themed(p.light).to_gpu(
-            &Shape::capsule(r[2], r[3]),
-            [(r[0] + r[2] * 0.5) * p.scale, (r[1] + r[3] * 0.5) * p.scale],
-            1.0,
-        ));
-        p.hit(Hit::SheetCard, r);
+        let r = [(w - bw) * 0.5, h - 28.0 - 48.0, bw, 48.0];
         let title = if n == 0 { "選擇模組".to_string() } else { format!("已選取 {n} 個") };
-        p.text(Layer::Overlay, label(&title, r[0] + 26.0, r[1] + (62.0 - font::BODY_LINE) * 0.5, font::BODY, Weight::Semibold, pal.label, Align::Left));
+        p.text(Layer::Overlay, label(&title, r[0] + 4.0, r[1] + (48.0 - font::BODY_LINE) * 0.5, font::BODY, Weight::Semibold, pal.label, Align::Left));
         let acts = [("啟用", 0u8, pal.tint), ("停用", 1, pal.tint), ("更新", 2, pal.tint), ("刪除", 3, pal.red)];
-        let mut x = r[0] + r[2] - 14.0;
+        let mut x = r[0] + r[2];
+        // the toolbar's items are one glass group (a floating toolbar's, smoothness 12): a pressed item swells into its
+        // neighbour and merges with it
+        self.glass_group = Some((crate::glass::GROUP_TOOLBAR, crate::glass::SMOOTH_BAR));
         for (t, k, c) in acts.iter().rev() {
-            let tw = p.measure(t, font::BODY, Weight::Semibold) + 20.0;
+            let tw = p.measure(t, font::TITLE3, Weight::Semibold) + 32.0;
             x -= tw;
-            let br = [x, r[1] + 11.0, tw, 40.0];
+            let br = [x, r[1], tw, 48.0];
             let on = n > 0;
-            let hot = self.hover == Some(Hit::ModBar(*k)) && on;
-            if hot {
-                p.rect(Layer::Overlay, br, [20.0; 4], style::with_alpha(pal.fill, 1.0));
-            }
-            p.text(
-                Layer::Overlay,
-                label(
-                    *t,
-                    br[0] + tw * 0.5,
-                    br[1] + (40.0 - font::BODY_LINE) * 0.5,
-                    font::BODY,
-                    Weight::Semibold,
-                    if on { *c } else { pal.tertiary },
-                    Align::Center,
-                ),
-            );
+            let xf = self.glass_lens(p, Hit::ModBar(*k), Material::bar(48.0, p.light), br, 1.0);
+            let o = xf.at(tw * 0.5, (48.0 - 20.333) * 0.5);
+            let mut lt = xf.label(t, o, font::TITLE3, Weight::Semibold, if on { *c } else { pal.tertiary }, Align::Center);
+            lt.line_height = 20.333 * xf.s();
+            p.text(Layer::Overlay, lt);
             if on {
                 p.hit(Hit::ModBar(*k), br);
             }
-            x -= 4.0;
+            x -= 8.0;
         }
+        self.glass_group = None;
     }
 
     /// The search field as the tab bar's bottom accessory (UITabAccessory, read rT1): 48 tall, as wide as the bar and
@@ -1385,11 +1831,19 @@ impl Ui {
         // coming and going with the Mods page: the glass grows in from 90 % as it fades in
         let k = 0.9 + 0.1 * a;
         let r = [r0[0] + r0[2] * (1.0 - k) * 0.5, r0[1] + r0[3] * (1.0 - k) * 0.5, r0[2] * k, r0[3] * k];
-        p.scene.glass.push(Material::CLOCK_TAB_BAR.themed(p.light).to_gpu(
-            &Shape::capsule(r[2], r[3]),
-            [(r[0] + r[2] * 0.5) * p.scale, (r[1] + r[3] * 0.5) * p.scale],
-            a,
-        ));
+        // the accessory's own glass: the bar's family at its own height (iOS scales every length by the height), its
+        // face (and the content on it) following the luma behind it
+        let face = self.glass_face(super::LookKey::Hit(Hit::ModSearch), crate::glass::Adaptive::Bar, r0, r0[3], p.scale);
+        let (ink, ink2) = super::Ui::glass_ink(face.look);
+        let ink3 = style::mix(style::DARK.tertiary, style::LIGHT.tertiary, face.look);
+        // in the tab bar's glass group (smoothness 6): it takes the bar's material, and the bar merges into it when
+        // dragged up against it or while it slides into the minimized bar's row
+        p.scene.glass.push(
+            Material::bar(r0[3], p.light)
+                .with_face(&face, r0[3])
+                .to_gpu(&Shape::capsule(r[2], r[3]), [(r[0] + r[2] * 0.5) * p.scale, (r[1] + r[3] * 0.5) * p.scale], a)
+                .grouped(crate::glass::GROUP_TAB_BAR, crate::glass::SMOOTH_TAB_BAR),
+        );
         if a > 0.5 {
             p.hit(Hit::ModSearch, r);
         }
@@ -1404,39 +1858,42 @@ impl Ui {
                 (q, c)
             }
         };
+        // Settings' bottom search bar (rA3): magnifyingglass 20.67 × 19.33 at +18 in labelColor, the text at +46.67 in
+        // Body with the bold trait (Semibold), the placeholder in secondaryLabel
         let cy = r[1] + r[3] * 0.5;
-        p.icon(Layer::Overlay, Icon::Search, [r[0] + 22.0, cy], 18.0, with_a(pal.secondary, a));
-        let tx = r[0] + 42.0;
-        let clip = [tx, r[1], (r[2] - 42.0 - 40.0).max(10.0), r[3]];
+        p.icon(Layer::Overlay, Icon::Search, [r[0] + 28.33, cy], 20.67, with_a(ink, a));
+        let tx = r[0] + 46.67;
+        let clip = [tx, r[1], (r[2] - 46.67 - 40.0).max(10.0), r[3]];
         let ty = cy - font::BODY_LINE * 0.5;
         let preedit = if focused { self.preedit.clone() } else { String::new() };
         let cut = caret.min(text.len());
         if text.is_empty() && preedit.is_empty() {
-            let mut t = label(&place, tx, ty, font::BODY, Weight::Regular, with_a(pal.secondary, a), Align::Left);
+            let mut t = label(&place, tx, ty, font::BODY, Weight::Semibold, with_a(ink2, a), Align::Left);
             t.clip = Some(clip);
             p.text(Layer::Overlay, t);
         } else {
             let shown = format!("{}{}{}", &text[..cut], preedit, &text[cut..]);
-            let mut t = label(&shown, tx, ty, font::BODY, Weight::Regular, with_a(pal.label, a), Align::Left);
+            let mut t = label(&shown, tx, ty, font::BODY, Weight::Semibold, with_a(ink, a), Align::Left);
             t.clip = Some(clip);
             p.text(Layer::Overlay, t);
             if !preedit.is_empty() {
                 // the input method's composing text is underlined
-                let px = tx + p.measure(&text[..cut], font::BODY, Weight::Regular);
-                let pw = p.measure(&preedit, font::BODY, Weight::Regular);
-                p.rect(Layer::Overlay, [px, cy + 10.0, pw, 1.0], [0.0; 4], pal.label);
+                let px = tx + p.measure(&text[..cut], font::BODY, Weight::Semibold);
+                let pw = p.measure(&preedit, font::BODY, Weight::Semibold);
+                p.rect(Layer::Overlay, [px, cy + 10.0, pw, 1.0], [0.0; 4], ink);
             }
             let c = [r[0] + r[2] - 22.0, cy];
-            p.icon(Layer::Overlay, Icon::ClearCircle, c, 18.0, with_a(pal.tertiary, a));
+            p.icon(Layer::Overlay, Icon::ClearCircle, c, 18.0, with_a(ink3, a));
             if a > 0.5 {
                 p.hit(Hit::ModSearchClear, [c[0] - 16.0, c[1] - 16.0, 32.0, 32.0]);
             }
         }
         if focused {
-            if (self.time * 2.0).fract() < 0.5 {
+            let ca = style::caret_alpha(self.time - self.caret_moved);
+            if ca > 0.0 {
                 let before = format!("{}{}", &text[..cut], preedit);
-                let cx = tx + p.measure(&before, font::BODY, Weight::Regular);
-                p.rect(Layer::Overlay, [cx.min(clip[0] + clip[2]), cy - 10.0, 2.0, 20.0], [1.0; 4], pal.tint);
+                let cx = tx + p.measure(&before, font::BODY, Weight::Semibold);
+                p.rect(Layer::Overlay, [cx.min(clip[0] + clip[2]), cy - 10.0, 2.0, 20.0], [1.0; 4], style::with_alpha(pal.tint, ca));
             }
             // keep the query in step with the field (explore searches after a pause; installed filters at once)
             if explore {
@@ -1448,19 +1905,61 @@ impl Ui {
     }
 
     /// A category's icon and colour (the tiles' and chips' artwork, our own icons).
+    /// A category's tile symbol and colour. Every category has its own symbol (2026-12-13, 「小圖示不要重複」: the
+    /// resource-pack and shader categories all fell back to the puzzle piece, and three mod categories shared the
+    /// sparkles) and its own iOS system colour (same day, 「為啥顏色都灰色」: they had all fallen back to the dark grey
+    /// too) — no two tiles on one page share either; 實用 / 工具 keep the gear's grey (the Settings app's own colour).
+    /// The same id on two pages (原版風格, 寫實 for packs and shaders) keeps one look.
     fn category_look(id: Option<&str>) -> (Icon, [f32; 4]) {
+        const DARK: [f32; 4] = [0.388, 0.388, 0.4, 1.0];
+        const GRAY: [f32; 4] = [0.557, 0.557, 0.576, 1.0];
+        const ORANGE: [f32; 4] = [1.0, 0.584, 0.0, 1.0];
+        const PINK: [f32; 4] = [1.0, 0.176, 0.333, 1.0];
+        const RED: [f32; 4] = [1.0, 0.231, 0.188, 1.0];
+        const GREEN: [f32; 4] = [0.204, 0.78, 0.349, 1.0];
+        const MINT: [f32; 4] = [0.0, 0.78, 0.745, 1.0];
+        const TEAL: [f32; 4] = [0.188, 0.69, 0.78, 1.0];
+        const CYAN: [f32; 4] = [0.196, 0.678, 0.902, 1.0];
+        const BLUE: [f32; 4] = [0.0, 0.478, 1.0, 1.0];
+        const INDIGO: [f32; 4] = [0.345, 0.337, 0.839, 1.0];
+        const PURPLE: [f32; 4] = [0.686, 0.322, 0.871, 1.0];
+        const BROWN: [f32; 4] = [0.635, 0.518, 0.369, 1.0];
         match id {
-            None => (Icon::Cube, [0.557, 0.557, 0.576, 1.0]),
-            Some("optimization") => (Icon::Sparkles, [1.0, 0.584, 0.0, 1.0]),
-            Some("utility") => (Icon::Gear, [0.557, 0.557, 0.576, 1.0]),
-            Some("decoration") => (Icon::Sparkles, [1.0, 0.176, 0.333, 1.0]),
-            Some("adventure") => (Icon::Play, [0.204, 0.78, 0.349, 1.0]),
-            Some("technology") => (Icon::Terminal, [0.0, 0.478, 1.0, 1.0]),
-            Some("magic") => (Icon::Sparkles, [0.686, 0.322, 0.871, 1.0]),
-            Some("worldgen") => (Icon::Display, [0.188, 0.69, 0.78, 1.0]),
-            Some("mobs") => (Icon::Person, [0.635, 0.518, 0.369, 1.0]),
-            Some("storage") => (Icon::Folder, [0.345, 0.337, 0.839, 1.0]),
-            _ => (Icon::Puzzle, [0.388, 0.388, 0.4, 1.0]),
+            None => (Icon::Grid, GRAY),
+            // 模組
+            Some("optimization") => (Icon::Bolt, ORANGE),
+            Some("utility") => (Icon::Gear, GRAY),
+            Some("decoration") => (Icon::Sparkles, PINK),
+            Some("adventure") => (Icon::Compass, GREEN),
+            Some("technology") => (Icon::Chip, BLUE),
+            Some("magic") => (Icon::Wand, PURPLE),
+            Some("worldgen") => (Icon::Mountain, TEAL),
+            Some("mobs") => (Icon::Paw, BROWN),
+            Some("storage") => (Icon::Folder, INDIGO),
+            Some("food") => (Icon::ForkKnife, RED),
+            Some("equipment") => (Icon::Shield, CYAN),
+            Some("transportation") => (Icon::Cart, MINT),
+            Some("social") => (Icon::People, ORANGE),
+            Some("library") => (Icon::Books, BROWN),
+            // 資源包（和光影共用的兩個：原版風格、寫實）
+            Some("vanilla-like") => (Icon::CubeFill, GREEN),
+            Some("realistic") => (Icon::Camera, BLUE),
+            Some("simplistic") => (Icon::Shapes, TEAL),
+            Some("combat") => (Icon::Swords, RED),
+            Some("themed") => (Icon::Palette, PURPLE),
+            Some("tweaks") => (Icon::Sliders, ORANGE),
+            Some("16x") => (Icon::Pixels(3), INDIGO),
+            Some("32x") => (Icon::Pixels(4), CYAN),
+            Some("64x") => (Icon::Pixels(5), BROWN),
+            // 光影
+            Some("semi-realistic") => (Icon::HalfCircle, INDIGO),
+            Some("fantasy") => (Icon::MoonStars, PURPLE),
+            Some("cartoon") => (Icon::Smiley, PINK),
+            Some("potato") => (Icon::Laptop, BROWN),
+            Some("low") => (Icon::Gauge(0), MINT),
+            Some("medium") => (Icon::Gauge(1), ORANGE),
+            Some("high") => (Icon::Gauge(2), RED),
+            _ => (Icon::Puzzle, DARK),
         }
     }
 
@@ -1529,11 +2028,13 @@ impl Ui {
             }
             let r = bar::lerp4(rb, rc, m);
             let radius = 14.0 + 8.0 * m;
-            if glass > 0.01 {
-                self.glass_lens(p, Hit::ModChip(i as u8), Material::NAV_BUTTON, r, glass * a);
-            }
+            // a glass chip presses like the other capsules: its fill, icon and name grow with it
+            let xf = (glass > 0.01).then(|| self.glass_lens(p, Hit::ModChip(i as u8), Material::bar(r[3], p.light), r, glass * a));
+            let map = |q: [f32; 2]| xf.map_or(q, |x| x.at(q[0] - r[0], q[1] - r[1]));
+            let ks = xf.map_or(1.0, |x| x.s());
+            let rr = xf.map_or(r, |x| x.rect());
             let fill = style::mix(col, if on { col } else { off }, m);
-            p.rect(layer, r, [radius; 4], with_a(fill, a));
+            p.rect(layer, rr, [radius * ks; 4], with_a(fill, a));
             // the icon: the tile's top right → the circle's centre (the capsule's start when chosen)
             let ic = if on { [rc[0] + 26.0, rc[1] + 22.0] } else { [rc[0] + 22.0, rc[1] + 22.0] };
             let (ipos, isize, icol) = if i == 0 {
@@ -1542,14 +2043,15 @@ impl Ui {
                 let ib = [rb[0] + rb[2] - 26.0, rb[1] + 26.0];
                 (bar::lerp2(ib, ic, m), 30.0 - 11.0 * m, style::mix([1.0, 1.0, 1.0, 0.9], if on { white } else { col }, m))
             };
-            p.icon(layer, icon, ipos, isize, with_a(icol, a));
+            p.icon(layer, icon, map(ipos), isize * ks, with_a(icol, a));
             // the name: the tile's bottom left; the chosen one moves into its capsule, the others fade
             let lb = [rb[0] + 14.0, rb[1] + th - 32.0];
             if on {
                 let lc = [rc[0] + 44.0, rc[1] + 13.0];
                 let (lp, ls) = if i == 0 { (lc, 15.0) } else { (bar::lerp2(lb, lc, m), 17.0 - 2.0 * m) };
-                let mut t = label(*name, lp[0], lp[1], ls, if m > 0.5 { Weight::Semibold } else { Weight::Bold }, with_a(white, a), Align::Left);
-                t.clip = Some(r);
+                let lp = map(lp);
+                let mut t = label(*name, lp[0], lp[1], ls * ks, if m > 0.5 { Weight::Semibold } else { Weight::Bold }, with_a(white, a), Align::Left);
+                t.clip = Some(rr);
                 p.text(layer, t);
             } else if i > 0 && m < 0.4 {
                 p.text(layer, label(*name, lb[0], lb[1], 17.0, Weight::Bold, with_a(white, 1.0 - m / 0.4), Align::Left));
@@ -1569,12 +2071,12 @@ impl Ui {
             let r = [x + w - 44.0, top, 44.0, 44.0];
             let morphing = self.menu.as_ref().is_some_and(|mm| mm.trigger_hit == Some(Hit::ModSortRow));
             // its glass becomes the menu (iOS morphs the button into it): none while the menu is out
-            if glass > 0.01 && !morphing {
-                self.glass_lens(p, Hit::ModSortRow, Material::NAV_BUTTON, r, glass);
-            }
-            p.rect(layer, r, [22.0; 4], with_a(off, m));
+            let xf = (glass > 0.01 && !morphing).then(|| self.glass_lens(p, Hit::ModSortRow, Material::bar(r[3], p.light), r, glass));
+            let rr = xf.map_or(r, |x| x.rect());
+            p.rect(layer, rr, [rr[3] * 0.5; 4], with_a(off, m));
             if !morphing {
-                p.icon(layer, Icon::Sort, [r[0] + 22.0, r[1] + 22.0], 19.0, with_a(pal.tint, m));
+                let ic = xf.map_or([r[0] + 22.0, r[1] + 22.0], |x| x.at(22.0, 22.0));
+                p.icon(layer, Icon::Sort, ic, 19.0 * xf.map_or(1.0, |x| x.s()), with_a(pal.tint, m));
             }
             if m > 0.5 {
                 p.hit(Hit::ModSortRow, r);
@@ -1609,9 +2111,11 @@ impl Ui {
             return y + 120.0;
         }
         if self.mods.hits.is_empty() {
-            let t = if self.mods.loading { "搜尋中…" } else { "沒有結果" };
-            p.text(Layer::Content, label(t, x + w * 0.5, y + 40.0, font::BODY, Weight::Regular, pal.secondary, Align::Center));
-            return y + 90.0;
+            return if self.mods.loading {
+                self.loading_state(p, x, w, y, "搜尋中…")
+            } else {
+                self.empty_state(p, x, w, y, Some(Icon::Search), "沒有結果", "換個關鍵字或分類試試")
+            };
         }
         let installed: std::collections::BTreeSet<&str> = snap.installed_projects.iter().map(|s| s.as_str()).collect();
         let busy: Vec<(&str, f32)> = snap
@@ -1664,7 +2168,8 @@ impl Ui {
             }
         }
         if self.mods.loading {
-            p.text(Layer::Content, label("載入中…", x + w * 0.5, y, font::FOOTNOTE, Weight::Regular, pal.secondary, Align::Center));
+            // more results on the way: a medium spinner where the list ends
+            self.spinner(p, Layer::Content, [x + w * 0.5, y + 10.0], 20.0);
             y += 28.0;
         }
         y
@@ -1765,7 +2270,6 @@ impl Ui {
 
     /// The 世界 tab: the worlds in the shared saves folder (存檔), the player's servers (伺服器) and screenshots (截圖).
     fn page_world(&mut self, p: &mut Painter) {
-        let pal = self.pal;
         // asked for when the tab first shows (the core lists again after a backup or restore)
         if !self.world.loaded && !self.world.waiting {
             self.world.waiting = true;
@@ -1777,11 +2281,10 @@ impl Ui {
             "讀取中…".into()
         };
         let (x, w, y) = self.page_head(p, "世界", Some(&sub));
-        // refresh: a 36 pt glass circle at the top right of the large title
-        let rb = [x + w - 36.0, TOP - self.scroll[4].value + 2.0, 36.0, 36.0];
-        self.glass_button(p, Hit::WorldRefresh, Material::SEARCH_BAR, rb);
-        p.icon(Layer::Overlay, Icon::Refresh, [rb[0] + 18.0, rb[1] + 18.0], 18.0, pal.label);
-        p.hit(Hit::WorldRefresh, rb);
+        // refresh: a 44 pt navigation item at the end of the large title's row (rK1 nav)
+        let rb = [x + w - 44.0, Self::nav_item_y(TOP - self.scroll[4].value), 44.0, 44.0];
+        let xf = self.glass_button(p, Hit::WorldRefresh, Material::bar(44.0, p.light), rb);
+        p.icon(Layer::Overlay, Icon::Refresh, xf.at(22.0, 22.0), 18.0 * xf.s(), xf.ink);
         let sw = (3.0 * 110.0f32).min(w);
         let mut y = self.segmented(p, [x + (w - sw) * 0.5, y + 2.0, sw, 32.0], &["存檔", "伺服器", "截圖"], self.world.tab as usize, 2, Hit::WorldTab) + 14.0;
         y = match self.world.tab {
@@ -1807,16 +2310,71 @@ impl Ui {
         self.select_page(0);
     }
 
-    fn world_empty(&mut self, p: &mut Painter, x: f32, w: f32, y: f32, text: &str) -> f32 {
-        let t = if self.world.loaded { text } else { "讀取中…" };
-        p.text(Layer::Content, label(t, x + w * 0.5, y + 40.0, font::BODY, Weight::Regular, self.pal.secondary, Align::Center));
-        y + 90.0
+    #[allow(clippy::too_many_arguments)]
+    fn world_empty(&mut self, p: &mut Painter, x: f32, w: f32, y: f32, icon: Icon, title: &str, secondary: &str) -> f32 {
+        if self.world.loaded {
+            self.empty_state(p, x, w, y, Some(icon), title, secondary)
+        } else {
+            self.loading_state(p, x, w, y, "讀取中…")
+        }
+    }
+
+    /// UIActivityIndicatorView (rA1 pixels): 16 frames over 0.8 s, stepped, in secondaryLabel; the large style's
+    /// proportions above 28 pt.
+    fn spinner(&mut self, p: &mut Painter, layer: Layer, c: [f32; 2], size: f32) {
+        self.spinning = true;
+        let frame = ((self.time / 0.05).floor() as i64).rem_euclid(16) as u8;
+        let n = frame | if size > 28.0 { 16 } else { 0 };
+        let s = self.pal.secondary;
+        p.icon(layer, Icon::Spinner(n), c, size, [s[0], s[1], s[2], 1.0]);
+    }
+
+    /// UIContentUnavailableConfiguration.loading (rK1 misc): a 32 pt spinner, its text (Subhead 12, secondaryLabel)
+    /// 8 pt below. Returns the y below it.
+    fn loading_state(&mut self, p: &mut Painter, x: f32, w: f32, y: f32, text: &str) -> f32 {
+        let cx = x + w * 0.5;
+        let top = y + 32.0;
+        self.spinner(p, Layer::Content, [cx, top + 16.0], 32.0);
+        let mut t = label(text, cx, top + 32.0 + 8.0, font::FOOTNOTE, Weight::Regular, self.pal.secondary, Align::Center);
+        t.line_height = font::FOOTNOTE_LINE;
+        p.text(Layer::Content, t);
+        top + 32.0 + 8.0 + font::FOOTNOTE_LINE + 32.0
+    }
+
+    /// UIContentUnavailableConfiguration as iOS 26 lays it out (rK1 misc): the symbol (41.33 pt, 58.33 × 43.33 box),
+    /// its title 15 pt below in Emphasized Title 2 (19 pt bold, labelColor), the secondary text 3 pt under that in
+    /// Subhead 12 (secondaryLabel). Loading: just the secondary text (its spinner is not drawn: not read yet).
+    /// Returns the y below it.
+    #[expect(clippy::too_many_arguments, reason = "an empty state is placed in its column with its three parts")]
+    fn empty_state(&mut self, p: &mut Painter, x: f32, w: f32, y: f32, icon: Option<Icon>, title: &str, secondary: &str) -> f32 {
+        let pal = self.pal;
+        let cx = x + w * 0.5;
+        let mut yy = y + 32.0;
+        if let Some(i) = icon {
+            p.icon(Layer::Content, i, [cx, yy + 43.333 * 0.5], 41.333, pal.secondary);
+            yy += 43.333 + 15.0;
+        }
+        if !title.is_empty() {
+            let mut t = label(title, cx, yy, 19.0, Weight::Bold, pal.label, Align::Center);
+            t.line_height = 23.0;
+            p.text(Layer::Content, t);
+            yy += 23.0 + 3.0;
+        }
+        if !secondary.is_empty() {
+            let mut t = label(secondary, cx, yy, font::FOOTNOTE, Weight::Regular, pal.secondary, Align::Center);
+            t.line_height = font::FOOTNOTE_LINE;
+            t.max_width = (w - 64.0).max(100.0);
+            t.lines = 3;
+            p.text(Layer::Content, t);
+            yy += font::FOOTNOTE_LINE;
+        }
+        yy + 32.0
     }
 
     fn world_saves(&mut self, p: &mut Painter, x: f32, w: f32, y: f32) -> f32 {
         let worlds = self.world.worlds.clone();
         if worlds.is_empty() {
-            return self.world_empty(p, x, w, y, "還沒有存檔");
+            return self.world_empty(p, x, w, y, Icon::Globe, "還沒有存檔", "在遊戲的「單人遊戲」建立一個世界");
         }
         let now = crate::core::util::now_secs();
         let (cols, gap, lh) = (if w >= 560.0 { 2 } else { 1 }, 28.0, 84.0);
@@ -1852,7 +2410,7 @@ impl Ui {
     fn world_servers(&mut self, p: &mut Painter, x: f32, w: f32, y: f32) -> f32 {
         let servers = self.world.servers.clone();
         if servers.is_empty() {
-            return self.world_empty(p, x, w, y, "還沒有伺服器（在遊戲的「多人遊戲」加入後會出現在這裡）");
+            return self.world_empty(p, x, w, y, Icon::Server, "還沒有伺服器", "在遊戲的「多人遊戲」加入後會出現在這裡");
         }
         let (cols, gap, lh) = (if w >= 560.0 { 2 } else { 1 }, 28.0, 84.0);
         let cw = (w - gap * (cols as f32 - 1.0)) / cols as f32;
@@ -1889,7 +2447,7 @@ impl Ui {
     fn world_shots(&mut self, p: &mut Painter, x: f32, w: f32, y: f32) -> f32 {
         let shots = self.world.shots.clone();
         if shots.is_empty() {
-            return self.world_empty(p, x, w, y, "還沒有截圖（遊戲裡按 F2）");
+            return self.world_empty(p, x, w, y, Icon::Display, "還沒有截圖", "遊戲裡按 F2");
         }
         let gap = 4.0;
         let cols = ((w + gap) / 124.0).floor().max(3.0) as usize;
@@ -1908,71 +2466,595 @@ impl Ui {
         y + (cell + gap) * shots.len().div_ceil(cols) as f32 + 24.0
     }
 
+    // ---------------------------------------------------------------- 連機
+
+    /// 連機: everything for playing with friends. Join a friend's address (on the clipboard or typed), open one of your
+    /// worlds to friends (the game opens it already shared and shows its 邀請朋友 sheet), LAN worlds heard on this
+    /// network, and the 26.3 connection mods. The game keeps the online-mode login check on: only genuine accounts (and
+    /// Bedrock players with an Xbox account, through Floodgate) get in.
+    fn page_connect(&mut self, p: &mut Painter) {
+        let pal = self.pal;
+        if !self.connect.asked {
+            self.connect.asked = true;
+            self.send(Command::Connect);
+        }
+        if !self.world.loaded && !self.world.waiting {
+            self.world.waiting = true;
+            self.send(Command::GameContent);
+        }
+        // the clipboard, once a second while the page shows
+        let now = std::time::Instant::now();
+        if self.connect.clip_at.is_none_or(|t| now.duration_since(t).as_secs_f32() >= 1.0) {
+            self.connect.clip_at = Some(now);
+            self.connect.clip = crate::platform::clipboard_text().map(|t| t.trim().to_owned()).filter(|t| super::looks_like_address(t)).unwrap_or_default();
+        }
+        let (x, w, y) = self.page_head(p, "連機", Some("加入朋友的世界，或把你的世界開放給朋友"));
+        // 加入朋友
+        let clip = self.connect.clip.clone();
+        let join_rows = vec![
+            if clip.is_empty() {
+                Row::new("從剪貼簿加入").icon(Icon::People, TILE_BLUE).sub("先拷貝朋友傳給你的網址", pal.secondary)
+            } else {
+                let what = if clip.ends_with(".e4mc.link") { "朋友的世界（e4mc 中繼）" } else { "剪貼簿裡的位址" };
+                Row::new(format!("加入 {clip}")).icon(Icon::People, TILE_BLUE).sub(what, pal.secondary).acc(Acc::Chevron).hit(Hit::ConnectClip)
+            },
+            Row::new("輸入位址…").icon(Icon::Plus, TILE_GRAY).acc(Acc::Chevron).hit(Hit::ConnectType),
+        ];
+        let mut y = self.section(
+            p,
+            x,
+            w,
+            y,
+            Some("加入朋友"),
+            join_rows,
+            Some("朋友在他的世界按「邀請朋友」後會拿到一個網址（xxx.e4mc.link），傳給你就能加入。只有正版帳號能進入。"),
+        );
+        // 開放世界給朋友
+        let worlds = self.world.worlds.clone();
+        let now_s = crate::core::util::now_secs();
+        let mut host_rows = Vec::new();
+        if !self.world.loaded {
+            host_rows.push(Row::new("讀取中…"));
+        } else if worlds.is_empty() {
+            host_rows.push(Row::new("還沒有存檔").sub("在遊戲的「單人遊戲」建立一個世界", pal.secondary));
+        } else {
+            for (i, wd) in worlds.iter().take(4).enumerate() {
+                let version = if wd.version.is_empty() { "版本不明".to_string() } else { wd.version.clone() };
+                let sub = format!("{} · {} · {}", super::world::mode_name(wd.mode, wd.hardcore), version, super::mods::ago_text(wd.last_played, now_s));
+                let row = Row::new(&wd.name).icon(Icon::Globe, TILE_GREEN).sub(sub, pal.secondary).picture(wd.icon.clone().map(crate::core::IconSrc::File));
+                host_rows.push(if wd.in_use { row.acc(Acc::Value("遊戲中".into())) } else { row.acc(Acc::Chevron).hit(Hit::ConnectHost(i as u16)) });
+            }
+            host_rows.push(Row::new("所有世界…").acc(Acc::Chevron).hit(Hit::ConnectAllWorlds));
+        }
+        y = self.section(
+            p,
+            x,
+            w,
+            y,
+            Some("開放世界給朋友"),
+            host_rows,
+            Some("遊戲會直接進入這個世界、開放給朋友，並顯示要傳給朋友的網址（Java 版）和基岩版的位址。朋友加入時，啟動器會自動切到和你相同的版本。"),
+        );
+        // 區域網路
+        let lan = self.connect.lan.clone();
+        let lan_rows: Vec<Row> = if lan.is_empty() {
+            vec![Row::new("正在尋找同一個網路的世界…")]
+        } else {
+            lan.iter()
+                .enumerate()
+                .map(|(i, (name, addr))| {
+                    Row::new(name).icon(Icon::Server, TILE_TEAL).sub(addr.clone(), pal.secondary).acc(Acc::Chevron).hit(Hit::ConnectLan(i as u16))
+                })
+                .collect()
+        };
+        y = self.section(p, x, w, y, Some("區域網路"), lan_rows, Some("同一個網路裡、已經開放給朋友的世界會自動出現在這裡。"));
+        // 連機模組
+        let mod_rows: Vec<Row> = self
+            .connect
+            .mods
+            .iter()
+            .map(|(name, what, ver)| {
+                let (icon, tile) = match name.as_str() {
+                    "e4mc" => (Icon::Globe, TILE_INDIGO),
+                    "Geyser" => (Icon::Server, TILE_ORANGE),
+                    _ => (Icon::Person, TILE_GREEN),
+                };
+                let v = if ver.is_empty() { "沒有安裝".to_string() } else { ver.clone() };
+                Row::new(name).icon(icon, tile).sub(what.clone(), pal.secondary).acc(Acc::Value(v))
+            })
+            .collect();
+        if !mod_rows.is_empty() {
+            y = self.section(
+                p,
+                x,
+                w,
+                y,
+                Some("連機模組"),
+                mod_rows,
+                Some("這三個模組由推薦組合安裝。基岩版（手機、主機、Windows）的朋友：你開放世界後，用遊戲裡邀請畫面上的位址在基岩版的「伺服器」分頁新增伺服器。同一個網路的朋友第一次連進來時，Windows 防火牆會詢問，請按「允許存取」。"),
+            );
+        }
+        self.page_top(p, "連機");
+        self.page_end(y);
+    }
+
+    /// Switch the selected version to `v` when the launcher has it (as a world's version or 26.3 for e4mc worlds).
+    fn use_version(&mut self, v: &str) {
+        if self.snap.settings.version != v && self.snap.versions.iter().any(|x| x.id == v) {
+            let mut s = self.snap.settings.clone();
+            s.version = v.to_owned();
+            self.snap.settings.version = v.to_owned();
+            self.send(Command::SetSettings(s));
+        }
+    }
+
+    /// Join a friend: the core asks their world which version it runs first and starts that one.
+    fn join_friend(&mut self, addr: String) {
+        self.send(Command::JoinFriend(addr));
+        self.select_page(0);
+    }
+
+    /// Open `wd` to friends: its own version (like 開始), straight into the world, shared once it loads.
+    fn host_world(&mut self, wd: &crate::core::worlds::World) {
+        if !wd.version.is_empty() {
+            let v = wd.version.clone();
+            self.use_version(&v);
+        }
+        self.send(Command::HostWorld(wd.folder.clone()));
+        self.select_page(0);
+    }
+
     // ---------------------------------------------------------------- Accounts
 
+    /// 帳號: the vertical account bar on the left (avatars; the names grow out while the pointer is over it) and the
+    /// account opened from it — its look, the editor — or, before one is opened, how to and the ways to add one.
     fn page_accounts(&mut self, p: &mut Painter) {
-        let pal = self.pal;
         let snap = self.snap.clone();
-        let (x, w, mut y) = self.page_head(p, "帳號", None);
-        if !snap.accounts.is_empty() {
-            let rows = snap
-                .accounts
-                .iter()
-                .enumerate()
-                .map(|(i, a)| {
-                    let (sub, sc) = match (a.kind, a.needs_login) {
-                        (_, true) => ("需要重新登入".to_owned(), pal.red),
-                        (AccountKind::Microsoft, _) => ("Microsoft 帳號".to_owned(), pal.secondary),
-                        (AccountKind::Offline, _) => ("離線名稱".to_owned(), pal.secondary),
-                    };
-                    let tile = if a.kind == AccountKind::Microsoft { TILE_GREEN } else { TILE_GRAY };
-                    let face = (a.kind == AccountKind::Microsoft).then(|| crate::core::IconSrc::Face(a.id.clone()));
-                    Row::new(&a.name)
-                        .icon(Icon::Person, tile)
-                        .picture(face)
-                        .sub(sub, sc)
-                        .acc(if a.active { Acc::Check } else { Acc::None })
-                        .hit(Hit::AccountRow(i as u16))
-                        .trailing(Icon::Trash, Hit::AccountRemove(i as u16))
-                })
-                .collect();
-            y = self.section(p, x, w, y, Some("帳號"), rows, Some("打勾的帳號會用來開始遊戲。"));
-            // the faces and capes of the Microsoft accounts, asked for once
-            for a in snap.accounts.iter().filter(|a| a.kind == AccountKind::Microsoft) {
-                if self.looks_asked.insert(a.id.clone()) {
-                    self.send(Command::AccountLook(a.id.clone()));
-                }
-            }
-            // the active Microsoft account's look
-            if let Some(a) = snap.accounts.iter().find(|a| a.active && a.kind == AccountKind::Microsoft && !a.needs_login) {
-                let (capes, slim) = self.looks.get(&a.id).cloned().unwrap_or_default();
-                let cape = capes.iter().find(|c| c.active).map_or("不顯示".to_string(), |c| c.alias.clone());
-                let mut rows = vec![Row::new("更換外觀…")
-                    .icon(Icon::Person, TILE_ORANGE)
-                    .sub(if slim { "目前：纖細手臂" } else { "目前：標準手臂" }, pal.secondary)
-                    .acc(Acc::Chevron)
-                    .hit(Hit::SkinPick)];
-                if !capes.is_empty() {
-                    rows.push(Row::new("披風").icon(Icon::Sparkles, TILE_INDIGO).acc(Acc::Menu(cape)).hit(Hit::CapeRow));
-                }
-                y = self.section(p, x, w, y, Some("外觀"), rows, Some("外觀是 64×64 的 PNG，會直接上傳到 Mojang；手臂粗細從圖片自動判斷。"));
+        // the column keeps clear of the bar (and the window controls above it)
+        let clear = super::chrome::controls_rest_right().max(ACCOUNT_BAR_X + ACCOUNT_BAR_W) + 16.0;
+        let (x, w, mut y) = self.page_head_clear(p, "帳號", None, clear);
+        // every account's look (faces for the bar, capes, skins; an offline name gets the game's default skin), once
+        for a in &snap.accounts {
+            if self.looks_asked.insert(a.id.clone()) {
+                self.send(Command::AccountLook(a.id.clone()));
             }
         }
+        // an opened account that is gone (removed) closes
+        if self.account_open.as_ref().is_some_and(|id| !snap.accounts.iter().any(|a| &a.id == id)) {
+            self.account_open = None;
+        }
+        match self.account_open.clone().and_then(|id| snap.accounts.iter().find(|a| a.id == id).cloned()) {
+            Some(a) => y = self.account_detail(p, x, w, y, &a),
+            None => {
+                if !snap.accounts.is_empty() {
+                    y = self.empty_state(
+                        p,
+                        x,
+                        w,
+                        y,
+                        Some(Icon::PersonCircle),
+                        "選一個帳號",
+                        "左邊是你的帳號，滑鼠移過去會顯示名字。點一下帳號就會用它來玩，也會打開它的外觀。",
+                    );
+                }
+                let rows = vec![
+                    Row::new("新增 Microsoft 帳號").icon(Icon::Key, TILE_BLUE).acc(Acc::Chevron).hit(Hit::AddMicrosoft),
+                    Row::new("使用離線名稱").icon(Icon::Person, TILE_GRAY).acc(Acc::Chevron).hit(Hit::AddOffline),
+                ];
+                y = self.section(
+                    p,
+                    x,
+                    w,
+                    y,
+                    Some("新增帳號"),
+                    rows,
+                    Some("Microsoft 帳號可以進正版伺服器；離線名稱只能玩單人或離線伺服器。登入資料只用 Windows 加密存在這台電腦。"),
+                );
+            }
+        }
+        self.page_top(p, "帳號");
+        self.page_end(y);
+        self.account_bar(p, &snap.accounts);
+    }
+
+    /// The vertical account bar: the bottom tab bar turned on its side at the window's left edge (under the window
+    /// controls, on their 22 pt edge) — the same platter glass, the chosen account on the same resting selection
+    /// capsule, and the same motion (tabbar.rs, read on Clock's bar): a press lifts the capsule into a clear lens and the
+    /// platter flexes toward the finger, a drag carries the lens along the bar, the release lands it on the nearest
+    /// account and opens it. Every account's face, and 新增帳號 at the end. While the pointer is over it, it grows out to
+    /// the right over the page with the names (the tab bar's minimize spring, rT1; the names fade in over its last half).
+    fn account_bar(&mut self, p: &mut Painter, accounts: &[crate::core::AccountInfo]) {
+        let pal = self.pal;
+        let n = accounts.len();
+        let h = ACCOUNT_BAR_PAD * 2.0 + (n + 1) as f32 * ACCOUNT_ITEM;
+        // the tabs: one per account, down the bar (bar-local: along = down, across = right)
+        let centres: Vec<f32> = (0..n.max(1)).map(|i| ACCOUNT_BAR_PAD + (i as f32 + 0.5) * ACCOUNT_ITEM).collect();
+        self.account_bar.set_layout(crate::tabbar::Layout { centres, size: [h, ACCOUNT_BAR_W], rest: [ACCOUNT_SELECTION, ACCOUNT_SELECTION] });
+        // the selection rests on the opened account, else the one that plays (a link elsewhere glides it there)
+        let want =
+            self.account_open.as_ref().and_then(|id| accounts.iter().position(|a| &a.id == id)).or_else(|| accounts.iter().position(|a| a.active)).unwrap_or(0);
+        if want != self.account_bar.selected && !self.account_bar.is_touching() {
+            self.account_bar.select(want);
+        }
+        let sub = |a: &crate::core::AccountInfo| -> (&'static str, bool) {
+            match (a.needs_login, a.active, a.kind) {
+                (true, _, _) => ("需要重新登入", true),
+                (false, true, _) => ("使用中", false),
+                (false, false, AccountKind::Microsoft) => ("Microsoft 帳號", false),
+                (false, false, AccountKind::Offline) => ("離線名稱", false),
+            }
+        };
+        let mut names = p.measure("新增帳號", font::BODY, Weight::Semibold);
+        for a in accounts {
+            names = names.max(p.measure(&a.name, font::BODY, Weight::Semibold)).max(p.measure(sub(a).0, font::FOOTNOTE, Weight::Regular));
+        }
+        let open_w = (ACCOUNT_BAR_W + names + 20.0).clamp(150.0, 300.0);
+        // over it (as it stands now), holding its lens, or its 新增帳號 menu open: grown out
+        let e_now = self.val(Key::AccountBar, 0.0).clamp(0.0, 1.0);
+        let r_now = [ACCOUNT_BAR_X, ACCOUNT_BAR_Y, ACCOUNT_BAR_W + (open_w - ACCOUNT_BAR_W) * e_now, h];
+        let menu_from_bar = self.menu.as_ref().is_some_and(|m| !m.closing && m.trigger_hit == Some(Hit::AccountAdd));
+        let over = menu_from_bar || self.account_bar.is_touching() || (!self.modal() && inside(r_now, self.pointer));
+        let e = self.anim(Key::AccountBar, if over { 1.0 } else { 0.0 }, spring::BAR_MINIMIZE);
+        let bw = ACCOUNT_BAR_W + (open_w - ACCOUNT_BAR_W) * e.max(0.0);
+        let r = [ACCOUNT_BAR_X, ACCOUNT_BAR_Y, bw, h];
+        self.account_bar_rect = r;
+        self.account_tabs_rect = [r[0], r[1] + ACCOUNT_BAR_PAD, bw, n as f32 * ACCOUNT_ITEM];
+        let st = self.account_bar.state();
+        let scale = p.scale;
+        // the platter's flex (lift, the finger's stretch and drift): the lens and the content go with it. Along the bar
+        // is the window's y, across it the window's x
+        let [s_along, s_across] = st.platter_scale;
+        let [d_along, d_across] = st.platter_drift;
+        let ps = (s_along + s_across) * 0.5;
+        let c0 = [r[0] + bw * 0.5 + d_across, r[1] + h * 0.5 + d_along];
+        let map = |along: f32, across: f32| [c0[0] + (across - bw * 0.5) * s_across, c0[1] + (along - h * 0.5) * s_along];
+        // the platter: the bottom bar's glass, its face following the luma behind it
+        let face = self.glass_face(super::LookKey::Hit(Hit::AccountBar), crate::glass::Adaptive::Bar, r, ACCOUNT_BAR_W, scale);
+        let look = face.look;
+        let mut mat = Material::CLOCK_TAB_BAR.with_face(&face, ACCOUNT_BAR_W);
+        if look >= 0.5 {
+            mat.vibrant = Material::TAB_BAR_LIGHT.vibrant;
+        }
+        let (pw, ph) = (bw * s_across, h * s_along);
+        let radius = ACCOUNT_BAR_W * 0.5 * ps;
+        p.sc().glass.push(mat.to_gpu(&Shape::new(pw, ph, radius), [c0[0] * scale, c0[1] * scale], 1.0));
+        let (ink, ink2) = Ui::glass_ink(look);
+        p.hit(Hit::AccountBar, r);
+        // the selection: at rest the bottom bar's capsule (its layer beneath, blurred and colour-matrixed), lifted the
+        // clear lens; grown out, it spans the row
+        let lens_c = map(st.lens_centre[0], bw * 0.5);
+        let lens_half = [(st.lens_size[1] + (bw - ACCOUNT_BAR_W)) * s_across * 0.5, st.lens_size[0] * s_along * 0.5];
+        let lens_r = lens_half[0].min(lens_half[1]);
+        if n > 0 && st.selection_opacity > 0.001 {
+            let capture_px_per_pt = 0.25 * 3.0;
+            let lod = (scale / capture_px_per_pt).max(1.0).log2() + 2.0f32.log2();
+            let (cd, cl) = (super::bar::luma_rows(1.116, -0.158, 0.135), super::bar::luma_rows(1.2, -0.07, -0.2));
+            let cm: [[f32; 4]; 3] = std::array::from_fn(|i| super::bar::lerp4(cd[i], cl[i], look));
+            p.sc().pills.push(crate::scene::PillGpu {
+                rect: [lens_c[0] * scale, lens_c[1] * scale, lens_half[0], lens_half[1]],
+                shape: [lens_r, lod, st.selection_opacity, 0.0],
+                cm0: cm[0],
+                cm1: cm[1],
+                cm2: cm[2],
+            });
+        }
+        if n > 0 && st.lift > 0.001 {
+            let lens = Material::lens_gpu(st.lift, &Shape::new(lens_half[0] * 2.0, lens_half[1] * 2.0, lens_r), [lens_c[0] * scale, lens_c[1] * scale]);
+            // the bottom bar's own lens (still landing) keeps the one lens slot; this one joins the glass then
+            if self.tabbar.state().lift > 0.001 {
+                p.sc().glass.push(lens);
+            } else {
+                p.sc().lens = Some(lens);
+            }
+        }
+        // BigGlow over the platter and LittleGlow under the finger (the bottom bar's: 0.845 / 0.284 of the press)
+        if st.big_glow > 0.0005 || st.glow.as_ref().is_some_and(|g| g.opacity > 0.0005) {
+            let (ca, cb) = (15.0 + (2.727 - 15.0) * look, -5.0 + (-0.91 + 5.0) * look);
+            let little = match &st.glow {
+                Some(g) => {
+                    let c = map(g.centre[0], g.centre[1]);
+                    [c[0] * scale, c[1] * scale, super::bar::GLOW_SIGMA * g.scale * ps, g.opacity * super::bar::GLOW_PEAK]
+                }
+                None => [0.0; 4],
+            };
+            p.sc().flex_glows.push([[c0[0] * scale, c0[1] * scale, pw * 0.5, ph * 0.5], [0.0; 4], [radius, 0.0, st.big_glow, 0.0], little, [ca, cb, 0.0, 0.0]]);
+        }
+        // the accounts and 新增帳號: faces on the bar's spine, names to their right once it grows out
+        let names_a = ((e - 0.5) / 0.5).clamp(0.0, 1.0);
+        let clip = Some([c0[0] - pw * 0.5, c0[1] - ph * 0.5, pw, ph]);
+        for i in 0..=n {
+            let along = ACCOUNT_BAR_PAD + (i as f32 + 0.5) * ACCOUNT_ITEM;
+            let a = accounts.get(i);
+            // the face under the lens grows with its lift, as the bottom bar's icons do inside it
+            let cover = if a.is_some() { (1.0 - (along - st.lens_centre[0]).abs() / ACCOUNT_ITEM).clamp(0.0, 1.0) } else { 0.0 };
+            let k = ps * (1.0 + crate::tabbar::BUTTON_LIFT * st.lift * cover);
+            let c = map(along, ACCOUNT_BAR_W * 0.5);
+            let side = ACCOUNT_AVATAR * k;
+            let av = [c[0] - side * 0.5, c[1] - side * 0.5, side, side];
+            let row = [r[0] + 6.0, r[1] + along - ACCOUNT_ITEM * 0.5 + 2.0, bw - 12.0, ACCOUNT_ITEM - 4.0];
+            let chosen = a.is_some() && i == self.account_bar.selected;
+            let (title, subtitle, warn) = match a {
+                Some(a) => {
+                    let src = crate::core::IconSrc::Face(a.id.clone());
+                    if !p.picture(Layer::Overlay, av, &src, side * 0.5, 1.0) {
+                        p.rect(Layer::Overlay, av, [side * 0.5; 4], TILE_GRAY);
+                        p.icon(Layer::Overlay, Icon::Person, c, 20.0 * k, [1.0, 1.0, 1.0, 1.0]);
+                    }
+                    // one that has to sign in again: a red dot on its face
+                    if a.needs_login {
+                        let d = [av[0] + av[2] - 10.0 * k, av[1] + av[3] - 10.0 * k, 12.0 * k, 12.0 * k];
+                        p.rect(Layer::Overlay, [d[0] - 1.5 * k, d[1] - 1.5 * k, d[2] + 3.0 * k, d[3] + 3.0 * k], [7.5 * k; 4], pal.cell);
+                        p.rect(Layer::Overlay, d, [6.0 * k; 4], pal.red);
+                    }
+                    let (st_text, warn) = sub(a);
+                    p.hit(Hit::AccountRow(i as u16), row);
+                    (a.name.clone(), st_text, warn)
+                }
+                None => {
+                    let pressed = self.down == Some(Hit::AccountAdd) && inside(row, self.pointer);
+                    p.rect(Layer::Overlay, av, [side * 0.5; 4], style::with_alpha(ink, if pressed { 0.2 } else { 0.12 }));
+                    p.icon(Layer::Overlay, Icon::Plus, c, 18.0 * k, ink);
+                    p.hit(Hit::AccountAdd, row);
+                    ("新增帳號".to_string(), "", false)
+                }
+            };
+            if names_a > 0.002 {
+                // the chosen account's name in the accent, as the bottom bar's selected tab
+                let name_c = if chosen { pal.tint } else { ink };
+                let t0 = map(along, ACCOUNT_BAR_W + 2.0);
+                let ty = if subtitle.is_empty() { t0[1] - font::BODY_LINE * 0.5 * ps } else { t0[1] - 16.5 * ps };
+                let mut t = label(&title, t0[0], ty, font::BODY * ps, Weight::Semibold, style::with_alpha(name_c, name_c[3] * names_a), Align::Left);
+                t.line_height = font::BODY_LINE * ps;
+                t.clip = clip;
+                p.text(Layer::Overlay, t);
+                if !subtitle.is_empty() {
+                    let sc = if warn { pal.red } else { ink2 };
+                    let mut t =
+                        label(subtitle, t0[0], t0[1] + 2.0 * ps, font::FOOTNOTE * ps, Weight::Regular, style::with_alpha(sc, sc[3] * names_a), Align::Left);
+                    t.line_height = font::FOOTNOTE_LINE * ps;
+                    t.clip = clip;
+                    p.text(Layer::Overlay, t);
+                }
+            }
+        }
+    }
+
+    /// Open account `i` from the bar (a release on it, a click, Enter): its page shows, and it plays from now on —
+    /// unless it has to sign in again first.
+    pub(super) fn open_account(&mut self, i: usize) {
+        let Some(a) = self.snap.accounts.get(i).cloned() else { return };
+        self.account_open = Some(a.id.clone());
+        if !a.needs_login && !a.active {
+            for b in &mut self.snap.accounts {
+                b.active = b.id == a.id;
+            }
+            self.send(Command::SelectAccount(a.id.clone()));
+        }
+        // the page starts at its top for the account just opened
+        self.scroll[2].target = 0.0;
+    }
+
+    /// An account opened from the bar: its face, name and what it is (iOS Settings' account header), its look on the 3D
+    /// model with the editor, and removing it from this PC.
+    fn account_detail(&mut self, p: &mut Painter, x: f32, w: f32, y: f32, a: &crate::core::AccountInfo) -> f32 {
+        let pal = self.pal;
+        let cx = x + w * 0.5;
+        let mut y = y + 4.0;
+        let side = 72.0;
+        let fr = [cx - side * 0.5, y, side, side];
+        if !p.picture(Layer::Content, fr, &crate::core::IconSrc::Face(a.id.clone()), side * 0.5, 1.0) {
+            p.rect(Layer::Content, fr, [side * 0.5; 4], TILE_GRAY);
+            p.icon(Layer::Content, Icon::Person, [cx, y + side * 0.5], 40.0, [1.0, 1.0, 1.0, 1.0]);
+        }
+        y += side + 10.0;
+        let mut t = label(&a.name, cx, y, 22.0, Weight::Bold, pal.label, Align::Center);
+        t.line_height = 27.0;
+        p.text(Layer::Content, t);
+        y += 27.0 + 2.0;
+        let kind = if a.kind == AccountKind::Microsoft { "Microsoft 帳號" } else { "離線名稱" };
+        let (state, sc) = match (a.needs_login, a.active) {
+            (true, _) => (format!("{kind} · 需要重新登入"), pal.red),
+            (false, true) => (format!("{kind} · 用這個帳號玩"), pal.secondary),
+            (false, false) => (kind.to_string(), pal.secondary),
+        };
+        let mut t = label(&state, cx, y, font::FOOTNOTE, Weight::Regular, sc, Align::Center);
+        t.line_height = font::FOOTNOTE_LINE;
+        p.text(Layer::Content, t);
+        y += font::FOOTNOTE_LINE;
+        if a.needs_login {
+            let rows = vec![Row::new("重新登入").icon(Icon::Key, TILE_BLUE).acc(Acc::Chevron).hit(Hit::AddMicrosoft)];
+            y = self.section(p, x, w, y, None, rows, Some("登入過期了：重新登入同一個 Microsoft 帳號後就能玩，也能換外觀。"));
+        }
+        y = self.skin_sections(p, x, w, y, a);
+        let i = self.snap.accounts.iter().position(|b| b.id == a.id).unwrap_or(0);
+        let rows = vec![Row::new("移除這個帳號").icon(Icon::Trash, TILE_RED).hit(Hit::AccountRemove(i as u16))];
+        self.section(p, x, w, y, None, rows, Some("只會從這台電腦移除登入資料，不會影響帳號本身。"))
+    }
+
+    /// A section header as `section` draws one, at `y`; returns the y below it.
+    fn header(&mut self, p: &mut Painter, x: f32, y: f32, text: &str) -> f32 {
+        // after a footer the header is 38 tall with its label 16 down (UITableView, rK1); otherwise 48 / 26
+        let after_footer = (y - self.list_footer_end).abs() < 0.01;
+        let y = y + if after_footer { list::HEADER_GAP - 10.0 } else { list::HEADER_GAP };
+        p.text(Layer::Content, label(text, x + 16.0, y + list::HEADER_TEXT_Y, font::BODY, Weight::Bold, self.pal.secondary, Align::Left));
+        y + list::HEADER
+    }
+
+    /// A section footer as `section` draws one, at `y`; returns the y below it.
+    fn footer(&mut self, p: &mut Painter, x: f32, w: f32, y: f32, f: &str) -> f32 {
+        let mut t = label(f, x + 16.0, y + 6.0, font::FOOTNOTE, Weight::Regular, self.pal.secondary, Align::Left);
+        t.line_height = font::FOOTNOTE_LINE;
+        t.max_width = w - 32.0;
+        t.lines = 3;
+        p.text(Layer::Content, t);
+        let y = y + list::FOOTER + if f.chars().count() > 46 { font::FOOTNOTE_LINE } else { 0.0 };
+        self.list_footer_end = y;
+        y
+    }
+
+    /// 帳號 → 外觀: the active account's skin on the 3D model (dragged to turn it; a tap on a part picks it), then the
+    /// editor — a part, a picture pasted onto its faces, its outer layer, the arms, undo — and saving: a PNG, or (a
+    /// Microsoft account) the account's own skin after the player confirms.
+    fn skin_sections(&mut self, p: &mut Painter, x: f32, w: f32, y: f32, acc: &crate::core::AccountInfo) -> f32 {
+        use crate::core::skin_edit::Part;
+        let pal = self.pal;
+        let microsoft = acc.kind == AccountKind::Microsoft;
+        self.skin.show(&acc.id, self.time);
+        // nothing came (an offline name with no game installed, no network and no copy): the editor's own blank figure
+        if self.skin.texture().is_none() && self.time - self.skin.shown_at > 6.0 {
+            self.skin.use_blank();
+        }
+        let mut y = self.header(p, x, y, "外觀");
+        // the card: the model stands in it, its shadow under the feet
+        let ch = (w * 0.56).clamp(280.0, 380.0);
+        let card = [x, y, w, ch];
+        p.rect(Layer::Content, card, [list::RADIUS; 4], pal.cell);
+        let view = [x, y + 8.0, w, ch - 16.0];
+        self.skin.rect = view;
+        // S1MP1E_SKINLOG=<csv> (devtools): the model's turn and tilt every frame, for checking the motion frame by frame
+        if let Some(path) = crate::dev::var("S1MP1E_SKINLOG") {
+            let line = format!("{:.4},{:.5},{:.5},{}\n", self.time, self.skin.yaw, self.skin.pitch, self.skin.dragging() as u8);
+            if let Ok(mut f) = std::fs::OpenOptions::new().create(true).append(true).open(path) {
+                let _ = std::io::Write::write_all(&mut f, line.as_bytes());
+            }
+        }
+        match self.skin.texture() {
+            Some(texture) => {
+                let flash = self.val(Key::SkinFlash, 0.0).clamp(0.0, 1.0);
+                let pose = self.skin.pose((flash > 0.001).then_some((self.skin.part.index() as u8, flash)));
+                let (feet, texel) = crate::skin3d::feet(&pose, [view[2], view[3]]);
+                let (fx, fy) = (view[0] + feet[0], view[1] + feet[1]);
+                let rw = 17.0 * texel;
+                let rh = rw * (0.16 + 0.5 * pose.pitch.sin().max(0.0));
+                p.shadow(Layer::Content, [fx - rw * 0.5, fy - rh * 0.5, rw, rh], rh * 0.5, texel * 1.4, [0.0, 0.0, 0.0, if pal.light { 0.14 } else { 0.3 }]);
+                p.scene.skin = Some(crate::scene::SkinView {
+                    rect: view,
+                    pose,
+                    texture,
+                    generation: self.skin.generation,
+                    tint: [pal.tint[0], pal.tint[1], pal.tint[2], 0.38],
+                    opacity: 1.0,
+                });
+            }
+            None => {
+                self.spinner(p, Layer::Content, [x + w * 0.5, y + ch * 0.5 - 10.0], 20.0);
+                p.text(Layer::Content, label("正在讀取外觀…", x + w * 0.5, y + ch * 0.5 + 16.0, font::FOOTNOTE, Weight::Regular, pal.secondary, Align::Center));
+            }
+        }
+        // what the model wears: the arms, and whether it is not the account's own skin any more
+        let arms = if self.skin.slim() { "纖細手臂" } else { "標準手臂" };
+        let caption = if self.skin.changed() { format!("{arms} · 已修改") } else { arms.to_string() };
+        p.text(Layer::Content, label(&caption, x + 16.0, y + ch - 28.0, font::FOOTNOTE, Weight::Regular, pal.secondary, Align::Left));
+        p.hit(Hit::SkinView, card);
+        // turned away from rest: a glass button in the card's corner brings it back (a nav bar item's 44 pt bar glass)
+        let away = self.skin.texture().is_some() && self.skin.away();
+        let appear = self.anim(Key::SkinHome, if away { 1.0 } else { 0.0 }, spring::DEFAULT).clamp(0.0, 1.0);
+        if appear > 0.002 {
+            let r = [x + w - 44.0 - 14.0, y + 14.0, 44.0, 44.0];
+            let xf = self.flex_glass(p, Hit::SkinHome, Material::bar(44.0, p.light), r, appear);
+            p.icon(Layer::Overlay, Icon::Refresh, xf.at(22.0, 22.0), 18.0 * xf.s(), style::with_alpha(xf.ink, xf.ink[3] * appear));
+            if appear > 0.5 {
+                p.hit(Hit::SkinHome, r);
+            }
+        }
+        y += ch;
+        y = self.footer(p, x, w, y, "拖曳可以轉動人物，點一下身體部位就會選取它。");
+
+        // the editor: a part, then what goes onto it
+        y = self.header(p, x, y, "用圖片改部位");
+        let names: Vec<&str> = Part::ALL.iter().map(|q| q.name()).collect();
+        y = self.segmented(p, [x, y, w, 32.0], &names, self.skin.part.index(), 3, Hit::SkinPart) - 8.0;
+        let part = self.skin.part;
+        let target = if self.skin.outer { part.outer_name() } else { part.name() };
+        let has_outer = self.skin.texture().is_some_and(|t| crate::core::skin_edit::has_outer(&t, part, self.skin.slim()));
         let rows = vec![
-            Row::new("新增 Microsoft 帳號").icon(Icon::Key, TILE_BLUE).acc(Acc::Chevron).hit(Hit::AddMicrosoft),
-            Row::new("使用離線名稱").icon(Icon::Person, TILE_GRAY).acc(Acc::Chevron).hit(Hit::AddOffline),
+            Row::new("選擇圖片…")
+                .icon(Icon::Folder, TILE_BLUE)
+                .sub(format!("貼到{target}，也可以把圖片拖進視窗"), pal.secondary)
+                .acc(Acc::Chevron)
+                .hit(Hit::SkinPicture),
+            Row::new(format!("貼到{}", part.outer_name())).icon(Icon::Sparkles, TILE_INDIGO).acc(Acc::Switch(Hit::SkinOuterSwitch, self.skin.outer)),
+            Row::new("貼法").icon(Icon::Cube, TILE_ORANGE).acc(Acc::Menu(self.skin.paste.name().into())).hit(Hit::SkinPasteRow),
+            Row::new(format!("清除{}", part.outer_name())).icon(Icon::Trash, TILE_RED).disabled(!has_outer).hit(Hit::SkinClearOuter),
         ];
         y = self.section(
             p,
             x,
             w,
             y,
-            if snap.accounts.is_empty() { Some("新增帳號") } else { None },
+            None,
             rows,
-            Some("Microsoft 帳號可以進正版伺服器；離線名稱只能玩單人或離線伺服器。登入資料只用 Windows 加密存在這台電腦。"),
+            Some("圖片照每一面的形狀從中間裁切，縮成外觀的像素；本體透明的地方保留原本的顏色。選另一個外觀檔，就只換這個部位。"),
         );
-        self.page_top(p, "帳號");
-        self.page_end(y);
+        let rows = vec![
+            Row::new("顯示外層").icon(Icon::Person, TILE_GRAY).acc(Acc::Switch(Hit::SkinShowOuter, self.skin.show_outer)),
+            Row::new("手臂").icon(Icon::Person, TILE_GREEN).acc(Acc::Menu(if self.skin.slim() { "纖細" } else { "標準" }.into())).hit(Hit::SkinArmsRow),
+            Row::new("復原").icon(Icon::Undo, TILE_BLUE).disabled(!self.skin.can_undo()).hit(Hit::SkinUndo),
+            Row::new("還原成帳號的外觀").icon(Icon::Refresh, TILE_GRAY).disabled(!self.skin.changed()).hit(Hit::SkinReset),
+        ];
+        y = self.section(p, x, w, y, None, rows, None);
+
+        // saving
+        let mut rows = vec![
+            Row::new("存成 PNG…").icon(Icon::Download, TILE_BLUE).acc(Acc::Chevron).hit(Hit::SkinSave),
+            Row::new("載入外觀檔…").icon(Icon::Doc, TILE_ORANGE).acc(Acc::Chevron).hit(Hit::SkinPick),
+        ];
+        let footer = if microsoft && !acc.needs_login {
+            let changed = self.skin.changed();
+            rows.push(
+                Row::new("套用到帳號…")
+                    .icon(Icon::Check, TILE_GREEN)
+                    .sub(if changed { "上傳到 Mojang，換成這個外觀" } else { "這就是帳號現在的外觀" }, pal.secondary)
+                    .disabled(!changed)
+                    .hit(Hit::SkinUpload),
+            );
+            let capes = self.looks.get(&acc.id).map(|l| l.0.clone()).unwrap_or_default();
+            if !capes.is_empty() {
+                let cape = capes.iter().find(|c| c.active).map_or("不顯示".to_string(), |c| c.alias.clone());
+                rows.push(Row::new("披風").icon(Icon::Sparkles, TILE_INDIGO).acc(Acc::Menu(cape)).hit(Hit::CapeRow));
+            }
+            "套用前會再確認一次；外觀上傳到 Mojang 後，遊戲裡大約一分鐘內換好。"
+        } else if microsoft {
+            "重新登入這個帳號後就能套用到帳號。改好的外觀也可以存成 PNG。"
+        } else {
+            "離線名稱穿的是遊戲的預設外觀，不能上傳；改好的外觀可以存成 PNG。"
+        };
+        self.section(p, x, w, y, Some("儲存"), rows, Some(footer))
+    }
+
+    /// Paste a picture file onto the skin editor's part (chosen, or dropped on the account page).
+    pub(super) fn skin_apply_file(&mut self, path: &std::path::Path) {
+        match crate::core::skin_edit::load_picture(path) {
+            Ok(pic) => match self.skin.apply(&pic) {
+                Some(done) => {
+                    self.skin.last_picture = path.file_name().map(|n| n.to_string_lossy().into_owned());
+                    self.skin_flash();
+                    self.notice(Level::Info, "外觀".into(), format!("{done}。還沒上傳：可以存成 PNG，或套用到帳號。"), None);
+                }
+                None => self.notice(Level::Info, "外觀還在讀取".into(), "等人物出現後再貼一次。".into(), None),
+            },
+            Err(e) => self.notice(Level::Warning, "無法使用這張圖片".into(), format!("{e:#}"), None),
+        }
+    }
+
+    /// A tap on the model's card: the part under it is picked; beside the model, it turns back to rest.
+    pub(super) fn skin_tap(&mut self, at: [f32; 2]) {
+        let r = self.skin.rect;
+        let pose = self.skin.pose(None);
+        match crate::skin3d::pick(&pose, [r[2], r[3]], [at[0] - r[0], at[1] - r[1]]) {
+            Some(i) => {
+                self.skin.part = crate::core::skin_edit::Part::from_index(i as usize);
+                self.skin_flash();
+            }
+            None => self.skin.go_home(),
+        }
+    }
+
+    /// The chosen part lights up in the accent colour, holds, then fades on Settings' cell-highlight spring (rK1:
+    /// response 0.3, ratio 1).
+    fn skin_flash(&mut self) {
+        self.anims.insert(Key::SkinFlash, crate::motion::Spring::new(1.0, spring::LIST.0, spring::LIST.1));
+        self.schedule(Key::SkinFlash, 1.0, 0.45, 0.0, spring::LIST, 0.0);
     }
 
     // ---------------------------------------------------------------- Settings
@@ -2012,7 +3094,8 @@ impl Ui {
         };
         // memory row + slider cell
         let rows = vec![
-            Row::new("記憶體").icon(Icon::Memory, TILE_GREEN).acc(Acc::Value(gb(mem))),
+            // its title and value are drawn by the slider (they are its end items: past an end they move with the track)
+            Row::new("").icon(Icon::Memory, TILE_GREEN),
             Row::new("圖形 API").icon(Icon::Display, TILE_BLUE).acc(Acc::Menu(graphics.into())).hit(Hit::GraphicsRow),
             Row::new("開始遊戲後").icon(Icon::Play, TILE_ORANGE).acc(Acc::Menu(after.into())).hit(Hit::AfterLaunchRow),
             Row::new("效能套件").icon(Icon::Sparkles, TILE_INDIGO).acc(Acc::Switch(Hit::PerfSwitch, st.perf_pack)),
@@ -2051,7 +3134,7 @@ impl Ui {
                 let row = Row::new("CS2 刀模組").icon(Icon::Sparkles, TILE_RED);
                 match (k.busy, k.installed, k.latest) {
                     (Some(f), _, _) => row.sub("下載中…", self.pal.secondary).acc(Acc::Get(format!("{}%", (f * 100.0) as u32), Hit::KnivesGet)),
-                    (None, None, _) => row.sub("26.3、26.2、1.8.9 的刀模組模型", self.pal.secondary).acc(Acc::Get("下載".into(), Hit::KnivesGet)),
+                    (None, None, _) => row.sub("26.4、26.3、26.2、1.8.9 的刀模組模型", self.pal.secondary).acc(Acc::Get("下載".into(), Hit::KnivesGet)),
                     (None, Some(v), Some(l)) if l > v => {
                         row.sub(format!("第 {v} 版，有第 {l} 版"), self.pal.secondary).acc(Acc::Get("更新".into(), Hit::KnivesGet))
                     }
@@ -2102,6 +3185,7 @@ impl Ui {
         };
         let rows = vec![
             version_row,
+            Row::new("注意事項").icon(Icon::Sparkles, TILE_ORANGE).acc(Acc::Chevron).hit(Hit::TipsRow),
             Row::new("檢查更新").icon(Icon::Refresh, TILE_BLUE).acc(Acc::Chevron).hit(Hit::UpdateCheck),
             Row::new("字型").icon(Icon::Doc, TILE_GRAY).acc(Acc::Value(fonts)),
             Row::new("記錄檔").icon(Icon::Doc, TILE_RED).acc(Acc::Chevron).hit(Hit::LogRow),
@@ -2144,14 +3228,20 @@ impl Ui {
         // over the first ~6 pt and reaching the end over the last ~6 pt
         let e = 0.643 * over.abs();
         let th = (6.0 - 0.456 * e).max(2.0);
+        // (rL7: past the max the far end moved 6.81 with the thumb's 7.0, the near end 2.43, the length 4.38)
         let (tl, tr) = if over > 0.0 {
-            (left + 0.354 * over, left + tw + e)
+            (left + 0.354 * over, left + tw + 0.354 * over + e)
         } else if over < 0.0 {
-            (left - e, left + tw + 0.354 * over)
+            (left + 0.354 * over - e, left + tw + 0.354 * over)
         } else {
             (left, left + tw)
         };
         p.rect(Layer::Content, [tl, cy - th * 0.5, tr - tl, th], [th * 0.5; 4], pal.slider_track);
+        // the row's title and value stand at the track's ends like UISlider's minimum / maximum value images, and move
+        // with the ends when it is pulled past them (iOS lab rL9: the images follow the ends to 0.01 pt)
+        let ty = row_y + (list::ROW - font::BODY_LINE) * 0.5;
+        p.text(Layer::Content, label("記憶體", x + list::ICON_TEXT_X + (tl - left), ty, font::BODY, Weight::Regular, pal.label, Align::Left));
+        p.text(Layer::Content, label(gb(mem), x + w - list::TRAIL + (tr - (left + tw)), ty, font::BODY, Weight::Regular, pal.secondary, Align::Right));
         let travel = kx - (left + k[0] * 0.5);
         let span = tw - k[0];
         // the fill tapers to 0 over the first 6 pt; over the last 6 pt its tail runs ahead of the knob to the track's end,
@@ -2161,26 +3251,42 @@ impl Ui {
         let fill_end = if travel < 6.0 { left + travel.max(0.0) / 6.0 * (k[0] * 0.5 + 6.0) } else { (kx + tail).min(tr) };
         p.rect(Layer::Content, [tl, cy - th * 0.5, (fill_end - tl).max(0.0), th], [th * 0.5; 4], pal.slider_fill);
         let l = style::slider::LENS;
-        let mut jelly = 1.0;
+        // the lens's jelly (iOS lab rL5): the stretch follows the CHANGE of the knob's speed — K (v − v_slow) through a
+        // 2nd-order filter, v_slow the speed low-passed over 0.116 s — so a steady drag leaves the lens round; the area is
+        // kept (y = 1 / x) and the trailing side stretches (the lens slides back by 0.174 of its width per unit)
+        let mut jelly = 0.0;
         if self.slider_drag || lift.abs() > 0.001 || self.slider_jelly.s.abs() > 1e-4 || self.slider_jelly.v.abs() > 1e-3 {
             let dt = self.last_dt;
             let v = self.slider_jelly_prev.map_or(0.0, |px| (kx - px) / dt);
             self.slider_jelly_prev = Some(kx);
+            self.slider_vslow += (v - self.slider_vslow) * (1.0 - (-dt / spring::SLIDER_JELLY_TAU).exp());
+            let target = spring::SLIDER_JELLY_K * (v - self.slider_vslow);
             let n = (dt / crate::motion::STEP).ceil().max(1.0);
             for _ in 0..n as u32 {
-                self.slider_jelly.step(spring::JELLY_K * v, spring::JELLY.0, spring::JELLY.1, dt / n);
+                self.slider_jelly.step(target, spring::SLIDER_JELLY.0, spring::SLIDER_JELLY.1, dt / n);
             }
-            jelly = 1.0 + self.slider_jelly.s;
+            jelly = self.slider_jelly.s.clamp(-0.3, 0.3);
         } else {
             self.slider_jelly_prev = None;
+            self.slider_vslow = 0.0;
         }
-        let kw = (k[0] + (l[0] - k[0]) * lift) * jelly;
-        let kh = (k[1] + (l[1] - k[1]) * lift) * (2.0 - jelly);
-        // knob shadow (read: opacity 0.14, radius 5, offset (0, 1))
-        p.rect(Layer::Content, [kx - kw * 0.5, cy - kh * 0.5 + 1.0, kw, kh], [kh * 0.5; 4], [0.0, 0.0, 0.0, 0.14 * (1.0 - lift).clamp(0.0, 1.0)]);
-        p.rect(Layer::Content, [kx - kw * 0.5, cy - kh * 0.5, kw, kh], [kh * 0.5; 4], [1.0, 1.0, 1.0, (1.0 - lift).clamp(0.0, 1.0)]);
+        let bw = k[0] + (l[0] - k[0]) * lift;
+        let kw = bw * (1.0 + jelly);
+        let kh = (k[1] + (l[1] - k[1]) * lift) / (1.0 + jelly);
+        let lx = kx - spring::SLIDER_JELLY_SHIFT * bw * jelly;
+        let rest = (1.0 - lift).clamp(0.0, 1.0);
+        // the resting knob's shadow, soft (CALayer opacity 0.14, radius 5, offset (0, 1))
+        let sh = style::slider::SHADOW;
+        p.shadow(Layer::Content, [lx - kw * 0.5, cy - kh * 0.5 + sh[2], kw, kh], kh * 0.5, sh[1], [0.0, 0.0, 0.0, sh[0] * rest]);
+        p.rect(Layer::Content, [lx - kw * 0.5, cy - kh * 0.5, kw, kh], [kh * 0.5; 4], [1.0, 1.0, 1.0, rest]);
         if lift > 0.01 {
-            p.scene.glass.push(Material::control_lens_gpu(lift.min(1.0), &Shape::capsule(kw, kh), [kx * p.scale, cy * p.scale]));
+            // the slider's own lens (the Brightness slider's, read from iOS's glass uniforms): clear centre, blurred rim,
+            // the track under it lensed, and the lens's innerShadowView inside it (rL5: opacity 0.12, offset (0, 7),
+            // radius 3, each × the lift) over the glass
+            p.scene.glass.push(Material::slider_lens_gpu(lift.min(1.0), &Shape::capsule(kw, kh), [lx * p.scale, cy * p.scale], style::slider::LENS_WARP));
+            let ls = style::slider::LIFT_SHADOW;
+            let lf = lift.clamp(0.0, 1.2);
+            p.inner_shadow(Layer::Overlay, [lx - kw * 0.5, cy - kh * 0.5, kw, kh], kh * 0.5, ls[2] * lf, (ls[1] * lf).max(0.3), [0.0, 0.0, 0.0, ls[0] * lf]);
         }
         self.slider_knob_pt = [kx, cy];
         ctrl_log(&format!(
@@ -2211,28 +3317,69 @@ impl Ui {
     /// list view's own shrink-and-fade on close is hidden behind that portal, so it is not drawn.
     fn draw_menu(&mut self, p: &mut Painter) {
         let pal = self.pal;
+        self.menu_box = None;
+        // the trigger moves with its page (a fast scroll while the menu closes back into it): the morph goes with it.
+        // Its size too: a pick that changed what it shows resized it (a row's value button, the version capsule's
+        // title), and UIKit's dismissal ends in the button as it is now, its new title already in it. Its own box: a
+        // list row's value button (self.triggers), else its hit rectangle (open_menu starts from the same one).
+        if let Some(m) = &mut self.menu {
+            let now = m.trigger_hit.and_then(|th| {
+                self.triggers
+                    .iter()
+                    .rev()
+                    .find(|(x, _, _)| *x == th)
+                    .map(|(_, r, _)| *r)
+                    .or_else(|| p.hits.iter().rev().find(|(x, _)| *x == th).map(|(_, r)| *r))
+            });
+            if let (Some(r), Some(seen)) = (now, m.trigger_seen) {
+                for i in 0..4 {
+                    m.anchor[i] += r[i] - seen[i];
+                }
+            }
+            if now.is_some() {
+                m.trigger_seen = now;
+            }
+        }
         let Some(m) = &self.menu else { return };
         let (kind, anchor, items, selected, up, closing) = (m.kind, m.anchor, m.items.clone(), m.selected, m.up, m.closing);
-        let (glass_trigger, trigger, scrolled_at) = (m.glass_trigger, m.trigger.clone(), m.scrolled_at);
+        let (glass_trigger, scrolled_at) = (m.glass_trigger, m.scrolled_at);
+        // the trigger's content as its row draws it THIS frame (a pick has already changed it: iOS shows the new value
+        // shrinking back into the button), else as it was when the menu opened (the glass capsules keep theirs, updated
+        // by menu_pick)
+        let trigger =
+            m.trigger_hit.and_then(|th| self.triggers.iter().rev().find(|(x, _, _)| *x == th).map(|(_, _, tc)| tc.clone())).or_else(|| m.trigger.clone());
         let t_open = self.time - m.opened_at;
         let t_close = self.time - m.closed_at;
         let [w, h] = self.size;
         // every spring of the morph was scheduled when it opened / began closing (open_menu, close_menu): read them
         let pm = self.val(Key::MenuMorph, if closing { 0.0 } else { 1.0 });
         let row = MENU_ROW;
-        let widest = items.iter().map(|s| p.measure(s.trim_start_matches("✓ ").trim_start_matches("! "), font::BODY, Weight::Regular)).fold(0.0, f32::max);
+        let strip = |s: &str| s.trim_start_matches("✓ ").trim_start_matches("! ").trim_start_matches("~ ").to_owned();
+        let widest = items.iter().map(|s| p.measure(&strip(s), font::BODY, Weight::Regular)).fold(0.0, f32::max);
         let force_w = self.menu.as_ref().and_then(|m| m.force_w);
-        let mw = force_w.unwrap_or((widest + 59.0 + 24.0).max(220.0));
-        // a "—" item is a group separator (9 pt), the others are rows; "✓ " / "! " mark checked / destructive items
+        // UIKit's menus (rK1 btnmenu / ctxmenu): at least 250 wide; text 28 pt in, or 59 behind a leading check / image
+        // column when any row has one (the Edit menu's icon column), 28 pt clear at the end
+        let check_col = selected.is_some() || items.iter().any(|s| s.starts_with("✓ "));
+        let text_x = if force_w.is_some() {
+            59.0
+        } else if check_col {
+            40.667
+        } else {
+            28.0
+        };
+        let mw = force_w.unwrap_or((widest + text_x + 28.0).max(250.0));
+        // a "—" item is a group separator (9 pt), the others are rows; "✓ " / "! " / "~ " mark checked / destructive /
+        // unavailable (dimmed, not pickable) items
+        let height_of = |it: &String| if it == "—" { 9.0 } else { row };
         let tops: Vec<f32> = items
             .iter()
             .scan(0.0f32, |acc, it| {
                 let t = *acc;
-                *acc += if it == "—" { 9.0 } else { row };
+                *acc += height_of(it);
                 Some(t)
             })
             .collect();
-        let content_h: f32 = items.iter().map(|it| if it == "—" { 9.0 } else { row }).sum();
+        let content_h: f32 = items.iter().map(height_of).sum();
         let full = MENU_PAD + content_h + MENU_PAD;
         // a menu taller than the room it has scrolls (UIMenu does the same); the version picker's shows five rows
         let room = if up { anchor[1] - 15.0 - 12.0 } else { h - (anchor[1] + anchor[3] + 15.0) - 12.0 };
@@ -2300,13 +3447,42 @@ impl Ui {
         // the centre's own spring swings past the end (read: up to 32 pt); keep the shape inside the window
         m_c[1] = m_c[1].clamp(6.0 + m_half[1], (h - 6.0 - m_half[1]).max(6.0 + m_half[1]));
         let m_radius = (mh_u * 0.5).min(r_cap) * s_m;
+        // held inside the open menu, the whole list view stretches toward the finger and is dragged along (rA8: no lift;
+        // 170 pt past the menu it is 1.023 × as tall and 2.9 pt along — drift = height × k); let go it springs back on
+        // (0.6, 0.5) from wherever it is (FlexPress::stretch, the menu spec)
+        let (fkx, fky, fdx, fdy) =
+            self.flex.iter().rev().find(|f| f.menu).map_or((0.0, 0.0, 0.0, 0.0), |f| (f.stretch[0].x, f.stretch[1].x, f.stretch[2].x, f.stretch[3].x));
+        let (fsx, fsy) = (1.0 + fkx - fky, 1.0 - fkx + fky);
+        let m_half = [m_half[0] * fsx, m_half[1] * fsy];
+        m_c = [m_c[0] + fdx, m_c[1] + fdy];
+        let m_radius = m_radius * fsx.min(fsy);
+        // the rows and the trigger's content scale with it
+        let s_m = s_m * (fsx + fsy) * 0.5;
         // smooth-union radius (CASDFLayer.gaussianRadius): toward 20 at once, sent back to 0 148 ms into an open /
         // 44 ms into a close (critically damped both ways)
         let smooth = self.val(Key::MenuSmooth, 0.0);
 
         // one glass element: the menu shape with the trigger shape unioned in
         // from the trigger's own glass to the menu's (the Edit capsule in the iOS read; the version picker is search-bar glass)
-        let from = if self.menu.as_ref().is_some_and(|m| m.force_w.is_some()) { Material::EDIT_CAPSULE } else { Material::SEARCH_BAR.themed(p.light) };
+        let bar_trigger = self.menu.as_ref().and_then(|m| m.trigger_hit).is_some_and(|t| {
+            matches!(t, Hit::AccountChip | Hit::Stop | Hit::ModMore | Hit::ModSelect | Hit::WorldRefresh | Hit::ModSortRow | Hit::ModChip(_) | Hit::ModBar(_))
+        });
+        let from = if self.menu.as_ref().is_some_and(|m| m.force_w.is_some()) {
+            Material::EDIT_CAPSULE
+        } else {
+            let (kind, base) = if bar_trigger {
+                (crate::glass::Adaptive::Bar, Material::bar(bh0, p.light))
+            } else {
+                (crate::glass::Adaptive::Button, Material::regular(bh0, p.light))
+            };
+            match self.menu.as_ref().and_then(|m| m.trigger_hit) {
+                Some(t) => {
+                    let face = self.glass_face(super::LookKey::Hit(t), kind, anchor, bh0, p.scale);
+                    base.with_face(&face, bh0)
+                }
+                None => base,
+            }
+        };
         let mat = if glass_trigger { Material::lerp(&from, &Material::EDIT_MENU, pm.clamp(0.0, 1.0)) } else { Material::EDIT_MENU };
         let appear = if glass_trigger { 1.0 } else { pm.clamp(0.0, 1.0) };
         let mut g = mat.to_gpu(&Shape::new(m_half[0] * 2.0, m_half[1] * 2.0, m_radius), [m_c[0] * p.scale, m_c[1] * p.scale], appear);
@@ -2316,7 +3492,7 @@ impl Ui {
         // the quad must cover the trigger shape too
         let reach = (off[0].abs() + b_half[0] - m_half[0]).max(off[1].abs() + b_half[1] - m_half[1]).max(0.0);
         g.shape[3] = g.shape[3].max(reach + 4.0);
-        p.scene.glass.push(g);
+        p.sc().glass.push(g);
 
         if !closing {
             p.hit(Hit::MenuScrim, [0.0, 0.0, w, h]);
@@ -2324,6 +3500,32 @@ impl Ui {
         }
         let m_box = [m_c[0] - m_half[0], m_c[1] - m_half[1], m_half[0] * 2.0, m_half[1] * 2.0];
         let b_box = [b_c[0] - b_half[0], b_c[1] - b_half[1], b_half[0] * 2.0, b_half[1] * 2.0];
+        self.menu_box = (!closing).then_some([mx, my, mw, mh]);
+        // a press inside the menu lights it under the finger (the menu variant), carried with the menu's shape; the
+        // lights are the glass's own layers, so a glass that melts away (a plain trigger's menu closing) takes them along
+        for f in self.flex.iter().filter(|f| f.menu) {
+            let rel = f.glow_rel();
+            let (kx, ky) = (m_half[0] * 2.0 / mw.max(1.0), m_half[1] * 2.0 / mh.max(1.0));
+            let at = [m_c[0] + rel[0] * kx, m_c[1] + rel[1] * ky];
+            let mut g = f.glow_gpu(self.time, (m_c, m_half, m_radius), at, ky, p.scale, p.light);
+            g[2][2] *= appear;
+            g[3][3] *= appear;
+            p.sc().flex_glows.push(g);
+        }
+        // the press's lights are the trigger's own sublayers: they ride on its shape as it shrinks into the menu,
+        // scaled with it (from its lifted size when it opened) and clipped to it
+        if let Some(th) = self.menu.as_ref().and_then(|m| m.trigger_hit) {
+            let k0 = self.menu.as_ref().map_or(1.0, |m| m.press_scale).max(0.01);
+            let (kx, ky) = (bwp / bw0.max(1.0) * b_scale / k0, b_scale / k0);
+            for f in self.flex.iter().filter(|f| f.hit == th) {
+                let rel = f.glow_rel();
+                let at = [b_c[0] + rel[0] * kx, b_c[1] + rel[1] * ky];
+                let mut g = f.glow_gpu(self.time, (b_c, b_half, b_half[0].min(b_half[1])), at, ky, p.scale, p.light);
+                g[2][2] *= appear;
+                g[3][3] *= appear;
+                p.sc().flex_glows.push(g);
+            }
+        }
         // test only: one line per frame of the shapes, in the iOS Edit menu's coordinates (trigger centre at 70, 30)
         if let Some(path) = crate::dev::var("S1MP1E_MENULOG") {
             use std::io::Write;
@@ -2361,7 +3563,12 @@ impl Ui {
             let tcol = style::mix(tc.color, [1.0, 1.0, 1.0, tc.color[3]], 0.2 * trig_hl);
             let kb = (bwp / bw0) * b_scale;
             let km = (mw / bw0) * s_m;
-            for (k, top_centre, bounds) in [(kb, [b_c[0], b_box[1]], b_box), (km, [m_c[0], m_box[1]], m_box)] {
+            // a glass trigger's label is a portal of its glass (iOS: SBHEditButton's background view), stretched over the
+            // menu shape too; a plain trigger (a row's value) has no glass to carry it: its menu melts away as it closes
+            // and a copy stretched over it would float over the page, sharp and cut by the shape (「縮回去的時候 在菜單上
+            // 的字體會留在上面」) — it comes back in the trigger shape only
+            let shapes = [(kb, [b_c[0], b_box[1]], b_box), (km, [m_c[0], m_box[1]], m_box)];
+            for &(k, top_centre, bounds) in &shapes[..if glass_trigger { 2 } else { 1 }] {
                 if k * tc.size < 1.5 {
                     continue;
                 }
@@ -2398,15 +3605,18 @@ impl Ui {
             let i1 = (i0 + 1).min(tops.len().saturating_sub(1));
             let ty = tops.get(i0).copied().unwrap_or(0.0) + (tops.get(i1).copied().unwrap_or(0.0) - tops.get(i0).copied().unwrap_or(0.0)) * hy.fract();
             let ry = top + (10.0 + ty - scroll) * s_m;
-            let rr = [left + 6.0 * s_m, ry.max(clip[1]), (mw - 12.0) * s_m, (row * s_m).min(clip[1] + clip[3] - ry.max(clip[1])).max(0.0)];
-            p.rect(layer, rr, [10.0 * s_m; 4], style::with_alpha(pal.fill, hon));
+            // the menu's highlight capsule (rA2: _UIVisualEffectContentView 230 × 35.67 in a 250 pt menu, inset 10, radius
+            // 17.83, a vibrant matrix c' ≈ 1.09c − 0.11·luma + 0.12 over the menu glass): about +0.12 on the glass under it
+            let rr = [left + 10.0 * s_m, ry.max(clip[1]), (mw - 20.0) * s_m, (row * s_m).min(clip[1] + clip[3] - ry.max(clip[1])).max(0.0)];
+            let lift = if pal.light { 0.6 } else { 0.16 };
+            p.rect(layer, rr, [row * 0.5 * s_m; 4], [1.0, 1.0, 1.0, lift * hon]);
         }
         for (i, it) in items.iter().enumerate() {
             let ry = top + (10.0 + tops[i] - scroll) * s_m;
             if it == "—" {
                 let sy = ry + 4.5 * s_m;
                 if sy > clip[1] && sy < clip[1] + clip[3] {
-                    p.rect(layer, [left + 16.0 * s_m, sy, (mw - 32.0) * s_m, 0.5 * s_m], [0.0; 4], pal.separator);
+                    p.rect(layer, [left + 24.0 * s_m, sy, (mw - 48.0) * s_m, 0.5 * s_m], [0.0; 4], pal.separator);
                 }
                 continue;
             }
@@ -2416,10 +3626,13 @@ impl Ui {
             }
             // a row partly scrolled out shows as strongly as the part of it still in, so rows slip away softly
             let part = (((ry + rh).min(clip[1] + clip[3]) - ry.max(clip[1])) / rh).clamp(0.0, 1.0);
+            let off = it.starts_with("~ ");
             let (checked, red, text) = if let Some(t) = it.strip_prefix("✓ ") {
                 (true, false, t)
             } else if let Some(t) = it.strip_prefix("! ") {
                 (false, true, t)
+            } else if let Some(t) = it.strip_prefix("~ ") {
+                (false, false, t)
             } else {
                 (false, false, it.as_str())
             };
@@ -2427,22 +3640,32 @@ impl Ui {
             let clear = 1.0 - (row - 16.0) * 0.5 / row;
             let check_a = ((part - clear) / (1.0 - clear)).clamp(0.0, 1.0);
             if (selected == Some(i) || checked) && check_a > 0.0 {
-                p.icon(layer, Icon::Check, [left + 29.5 * s_m, ry + rh * 0.5], 16.0 * s_m, style::with_alpha(pal.label, check_a));
+                // the menu's checkmark image is 11.67 × 10 (rA2), 0.7 of the table's 16.67 × 15.33 (drawn at 18)
+                p.icon(layer, Icon::Check, [left + 25.5 * s_m, ry + rh * 0.5], 12.6 * s_m, style::with_alpha(pal.label, check_a * 0.96));
             }
             let mut t = label(
                 text,
-                left + 59.0 * s_m,
+                left + text_x * s_m,
                 ry + (row - font::BODY_LINE) * 0.5 * s_m,
                 font::BODY * s_m,
                 Weight::Regular,
-                style::with_alpha(if red { pal.red } else { pal.label }, part),
+                style::with_alpha(
+                    if red {
+                        pal.red
+                    } else if off {
+                        pal.tertiary
+                    } else {
+                        pal.label
+                    },
+                    part,
+                ),
                 Align::Left,
             );
             t.line_height = 17.0 * s_m;
             t.clip = Some(clip);
             p.text(layer, t);
             let visible = [left + 6.0, ry.max(clip[1]), mw - 12.0, (ry + rh).min(clip[1] + clip[3]) - ry.max(clip[1])];
-            if !closing && pm > 0.6 && visible[3] > 4.0 {
+            if !closing && pm > 0.6 && visible[3] > 4.0 && !off {
                 p.hit(Hit::MenuItem(i as u16), visible);
             }
         }
@@ -2471,14 +3694,23 @@ impl Ui {
         // UIKit sheet presentation (rS1, Clock Add Alarm): slides up from below the screen on a critically damped
         // spring of response 0.335 (per-frame fit, 0.96 pt rms over 793 pt); the dimming view behind it is black at
         // 0.2, faded on a critically damped spring of response 0.2667 (CASpringAnimation stiffness 555.03, damping 47.12)
-        let ps = self.anim(Key::SheetIn, if closing { 0.0 } else { 1.0 }, spring::SHEET);
-        let dim = self.anim(Key::SheetDim, if closing { 0.0 } else { 1.0 }, spring::SHEET_DIM).clamp(0.0, 1.0);
+        // questions, confirmations and one-line inputs are iOS alerts (ui/alert.rs), the rest are sheets
+        let is_alert = Ui::is_alert(&kind);
+        let ps = if is_alert { 1.0 } else { self.anim(Key::SheetIn, if closing { 0.0 } else { 1.0 }, spring::SHEET) };
         let a = 1.0f32;
-        p.rect(Layer::Overlay, [0.0, 0.0, w, h], [0.0; 4], [0.0, 0.0, 0.0, 0.2 * dim]);
-        if !closing {
-            p.hit(Hit::SheetScrim, [0.0, 0.0, w, h]);
+        if !is_alert {
+            let dim = self.anim(Key::SheetDim, if closing { 0.0 } else { 1.0 }, spring::SHEET_DIM).clamp(0.0, 1.0);
+            p.rect(Layer::Content, [0.0, 0.0, w, h], [0.0; 4], [0.0, 0.0, 0.0, 0.2 * dim]);
+            if !closing {
+                p.hit(Hit::SheetScrim, [0.0, 0.0, w, h]);
+            }
+        }
+        if matches!(kind, SheetKind::Tips) {
+            self.draw_tips(p, ps, closing);
+            return;
         }
         let (title, body, buttons, field): (String, String, Vec<SheetButton>, Option<&str>) = match &kind {
+            SheetKind::Tips => (String::new(), String::new(), Vec::new(), None),
             SheetKind::Login { code: None, error: None } => {
                 ("登入 Microsoft".into(), "正在向 Microsoft 取得登入代碼…".into(), vec![("取消".into(), pal.label, false)], None)
             }
@@ -2496,6 +3728,12 @@ impl Ui {
                 "3 到 16 個英文字母、數字或底線。離線名稱不能進正版伺服器。".into(),
                 vec![("取消".into(), pal.label, false), ("加入".into(), pal.tint, true)],
                 Some("名稱"),
+            ),
+            SheetKind::JoinAddress => (
+                "加入朋友".into(),
+                "貼上朋友傳給你的網址（例如 xxx.jp.e4mc.link），或區域網路的 IP:連接埠。".into(),
+                vec![("取消".into(), pal.label, false), ("加入".into(), pal.tint, true)],
+                Some("網址"),
             ),
             SheetKind::ProfileName => (
                 "儲存為方案".into(),
@@ -2542,6 +3780,16 @@ impl Ui {
                 (a.title.clone(), a.body.clone(), b, None)
             }
         };
+        if is_alert {
+            let (message, code) = match body.split_once("\n\n") {
+                Some((b, c)) if matches!(kind, SheetKind::Login { code: Some(_), .. }) => (b.to_owned(), Some(c.to_owned())),
+                _ => (body.clone(), None),
+            };
+            let actions = buttons.iter().enumerate().map(|(i, (t, c, _))| (t.clone(), *c == pal.red, i == 0)).collect();
+            let content = super::alert::AlertContent { title, message, code, actions, field: field.map(str::to_owned) };
+            self.draw_alert(p, &content, closing);
+            return;
+        }
         let sw = 380.0f32.min(w - 48.0);
         let body_lines = body.chars().count() as f32 / 26.0 + body.matches('\n').count() as f32;
         let code_h = if matches!(kind, SheetKind::Login { code: Some(_), .. }) { 36.0 } else { 0.0 };
@@ -2557,7 +3805,8 @@ impl Ui {
         let start_y = h + sh * 0.5 + 12.0;
         let (cx, cy) = (w * 0.5, start_y + (rest_y - start_y) * ps);
         let r = [cx - sw * 0.5, cy - sh * 0.5, sw, sh];
-        p.scene.glass.push(Material::EDIT_MENU.to_gpu(&Shape::new(sw, sh, 32.0), [cx * p.scale, cy * p.scale], 1.0));
+        // an iOS 26 sheet: opaque systemBackground, corners 38 (rK1 nav sheet, rS1)
+        p.rect(Layer::Overlay, r, [38.0; 4], if pal.light { [1.0, 1.0, 1.0, 1.0] } else { [0.0, 0.0, 0.0, 1.0] });
         if !closing {
             p.hit(Hit::SheetCard, r);
         }
@@ -2589,11 +3838,12 @@ impl Ui {
                 let mut tt = label(&shown.0, fr[0] + 12.0, fr[1] + 9.5, font::BODY, Weight::Regular, fade(shown.1), Align::Left);
                 tt.clip = Some([fr[0] + 8.0, fr[1], fr[2] - 16.0, fr[3]]);
                 p.text(Layer::Overlay, tt);
-                // caret (blinks at 1 Hz like UITextField)
-                if (self.time * 2.0).fract() < 0.5 || self.down.is_some() {
+                // caret (UITextCursorView's blink)
+                let ca = if self.down.is_some() { 1.0 } else { style::caret_alpha(self.time - self.caret_moved) };
+                if ca > 0.0 {
                     let before = &f.text[..f.caret.min(f.text.len())];
                     let cxp = fr[0] + 12.0 + p.measure(before, font::BODY, Weight::Regular);
-                    p.rect(Layer::Overlay, [cxp.min(fr[0] + fr[2] - 10.0), fr[1] + 8.0, 2.0, 20.0], [1.0; 4], fade(pal.tint));
+                    p.rect(Layer::Overlay, [cxp.min(fr[0] + fr[2] - 10.0), fr[1] + 8.0, 2.0, 20.0], [1.0; 4], fade(style::with_alpha(pal.tint, ca)));
                 }
                 if let Some(e) = &f.error {
                     p.text(Layer::Overlay, label(e, fr[0] + 4.0, fr[1] + 40.0, font::FOOTNOTE, Weight::Regular, fade(pal.red), Align::Left));
@@ -2637,6 +3887,133 @@ impl Ui {
             }
         }
         let _ = y;
+    }
+
+    // ---------------------------------------------------------------- 注意事項
+
+    /// 注意事項 (TIPS_VERSION 1): icon, its tile, a title and what to do. `key` names the in-game menu key.
+    fn tips(key: &str) -> Vec<(Icon, [f32; 4], &'static str, String)> {
+        vec![
+            (
+                Icon::Key,
+                TILE_BLUE,
+                "用美式英文鍵盤玩",
+                "中文輸入法會把按鍵當成打字（注音按 Shift 蹲下時還會切回中文）。到 Windows「設定 → 時間與語言 → 語言」加入「英文（美國）」，玩之前按 Win + 空白鍵切到 ENG。"
+                    .into(),
+            ),
+            (
+                Icon::Sparkles,
+                TILE_ORANGE,
+                "光影",
+                format!(
+                    "遊戲裡按{key} 打開 S1mp1e 選單，在「視覺」打開「寫實光影」（Vulkan、OpenGL 都能用）。想用別人做的光影包：在「模組」頁安裝 Iris，並把「設定 → 圖形 API」改成 OpenGL。"
+                ),
+            ),
+            (
+                Icon::Gear,
+                TILE_GREEN,
+                "啟動器的優化開關",
+                "都在「設定 → 遊戲」：「效能套件」是 S1mp1e 量測過的優化模組和 Java 參數，建議開著；筆電請打開「高效能顯示卡」；「圖形 API」選 Vulkan 通常最順。".into(),
+            ),
+            (
+                Icon::People,
+                TILE_INDIGO,
+                "和朋友連機",
+                "在「連機」分頁把世界開放給朋友，把遊戲顯示的網址傳給他們；朋友在「連機」分頁貼上網址就能加入（只限正版帳號）。".into(),
+            ),
+        ]
+    }
+
+    /// The 注意事項 sheet, iOS "welcome" layout: a bold title, one row per tip (a tile, a semibold title, the text), a
+    /// footnote saying where to find them again, one 知道了 capsule. Same spring and glass as the other sheets, plus a
+    /// veil inside the card (dark mode black, light mode white) so four paragraphs stay readable over a bright
+    /// background and cover the page's own top-layer text (the start page's play capsule), which the glass cannot.
+    /// The card stays above the start page's play capsule and the tab bar (bottom 156 pt) when the window is tall enough.
+    fn draw_tips(&mut self, p: &mut Painter, ps: f32, closing: bool) {
+        // OnBoardingKit's welcome sheet (OBWelcomeController, read in rA1): title Emphasized Title 2 (19 pt bold,
+        // labelColor) with its detail under it (Body 14, secondaryLabel), then the bulleted items — each a symbol in a
+        // 40 × 37.67 box 4 pt in, its title (Emphasized Body 14 bold) and description (Body 14, secondaryLabel, 18 pt
+        // lines) 58 pt in, the description 19.33 under the title, items one after another — and the bold tray button:
+        // a 52 pt capsule (radius 26) across the column, its title 14 bold, white on the tint
+        let pal = self.pal;
+        let [w, h] = self.size;
+        let key = crate::core::modules_cfg::label(self.snap.menu_key.unwrap_or(crate::core::modules_cfg::DEFAULT_KEY));
+        let tips = Self::tips(&key);
+        let sw = 560.0f32.min(w - 48.0);
+        const PAD: f32 = 26.0;
+        const TEXT_X: f32 = 58.0;
+        const LINE: f32 = 18.0;
+        const DESC_Y: f32 = 19.333;
+        let col = sw - PAD * 2.0;
+        let tw = col - TEXT_X;
+        let detail = "之後可以在「設定 → 關於 → 注意事項」再看一次。";
+        let detail_lines = (p.measure(detail, font::BODY, Weight::Regular) / col).ceil().max(1.0);
+        // CJK wraps at any character: a line count from the measured width is close enough
+        let rows: Vec<f32> = tips
+            .iter()
+            .map(|(_, _, _, b)| {
+                let lines = (p.measure(b, font::BODY, Weight::Regular) * 1.03 / tw).ceil().max(1.0);
+                DESC_Y + lines * LINE
+            })
+            .collect();
+        let head = 23.0 + 23.0 * detail_lines;
+        let tray = 24.0 + 52.0 + 38.0;
+        let sh = (PAD + head + 24.0 + rows.iter().sum::<f32>() + tray).min(h - 40.0);
+        // the start page's play capsule and the tab bar are drawn after the sheets: stay above them (bottom 156 pt),
+        // centred when the window is tall enough, never above the window's top
+        let rest_y = (h * 0.5).min(h - 156.0 - sh * 0.5).max(16.0 + sh * 0.5);
+        let start_y = h + sh * 0.5 + 12.0;
+        let (cx, cy) = (w * 0.5, start_y + (rest_y - start_y) * ps);
+        let r = [cx - sw * 0.5, cy - sh * 0.5, sw, sh];
+        // an iOS 26 sheet: opaque systemBackground, corners 38 (rK1 nav sheet, rS1)
+        p.rect(Layer::Overlay, r, [38.0; 4], if pal.light { [1.0, 1.0, 1.0, 1.0] } else { [0.0, 0.0, 0.0, 1.0] });
+        if !closing {
+            p.hit(Hit::SheetCard, r);
+        }
+        let x0 = r[0] + PAD;
+        let mut y = r[1] + PAD;
+        let mut t = label("注意事項", x0, y, 19.0, Weight::Bold, pal.label, Align::Left);
+        t.line_height = 23.0;
+        p.text(Layer::Overlay, t);
+        y += 23.0;
+        let mut d = label(detail, x0, y, font::BODY, Weight::Regular, pal.secondary, Align::Left);
+        d.line_height = 23.0;
+        d.max_width = col;
+        d.lines = 3;
+        p.text(Layer::Overlay, d);
+        y += 23.0 * detail_lines + 24.0;
+        for ((icon, tile, title, body), rh) in tips.iter().zip(rows.iter()) {
+            // the bullet's symbol in its colour, centred in its 40 × 37.67 box
+            p.icon(Layer::Overlay, *icon, [x0 + 4.0 + 20.0, y + 1.333 + 37.667 * 0.5], 22.0, *tile);
+            let mut tt = label(*title, x0 + TEXT_X, y, font::BODY, Weight::Bold, pal.label, Align::Left);
+            tt.line_height = 17.0;
+            p.text(Layer::Overlay, tt);
+            let mut t = label(body, x0 + TEXT_X, y + DESC_Y, font::BODY, Weight::Regular, pal.secondary, Align::Left);
+            t.max_width = tw;
+            t.lines = 8;
+            t.line_height = LINE;
+            p.text(Layer::Overlay, t);
+            y += rh;
+        }
+        // the bold tray button
+        let br = [x0, r[1] + sh - 38.0 - 52.0, col, 52.0];
+        let hot = self.hover == Some(Hit::SheetButton(0));
+        let pressed = self.down == Some(Hit::SheetButton(0)) && inside(br, self.pointer);
+        // its press light is not read yet: a little white over the tint
+        let lift = if pressed {
+            0.1
+        } else if hot {
+            0.06
+        } else {
+            0.0
+        };
+        p.rect(Layer::Overlay, br, [26.0; 4], style::mix(pal.tint, [1.0, 1.0, 1.0, 1.0], lift));
+        let mut bt = label("知道了", br[0] + br[2] * 0.5, br[1] + (52.0 - 17.0) * 0.5, font::BODY, Weight::Bold, [1.0, 1.0, 1.0, 1.0], Align::Center);
+        bt.line_height = 17.0;
+        p.text(Layer::Overlay, bt);
+        if !closing {
+            p.hit(Hit::SheetButton(0), br);
+        }
     }
 
     // ---------------------------------------------------------------- notices
@@ -2694,6 +4071,11 @@ impl Ui {
         let snap = self.snap.clone();
         match h {
             Hit::WinClose | Hit::WinMinimize | Hit::WinZoom => self.window_button(h),
+            // 最近更新 is only dragged and wheeled
+            // a widget stack with one entry takes no drag: a click opens it (a drag's tap opens it in pointer_up)
+            Hit::NewsStack => self.open_news(),
+            Hit::NewsClose => self.close_news(),
+            Hit::NewsView => {}
             Hit::Play => {
                 if snap.accounts.is_empty() {
                     self.select_page(2);
@@ -2709,7 +4091,26 @@ impl Ui {
                     self.send(Command::Cancel);
                 }
             }
-            Hit::AccountChip => self.select_page(2),
+            // the account chip on 開始遊戲: the account that plays, opened
+            Hit::AccountChip => {
+                self.account_open = snap.accounts.iter().find(|a| a.active).map(|a| a.id.clone());
+                self.select_page(2);
+            }
+            Hit::BackdropCapsule => {
+                let anchor = self.anchor_of(Hit::BackdropCapsule);
+                // the capsule's content as backdrop_capsule draws it (the version picker's layout)
+                let pal = self.pal;
+                let tc = TriggerContent {
+                    text: self.backdrop.label(self.bg_hour()),
+                    text_at: [16.0, (anchor[3] - font::BODY_LINE) * 0.5],
+                    size: font::BODY,
+                    weight: Weight::Semibold,
+                    color: pal.label,
+                    icon: Some((Icon::UpDown, [anchor[2] - 20.0, anchor[3] * 0.5], 15.0, pal.secondary)),
+                };
+                let items = self.backdrop_menu();
+                self.open_menu(MenuKind::Backdrop, anchor, items, None, true, true, Some(tc), Some(Hit::BackdropCapsule));
+            }
             Hit::VersionCapsule => {
                 let items: Vec<String> = snap.versions.iter().map(|v| if v.installed { v.label() } else { format!("{}（未安裝）", v.label()) }).collect();
                 let sel = snap.versions.iter().position(|v| v.id == snap.settings.version);
@@ -2918,12 +4319,86 @@ impl Ui {
                     self.open_menu(MenuKind::MoveFrom, a, items, None, false, false, tc, Some(h));
                 }
             }
-            Hit::SkinPick => {
-                if let Some(a) = snap.accounts.iter().find(|a| a.active) {
-                    if let Some(file) = crate::platform::pick_files("選擇外觀", "PNG 圖片", "*.png").into_iter().next() {
-                        self.send(Command::SetSkin { id: a.id.clone(), file });
+            // the skin editor (ui/skin.rs)
+            Hit::SkinView | Hit::SkinHome => self.skin.go_home(),
+            Hit::SkinPart(i) => {
+                self.skin.part = crate::core::skin_edit::Part::from_index(i as usize);
+                self.skin_flash();
+            }
+            Hit::SkinPicture => {
+                let pattern = crate::core::skin_edit::PICTURE_PATTERNS;
+                if let Some(file) = crate::platform::pick_files("選擇要貼上的圖片", "圖片", pattern).into_iter().next() {
+                    self.skin_apply_file(&file);
+                }
+            }
+            Hit::SkinOuterSwitch => self.skin.outer = !self.skin.outer,
+            Hit::SkinShowOuter => self.skin.show_outer = !self.skin.show_outer,
+            Hit::SkinPasteRow => {
+                use crate::core::skin_edit::Paste;
+                let sel = Paste::ALL.iter().position(|x| *x == self.skin.paste);
+                let (a, tc) = self.trigger_of(h);
+                self.open_menu(MenuKind::SkinPaste, a, Paste::ALL.iter().map(|x| x.name().to_string()).collect(), sel, false, false, tc, Some(h));
+            }
+            Hit::SkinArmsRow => {
+                let (a, tc) = self.trigger_of(h);
+                let items = vec!["標準（4 像素寬）".to_string(), "纖細（3 像素寬）".to_string()];
+                self.open_menu(MenuKind::SkinArms, a, items, Some(self.skin.slim() as usize), false, false, tc, Some(h));
+            }
+            Hit::SkinClearOuter => {
+                if self.skin.clear_outer() {
+                    self.skin_flash();
+                }
+            }
+            Hit::SkinUndo => {
+                if self.skin.undo() {
+                    self.skin_flash();
+                }
+            }
+            Hit::SkinReset => self.skin.reset(),
+            Hit::SkinSave => {
+                if let Some(png) = self.skin.png() {
+                    let who = snap.accounts.iter().find(|a| a.active).map_or("skin".to_string(), |a| a.name.clone());
+                    let name: String = who.chars().filter(|c| c.is_ascii_alphanumeric() || *c == '_').collect();
+                    if let Some(path) = crate::platform::save_file("存成 PNG", "PNG 圖片", "*.png", &format!("{name}-skin.png"), "png") {
+                        match std::fs::write(&path, &png) {
+                            Ok(()) => self.notice(Level::Info, "外觀已存成 PNG".into(), path.display().to_string(), None),
+                            Err(e) => self.notice(Level::Warning, "無法存檔".into(), e.to_string(), None),
+                        }
                     }
                 }
+            }
+            Hit::SkinPick => {
+                if let Some(file) = crate::platform::pick_files("載入外觀檔", "外觀（64×64 PNG）", "*.png").into_iter().next() {
+                    match crate::core::skin_edit::load_picture(&file) {
+                        Ok(crate::core::skin_edit::Picture { skin: Some((skin, slim)), .. }) => {
+                            self.skin.load_whole(skin, slim);
+                            self.notice(Level::Info, "外觀".into(), "已載入這個外觀檔。還沒上傳：可以再改，或套用到帳號。".into(), None);
+                        }
+                        Ok(_) => self.notice(
+                            Level::Info,
+                            "這不是外觀檔".into(),
+                            "外觀檔是 64×64 或 64×32 的 PNG。一般圖片請用「選擇圖片…」貼到部位上。".into(),
+                            None,
+                        ),
+                        Err(e) => self.notice(Level::Warning, "無法讀取外觀檔".into(), format!("{e:#}"), None),
+                    }
+                }
+            }
+            Hit::SkinUpload => {
+                let Some(a) = snap.accounts.iter().find(|a| a.active && a.kind == AccountKind::Microsoft && !a.needs_login) else { return };
+                let Some(png) = self.skin.png() else { return };
+                let slim = self.skin.slim();
+                let arms = if slim { "纖細" } else { "標準" };
+                // never without the player's yes: the account's skin is what everyone sees in game
+                self.open_sheet(SheetKind::Ask(Box::new(crate::core::Ask {
+                    title: "套用到帳號？".into(),
+                    body: format!("{} 的外觀會換成這個並上傳到 Mojang，遊戲和伺服器大約一分鐘內會看到。手臂是{arms}款。", a.name),
+                    ok: "套用".into(),
+                    destructive: false,
+                    then: Command::SetSkin { id: a.id.clone(), png, slim },
+                    cancel: None,
+                    alt: None,
+                })));
             }
             Hit::CapeRow => {
                 if let Some(a) = snap.accounts.iter().find(|a| a.active) {
@@ -3118,16 +4593,17 @@ impl Ui {
                 }
             }
             Hit::JvmField => self.open_sheet(SheetKind::JvmArgs),
+            // the account bar (keyboard, scripts): open the account; the selection glides there without a lift, as a tab
+            // chosen by a link does
             Hit::AccountRow(i) => {
-                if let Some(a) = snap.accounts.get(i as usize) {
-                    if a.needs_login {
-                        self.open_sheet(SheetKind::Login { code: None, error: None });
-                        self.send(Command::LoginMicrosoft);
-                    } else {
-                        self.send(Command::SelectAccount(a.id.clone()));
-                    }
-                }
+                self.account_bar.select(i as usize);
+                self.open_account(i as usize);
             }
+            Hit::AccountAdd => {
+                let a = self.anchor_of(h);
+                self.open_menu(MenuKind::AddAccount, a, vec!["新增 Microsoft 帳號".into(), "使用離線名稱".into()], None, false, false, None, Some(h));
+            }
+            Hit::AccountBar => {}
             Hit::AccountRemove(i) => {
                 if let Some(a) = snap.accounts.get(i as usize) {
                     self.open_sheet(SheetKind::Remove { index: i as usize, name: a.name.clone() });
@@ -3138,6 +4614,32 @@ impl Ui {
                 self.send(Command::LoginMicrosoft);
             }
             Hit::AddOffline => self.open_sheet(SheetKind::Offline),
+            Hit::ConnectClip => {
+                let a = self.connect.clip.clone();
+                if !a.is_empty() {
+                    self.join_friend(a);
+                }
+            }
+            Hit::ConnectType => self.open_sheet(SheetKind::JoinAddress),
+            Hit::ConnectHost(i) => {
+                if let Some(wd) = self.world.worlds.get(i as usize).cloned() {
+                    self.host_world(&wd);
+                }
+            }
+            Hit::ConnectAllWorlds => self.select_page(4),
+            Hit::TipsRow => self.open_sheet(SheetKind::Tips),
+            Hit::PromoCard => self.use_version(PROMO_VERSION),
+            Hit::PromoClose => {
+                let mut s = self.snap.settings.clone();
+                s.promo_closed = PROMO_VERSION.to_owned();
+                self.snap.settings.promo_closed = s.promo_closed.clone();
+                self.send(Command::SetSettings(s));
+            }
+            Hit::ConnectLan(i) => {
+                if let Some((_, a)) = self.connect.lan.get(i as usize).cloned() {
+                    self.join_friend(a);
+                }
+            }
             Hit::SheetScrim => {
                 // tapping outside a sheet does nothing on a confirmation; it cancels the others
                 if !matches!(self.sheet.as_ref().map(|s| &s.kind), Some(SheetKind::Remove { .. }) | Some(SheetKind::Ask(_))) {
@@ -3210,6 +4712,72 @@ impl Ui {
             "graphics" => self.triggers.iter().find(|(h, _, _)| *h == Hit::GraphicsRow).map(|(_, r, _)| centre(*r)),
             // the title bar's zoom (green) button
             "zoom" => self.hits.iter().find(|(h, _)| *h == Hit::WinZoom).map(|(_, r)| centre(*r)),
+            // glass capsules (UIFlexInteraction presses)
+            "play" | "account" | "version" | "backdrop" | "stop" | "more" | "select" | "refresh" | "sort" => {
+                let h = match what {
+                    "play" => Hit::Play,
+                    "account" => Hit::AccountChip,
+                    "version" => Hit::VersionCapsule,
+                    "backdrop" => Hit::BackdropCapsule,
+                    "stop" => Hit::Stop,
+                    "more" => Hit::ModMore,
+                    "select" => Hit::ModSelect,
+                    "refresh" => Hit::WorldRefresh,
+                    _ => Hit::ModSortRow,
+                };
+                self.hits.iter().rev().find(|(x, _)| *x == h).map(|(_, r)| centre(*r))
+            }
+            // the tab bar's middle (its platter's flex: press, drag, merge with the accessory)
+            "tabbar" => {
+                let o = super::bar::origin(self.size[0], self.size[1]);
+                Some([o[0] + crate::tabbar::SIZE[0] * 0.5, o[1] + crate::tabbar::SIZE[1] * 0.5])
+            }
+            // an open alert ("alertcard": its middle; "alertbtn0", …: an action)
+            "alertcard" => self.hits.iter().rev().find(|(x, _)| *x == Hit::SheetCard).map(|(_, r)| centre(*r)),
+            s if s.starts_with("alertbtn") => {
+                let i: u8 = s["alertbtn".len()..].parse().ok()?;
+                self.hits.iter().rev().find(|(x, _)| *x == Hit::SheetButton(i)).map(|(_, r)| centre(*r))
+            }
+            // a select-mode toolbar item ("modbar0" … "modbar3")
+            s if s.starts_with("modbar") => {
+                let i: u8 = s["modbar".len()..].parse().ok()?;
+                self.hits.iter().rev().find(|(x, _)| *x == Hit::ModBar(i)).map(|(_, r)| centre(*r))
+            }
+            // the Mods page's status cards: "modcard0" the problems card, "modcard1" the updates card
+            "modcard0" => self.hits.iter().rev().find(|(x, _)| *x == Hit::ModProblemsRow).map(|(_, r)| centre(*r)),
+            "modcard1" => self.hits.iter().rev().find(|(x, _)| *x == Hit::ModUpdateAll).map(|(_, r)| centre(*r)),
+            // 最近更新: the widget stack's middle
+            "news" => self.hits.iter().rev().find(|(x, _)| *x == Hit::NewsStack).map(|(_, r)| centre(*r)),
+            // the Mods page's 已安裝 / 探索 segments
+            "modtab0" => self.hits.iter().rev().find(|(x, _)| *x == Hit::ModTab(0)).map(|(_, r)| centre(*r)),
+            "modtab1" => self.hits.iter().rev().find(|(x, _)| *x == Hit::ModTab(1)).map(|(_, r)| centre(*r)),
+            // the 3D skin: its middle, a point on the card beside the model, a part on the model ("skinat0" … "skinat5"),
+            // the editor's part segments ("skinpart0" … "skinpart5")
+            "skin" => Some(centre(self.skin.rect)),
+            // the account bar: its middle at rest, an account's face ("account0", …), 新增帳號
+            "accountbar" => Some([ACCOUNT_BAR_X + ACCOUNT_BAR_W * 0.5, ACCOUNT_BAR_Y + 30.0]),
+            "accountadd" => self.hits.iter().rev().find(|(x, _)| *x == Hit::AccountAdd).map(|(_, r)| centre(*r)),
+            s if s.starts_with("account") && s["account".len()..].parse::<u16>().is_ok() => {
+                let i: u16 = s["account".len()..].parse().ok()?;
+                self.hits.iter().rev().find(|(x, _)| *x == Hit::AccountRow(i)).map(|(_, r)| centre(*r))
+            }
+            "skinhome" => self.hits.iter().rev().find(|(x, _)| *x == Hit::SkinHome).map(|(_, r)| centre(*r)),
+            "skinbg" => Some([self.skin.rect[0] + 40.0, self.skin.rect[1] + self.skin.rect[3] * 0.5]),
+            s if s.starts_with("skinat") => {
+                let i: usize = s["skinat".len()..].parse().ok()?;
+                let r = self.skin.rect;
+                let at = crate::skin3d::locate(&self.skin.pose(None), [r[2], r[3]], crate::core::skin_edit::Part::from_index(i));
+                Some([r[0] + at[0], r[1] + at[1]])
+            }
+            s if s.starts_with("skinpart") => {
+                let i: u8 = s["skinpart".len()..].parse().ok()?;
+                self.hits.iter().rev().find(|(x, _)| *x == Hit::SkinPart(i)).map(|(_, r)| centre(*r))
+            }
+            // a row of the open menu ("menurow1"), for presses inside the menu
+            s if s.starts_with("menurow") => {
+                let i: u16 = s["menurow".len()..].parse().ok()?;
+                self.hits.iter().rev().find(|(x, _)| *x == Hit::MenuItem(i)).map(|(_, r)| centre(*r))
+            }
             _ => None,
         }
     }
@@ -3231,6 +4799,16 @@ impl Ui {
     pub fn debug_open(&mut self, what: &str) {
         match what {
             "version" => self.click(Hit::VersionCapsule),
+            "tips" => self.open_sheet(SheetKind::Tips),
+            "backdrop" => self.click(Hit::BackdropCapsule),
+            // pick a background by its row in the picker's menu (S1MP1E_OPEN=backdrop-pick:<row>, rows as backdrop_menu)
+            s if s.starts_with("backdrop-pick:") => {
+                if let Ok(i) = s["backdrop-pick:".len()..].parse::<usize>() {
+                    let items = self.backdrop_menu();
+                    self.open_menu(MenuKind::Backdrop, self.anchor_of(Hit::BackdropCapsule), items, None, true, true, None, Some(Hit::BackdropCapsule));
+                    self.menu_pick(i);
+                }
+            }
             // press and hold the version capsule (UIFlexInteraction), let go later with "release-version"
             "press-version" => {
                 let a = self.anchor_of(Hit::VersionCapsule);
@@ -3240,14 +4818,36 @@ impl Ui {
                 let a = self.anchor_of(Hit::VersionCapsule);
                 self.pointer_up([a[0] + a[2] * 0.5, a[1] + a[3] * 0.5]);
             }
-            // scripted pointer events on settings controls: "down:<what>", "up:<what>", "move:<what>:<dx>"
+            // the pointer resting over something (no press): "hover:<what>[:<dx>[:<dy>]]"; "hover-away" leaves the window
+            s if s.starts_with("hover:") => {
+                let mut parts = s["hover:".len()..].split(':');
+                let target = parts.next().unwrap_or("");
+                let dx: f32 = parts.next().and_then(|v| v.parse().ok()).unwrap_or(0.0);
+                let dy: f32 = parts.next().and_then(|v| v.parse().ok()).unwrap_or(0.0);
+                if let Some(pt) = self.debug_point(target) {
+                    self.pointer_move([pt[0] + dx, pt[1] + dy]);
+                }
+            }
+            "hover-away" => self.pointer_move([-100.0, -100.0]),
+            // open an account from the bar ("account-open:1"), as a click on it
+            s if s.starts_with("account-open:") => {
+                if let Ok(i) = s["account-open:".len()..].parse::<u16>() {
+                    self.click(Hit::AccountRow(i));
+                }
+            }
+            // scripted pointer events on settings controls: "down:<what>", "up:<what>", "move:<what>:<dx>[:<dy>]"
             s if s.starts_with("down:") || s.starts_with("up:") || s.starts_with("move:") => {
                 let mut parts = s.split(':');
                 let verb = parts.next().unwrap_or("");
                 let target = parts.next().unwrap_or("");
                 let dx: f32 = parts.next().and_then(|v| v.parse().ok()).unwrap_or(0.0);
-                if let Some(pt) = self.debug_point(target) {
-                    let pt = [pt[0] + dx, pt[1]];
+                let dy: f32 = parts.next().and_then(|v| v.parse().ok()).unwrap_or(0.0);
+                let from = if verb == "down" { None } else { self.debug_from };
+                if let Some(pt) = from.or_else(|| self.debug_point(target)) {
+                    if verb == "down" {
+                        self.debug_from = Some(pt);
+                    }
+                    let pt = [pt[0] + dx, pt[1] + dy];
                     match verb {
                         "down" => self.pointer_down(pt),
                         "up" => self.pointer_up(pt),
@@ -3267,7 +4867,43 @@ impl Ui {
                     m.force_w = Some(250.0);
                 }
             }
+            // 最近更新 opened: close it as Esc does
+            "news-close" => self.close_news(),
+            // the skin editor (S1MP1E_FAKE has no core: nothing is uploaded): paste a picture file, pick a part, paste onto
+            // the outer layer, how to paste, arms, undo, reset, hide the outer layer, load a whole skin, the upload question
+            s if s.starts_with("skin-apply:") => self.skin_apply_file(std::path::Path::new(&s["skin-apply:".len()..])),
+            s if s.starts_with("skin-load:") => {
+                if let Ok(crate::core::skin_edit::Picture { skin: Some((skin, slim)), .. }) =
+                    crate::core::skin_edit::load_picture(std::path::Path::new(&s["skin-load:".len()..]))
+                {
+                    self.skin.load_whole(skin, slim);
+                }
+            }
+            s if s.starts_with("skin-part:") => {
+                if let Ok(i) = s["skin-part:".len()..].parse::<u8>() {
+                    self.click(Hit::SkinPart(i));
+                }
+            }
+            s if s.starts_with("skin-paste:") => {
+                if let Ok(i) = s["skin-paste:".len()..].parse::<usize>() {
+                    self.skin.paste = crate::core::skin_edit::Paste::ALL[i.min(2)];
+                }
+            }
+            s if s.starts_with("skin-slim:") => self.skin.set_slim(&s["skin-slim:".len()..] == "1"),
+            "skin-outer" => self.skin.outer = !self.skin.outer,
+            "skin-hideouter" => self.skin.show_outer = false,
+            "skin-undo" => self.click(Hit::SkinUndo),
+            "skin-reset" => self.click(Hit::SkinReset),
+            "skin-clear" => self.click(Hit::SkinClearOuter),
+            "skin-upload" => self.click(Hit::SkinUpload),
+            "skin-home" => self.skin.go_home(),
+            // the model turned / tilted to an angle (degrees), at rest
+            s if s.starts_with("skin-yaw:") => self.skin.yaw = s["skin-yaw:".len()..].parse::<f32>().unwrap_or(0.0).to_radians(),
+            s if s.starts_with("skin-pitch:") => self.skin.pitch = s["skin-pitch:".len()..].parse::<f32>().unwrap_or(0.0).to_radians(),
+            // files held over the window on the page shown (the account page: pictures go onto the skin)
+            "drop-here" => self.drop_hover = true,
             "graphics" => self.click(Hit::GraphicsRow),
+            "priority" => self.click(Hit::PriorityRow),
             // the window as if another one were active: the title bar's controls go quiet
             "inactive" => self.window_active = false,
             // a mouse wheel turned by n notches ("wheel:-3" = three towards the user), or a touchpad's n pt ("pixels:-40")
@@ -3313,6 +4949,12 @@ impl Ui {
                 self.snap.installed_projects = vec!["AANobbMI".into(), "gvQqBUqZ".into()];
                 if let Some(c) = crate::dev::var("S1MP1E_EXPLORE_CAT") {
                     self.mods.category = Some(c);
+                }
+                // S1MP1E_EXPLORE_KIND=pack|shader: the resource-pack / shader categories
+                match crate::dev::var("S1MP1E_EXPLORE_KIND").as_deref() {
+                    Some("pack") => self.mods.kind = crate::core::ModKind::ResourcePack,
+                    Some("shader") => self.mods.kind = crate::core::ModKind::Shader,
+                    _ => {}
                 }
                 if what.starts_with("explore-") {
                     let base = self.mods.hits.clone();
@@ -3436,13 +5078,39 @@ impl Ui {
     fn menu_pick(&mut self, i: usize) {
         let Some(m) = &self.menu else { return };
         let kind = m.kind;
+        if kind == MenuKind::Backdrop {
+            use super::backdrop::{Scene, TIMES};
+            let mut sel = self.backdrop;
+            match i {
+                0 => sel.scene = Scene::Lake,
+                1 => sel.scene = Scene::Vanilla,
+                3..=7 => sel.time = TIMES[i - 3],
+                _ => return,
+            }
+            self.close_menu();
+            if sel != self.backdrop {
+                self.set_backdrop(sel, true);
+            }
+            // the capsule's new label goes back into it with the morph
+            let text = self.backdrop.label(self.bg_hour());
+            if let Some(tc) = self.menu.as_mut().and_then(|m| m.trigger.as_mut()) {
+                tc.text = text;
+            }
+            return;
+        }
         let snap = self.snap.clone();
         let mut s = snap.settings.clone();
         match kind {
+            // handled above
+            MenuKind::Backdrop => return,
             MenuKind::Version => {
                 if let Some(v) = snap.versions.get(i) {
                     s.version = v.id.clone();
                     self.snap.settings.version = v.id.clone();
+                    // the capsule's new label goes back into it with the morph (iOS: the title changes on the pick)
+                    if let Some(tc) = self.menu.as_mut().and_then(|m| m.trigger.as_mut()) {
+                        tc.text = v.label();
+                    }
                 }
             }
             MenuKind::Graphics => s.graphics = [GraphicsApi::Default, GraphicsApi::OpenGl, GraphicsApi::Vulkan][i.min(2)],
@@ -3480,6 +5148,21 @@ impl Ui {
                     self.send(Command::SetCape { id: a.id.clone(), cape });
                 }
                 self.close_menu();
+                return;
+            }
+            MenuKind::SkinPaste => {
+                self.skin.paste = crate::core::skin_edit::Paste::ALL[i.min(2)];
+                self.close_menu();
+                return;
+            }
+            MenuKind::SkinArms => {
+                self.skin.set_slim(i == 1);
+                self.close_menu();
+                return;
+            }
+            MenuKind::AddAccount => {
+                self.close_menu();
+                self.click(if i == 0 { Hit::AddMicrosoft } else { Hit::AddOffline });
                 return;
             }
             MenuKind::MenuKey => {
@@ -3552,6 +5235,8 @@ impl Ui {
         let Some(sheet) = &self.sheet else { return };
         let kind = sheet.kind.clone();
         match kind {
+            // Return on the 注意事項 = 知道了
+            SheetKind::Tips => self.close_sheet(),
             SheetKind::Login { code: Some((c, uri)), error: None } => {
                 crate::platform::set_clipboard_text(&c);
                 crate::platform::open_url(&uri);
@@ -3571,6 +5256,15 @@ impl Ui {
                     self.close_sheet();
                 } else if let Some(f) = &mut self.field {
                     f.error = Some("名稱要 1 到 30 個字".into());
+                }
+            }
+            SheetKind::JoinAddress => {
+                let addr = self.field.as_ref().map_or(String::new(), |f| f.text.trim().to_owned());
+                if super::looks_like_address(&addr) {
+                    self.close_sheet();
+                    self.join_friend(addr);
+                } else if let Some(f) = &mut self.field {
+                    f.error = Some("像 xxx.e4mc.link 或 192.168.0.5:25565 這樣的位址".into());
                 }
             }
             SheetKind::Offline => {
@@ -3683,6 +5377,90 @@ fn ctrl_log(line: &str) {
         use std::io::Write;
         if let Ok(mut f) = std::fs::OpenOptions::new().create(true).append(true).open(path) {
             let _ = writeln!(f, "{line}");
+        }
+    }
+}
+
+/// One page of 最近更新 at `page` (pt) scaled by `s` (the stack shrinks pages as they move), its text clipped to `vis`:
+/// a small widget's layout — a header in the accent with the date, the title on up to two lines, then as many lines
+/// of the text as the square holds.
+#[allow(clippy::too_many_arguments)]
+pub(super) fn news_page(p: &mut Painter, layer: Layer, pal: &style::Palette, item: &crate::core::NewsItem, page: [f32; 4], s: f32, vis: [f32; 4], alpha: f32) {
+    let [w, _] = super::stack::SIZE;
+    let pad = 16.0;
+    let at = |u: f32, v: f32| [page[0] + u * s, page[1] + v * s];
+    let put = |p: &mut Painter, content: &str, u: f32, v: f32, size: f32, weight: Weight, color: [f32; 4], align: Align, maxw: f32, lines: u32| {
+        let o = at(u, v);
+        let mut t = label(content, o[0], o[1], size * s, weight, style::with_alpha(color, color[3] * alpha), align);
+        t.line_height = (size * 1.21 + 1.0) * s;
+        t.max_width = maxw * s;
+        t.lines = lines;
+        t.clip = Some(vis);
+        p.text(layer, t);
+    };
+    let date = super::news_view::date_label(&item.date);
+    let inner = w - 2.0 * pad;
+    // the entry's symbol in its colour where an iOS widget keeps its glyph (the stack's name is under the widget)
+    let ink = super::news_view::entry_color(&item.color, pal.light);
+    p.icon_clipped(layer, super::news_view::entry_icon(&item.icon), at(pad + 9.0, pad + 8.5), 18.0 * s, style::with_alpha(ink, alpha), vis);
+    put(p, &date, w - pad, pad, 13.0, Weight::Regular, pal.secondary, Align::Right, inner * 0.5, 1);
+    // the title wraps to a second line when it needs one; the text takes the rest of the square
+    let title_lines = if p.measure(&item.title, 17.0, Weight::Semibold) > inner { 2u32 } else { 1 };
+    let title_y = pad + 22.0;
+    put(p, &item.title, pad, title_y, 17.0, Weight::Semibold, pal.label, Align::Left, inner, title_lines);
+    let body_y = title_y + title_lines as f32 * (17.0 * 1.21 + 1.0) + 4.0;
+    // 162.667 pt: a two-line title leaves three lines of text above the bottom margin, a one-line title four
+    let body_lines = 5 - title_lines;
+    let body = fit_lines(p, &item.body, 13.0, Weight::Regular, inner, body_lines);
+    put(p, &body, pad, body_y, 13.0, Weight::Regular, pal.secondary, Align::Left, inner, body_lines);
+}
+
+/// `text` cut to fit `lines` lines of `maxw` pt, with an ellipsis when it had to be cut (a widget's truncated text);
+/// a wrapped line rarely fills its last half character, so each line is taken that much shorter.
+fn fit_lines(p: &mut Painter, text: &str, size: f32, weight: Weight, maxw: f32, lines: u32) -> String {
+    let cap = (maxw - size * 0.6).max(size) * lines.max(1) as f32;
+    if p.measure(text, size, weight) <= cap {
+        return text.to_string();
+    }
+    let chars: Vec<char> = text.chars().collect();
+    let cut = |n: usize| chars[..n].iter().collect::<String>().trim_end().to_string() + "…";
+    let (mut lo, mut hi) = (0usize, chars.len());
+    while lo < hi {
+        let mid = (lo + hi).div_ceil(2);
+        if p.measure(&cut(mid), size, weight) <= cap {
+            lo = mid;
+        } else {
+            hi = mid - 1;
+        }
+    }
+    cut(lo)
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    /// No two categories on one Explore page share a tile symbol (「小圖示不要重複」), and none falls back to the puzzle;
+    /// the tiles a page shows (the first 8) have different colours and none is the fallback grey (「為啥顏色都灰色」).
+    #[test]
+    fn category_symbols_do_not_repeat() {
+        use crate::core::ModKind;
+        let fallback = Ui::category_look(Some("no such category")).1;
+        for kind in [ModKind::Mod, ModKind::ResourcePack, ModKind::Shader] {
+            let mut seen = std::collections::HashSet::new();
+            seen.insert(Ui::category_look(None).0);
+            let mut colours: Vec<[u32; 4]> = Vec::new();
+            for (k, (id, name)) in super::super::mods::categories(kind).iter().enumerate() {
+                let (icon, col) = Ui::category_look(Some(id));
+                assert_ne!(icon, Icon::Puzzle, "{name} has no symbol of its own");
+                assert!(seen.insert(icon), "{name} repeats {icon:?}");
+                if k < 8 {
+                    assert_ne!(col, fallback, "{name} is the fallback grey");
+                    let key = col.map(f32::to_bits);
+                    assert!(!colours.contains(&key), "{name} repeats a colour on its page");
+                    colours.push(key);
+                }
+            }
         }
     }
 }

@@ -711,6 +711,12 @@ pub fn classify(f: &Facts) -> (Outcome, String, Option<PathBuf>) {
         }
         return (Outcome::Stopped, format!("遊戲在視窗出現前結束了（結束碼 {code}）"), None);
     }
+    // The game ran its own shutdown (Minecraft logs "Stopping!" as it closes) and left no report: a non-zero code after
+    // that is not a crash. A player who had joined a friend's world through e4mc quit cleanly and still got 127 (12-10
+    // test, both genuine accounts on one PC).
+    if f.tail.iter().any(|l| l.ends_with("/INFO]: Stopping!")) {
+        return (Outcome::Normal, "遊戲已結束".into(), None);
+    }
     (Outcome::Crashed, format!("遊戲異常結束（結束碼 {code}），沒有留下崩潰報告"), None)
 }
 
@@ -781,6 +787,15 @@ mod tests {
         let mut ev = Evidence::default();
         ev.scan("Exception in thread \"main\" java.lang.OutOfMemoryError: Java heap space");
         assert_eq!(classify(&facts(Some(-1), 60, true, &ev, &nofiles)).0, Outcome::OutOfMemory);
+        // a clean shutdown that still ended with a non-zero code (127 after joining an e4mc world) is a normal end
+        let closed = ["[Render thread/INFO]: Stopping!".to_string(), "[Render thread/INFO]: Stopping worker threads".to_string()];
+        let mut f = facts(Some(127), 95, true, &none, &nofiles);
+        f.tail = &closed;
+        assert_eq!(classify(&f).0, Outcome::Normal);
+        // …but a report still wins, and without the shutdown line it stays a crash
+        f.files = &native;
+        assert_eq!(classify(&f).0, Outcome::NativeCrash);
+        assert_eq!(classify(&facts(Some(127), 95, true, &none, &nofiles)).0, Outcome::Crashed);
     }
 
     #[test]

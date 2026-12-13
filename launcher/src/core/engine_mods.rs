@@ -109,6 +109,8 @@ pub(super) struct ModWork {
     pub install_only: bool,
     /// a world to open with the next start ("開始"): kept through the mod questions, dropped once the game runs
     pub world: Option<String>,
+    /// open that world to friends once it loads (連機 → 開放世界給朋友)
+    pub invite: bool,
     /// the player answered the fullscreen question for this start
     pub skip_perf: bool,
     /// launch when the running fix is done ("補齊後啟動" / "停用後啟動")

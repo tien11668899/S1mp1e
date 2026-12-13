@@ -1,5 +1,6 @@
 //! The supported versions (glass-mods/README.md and the old `GLASS_SHARED` table, in one place): which loader each
-//! game version runs on and which glass jar(s) it loads. Newest first; 26.3 is the default.
+//! game version runs on and which glass jar(s) it loads. Newest first; 26.3 stays the default until 26.4 has everything
+//! (the home page's card invites players to switch).
 
 use super::Loader;
 
@@ -14,6 +15,7 @@ pub const DEFAULT: &str = "26.3";
 
 /// Newest first. 1.21, 1.21.2, 1.21.6/7 and 1.21.9 run another version's glass jar (each was checked in game).
 pub const SUPPORTED: &[Supported] = &[
+    Supported { mc: "26.4", loader: Loader::Fabric, glass: &["26.4"] },
     Supported { mc: "26.3", loader: Loader::Fabric, glass: &["26.3"] },
     Supported { mc: "26.2", loader: Loader::Fabric, glass: &["26.2"] },
     Supported { mc: "1.21.11", loader: Loader::Fabric, glass: &["1.21.11"] },
@@ -74,11 +76,12 @@ mod tests {
 
     #[test]
     fn table_is_newest_first_and_complete() {
-        assert_eq!(SUPPORTED.len(), 24);
+        assert_eq!(SUPPORTED.len(), 25);
         for w in SUPPORTED.windows(2) {
             assert_eq!(cmp_mc(w[0].mc, w[1].mc), std::cmp::Ordering::Greater, "{} before {}", w[0].mc, w[1].mc);
         }
-        assert_eq!(SUPPORTED[0].mc, DEFAULT);
+        assert_eq!(SUPPORTED[0].mc, "26.4");
+        assert!(find(DEFAULT).is_some());
         assert_eq!(find("1.21").unwrap().glass, &["1.21.1"]);
         assert_eq!(find("1.21.2").unwrap().glass, &["1.21.3"]);
         assert_eq!(find("1.21.7").unwrap().glass, &["1.21.8"]);

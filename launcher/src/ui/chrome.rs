@@ -20,19 +20,25 @@ use super::images;
 use super::style::{self, spring};
 use super::{inside, Hit, Key, Layer, Painter, Ui, WindowAction};
 use crate::core::IconSrc;
-use crate::glass::{Material, Shape};
+use crate::glass::Material;
 use std::sync::Arc;
 
-/// Height of the strip at the top that moves the window (pt); the controls sit on its centre line.
+/// Height of the strip at the top that moves the window (pt).
 pub const TITLE_BAR: f32 = 40.0;
+/// The launcher's top row: the window controls, 開始遊戲's account chip and 最近更新's ✕ share its centre line and keep
+/// the same distance from their edge of the window (user 2026-12-12: 「紅綠燈的位置怪怪的」 — the controls sat in the
+/// corner above the row —, 「✕上下距離要和左右一樣」: a 44 pt item 22 from the top and 22 from the side).
+pub const ROW_CY: f32 = 44.0;
+pub const ROW_EDGE: f32 = 22.0;
 /// iPadOS's capsule at rest, and its three dots, centred in it.
 const REST: [f32; 2] = [41.0, 22.0];
 const DOT: f32 = 6.0;
 const DOT_GAP: f32 = 4.5;
-/// macOS's buttons the capsule grows around: 14 pt, 9 pt apart, the first 18 pt from the left edge.
+/// macOS's buttons the capsule grows around: 14 pt, 9 pt apart, the first where the capsule's padding puts it with the
+/// capsule's left end on the row's edge distance.
 const DIAMETER: f32 = 14.0;
 const GAP: f32 = 9.0;
-const LEFT: f32 = 18.0;
+const LEFT: f32 = ROW_EDGE + PAD;
 /// The room the capsule keeps around what it holds: (22 − 6) / 2 at rest, the same around the grown buttons.
 const PAD: f32 = (REST[1] - DOT) * 0.5;
 /// The inactive capsule's hairline, outside its edge.
@@ -236,8 +242,8 @@ fn rasterize(look: &Look, pressed: bool, px: u32) -> Vec<u8> {
 }
 
 /// The controls `e` of the way from rest (0) to grown (1): the capsule (x, y, w, h), the three centres' x, and the
-/// dots' diameter. The capsule keeps its left edge and the strip's centre line; at rest the dots sit in its middle,
-/// grown the buttons sit where macOS puts them.
+/// dots' diameter. The capsule keeps its left edge and the top row's centre line; at rest the dots sit in its middle,
+/// grown the buttons sit as macOS spaces them.
 fn layout(e: f32) -> ([f32; 4], [f32; 3], f32) {
     let lerp = |a: f32, b: f32| a + (b - a) * e;
     let x = LEFT - PAD;
@@ -245,7 +251,13 @@ fn layout(e: f32) -> ([f32; 4], [f32; 3], f32) {
     let h = lerp(REST[1], DIAMETER + 2.0 * PAD);
     let first = x + (REST[0] - 3.0 * DOT - 2.0 * DOT_GAP) * 0.5 + DOT * 0.5;
     let centres = [0.0f32, 1.0, 2.0].map(|i| lerp(first + (DOT + DOT_GAP) * i, LEFT + DIAMETER * 0.5 + (DIAMETER + GAP) * i));
-    ([x, TITLE_BAR * 0.5 - h * 0.5, w, h], centres, lerp(DOT, DIAMETER))
+    ([x, ROW_CY - h * 0.5, w, h], centres, lerp(DOT, DIAMETER))
+}
+
+/// Where the controls end at rest (pt from the window's left edge): page columns on their row keep clear of it.
+pub fn controls_rest_right() -> f32 {
+    let (cap, _, _) = layout(0.0);
+    cap[0] + cap[2]
 }
 
 /// The buttons, left to right.
@@ -269,15 +281,25 @@ impl Ui {
         let dark = !self.pal.light;
         let k = usize::from(dark);
         let (cap, centres, d) = layout(e);
-        let cy = TITLE_BAR * 0.5;
-        let r = cap[3] * 0.5;
-        if act > 0.002 {
-            let centre = [(cap[0] + cap[2] * 0.5) * p.scale, cy * p.scale];
-            p.scene.glass.push(Material::regular(cap[3], p.light).to_gpu(&Shape::capsule(cap[2], cap[3]), centre, act));
-        }
-        p.rect(Layer::Overlay, cap, [r; 4], style::with_alpha(IDLE_FILL[k], quiet));
+        let cy = ROW_CY;
+        // the capsule is pressed the iOS way, as the launcher's other glass capsules (UIFlexInteraction: it lifts, its
+        // lights come up with LittleGlow under the pointer, it stretches and drifts after a drag and springs back): the
+        // press of whichever button began it
+        let held = self.flex.iter().rev().find(|f| is_control(Some(f.hit))).map_or(Hit::WinClose, |f| f.hit);
+        let xf = if act > 0.002 {
+            let face = self.glass_face(super::LookKey::TitleBar, crate::glass::Adaptive::Button, cap, cap[3], p.scale);
+            Some(self.flex_glass(p, held, Material::regular(cap[3], p.light).with_face(&face, cap[3]), cap, act))
+        } else {
+            None
+        };
+        // the capsule as drawn now, and where a point of it at rest goes (with the press)
+        let now = xf.map_or(cap, |f| f.rect());
+        let s = xf.map_or(1.0, |f| f.s());
+        let to = |x: f32, y: f32| xf.map_or([x, y], |f| f.at(x - cap[0], y - cap[1]));
+        let r = now[3] * 0.5;
+        p.rect(Layer::Overlay, now, [r; 4], style::with_alpha(IDLE_FILL[k], quiet));
         if quiet > 0.002 {
-            let ring = [cap[0] - EDGE, cap[1] - EDGE, cap[2] + 2.0 * EDGE, cap[3] + 2.0 * EDGE];
+            let ring = [now[0] - EDGE, now[1] - EDGE, now[2] + 2.0 * EDGE, now[3] + 2.0 * EDGE];
             p.ring(Layer::Overlay, ring, r + EDGE, EDGE, style::with_alpha(IDLE_EDGE[k], quiet));
         }
         // the flat dots give way to macOS's buttons as they grow; the glyphs come in over the last stretch
@@ -289,9 +311,11 @@ impl Ui {
         // flickers
         let cuts = [cap[0], (centres[0] + centres[1]) * 0.5, (centres[1] + centres[2]) * 0.5, cap[0] + cap[2]];
         for (i, (hit, icon)) in BUTTONS.into_iter().enumerate() {
-            let cx = centres[i];
             let area = [cuts[i], cap[1], cuts[i + 1] - cuts[i], cap[3]];
-            let dot = [cx - d * 0.5, cy - d * 0.5, d, d];
+            // each button rides with the pressed capsule
+            let [cx, cyb] = to(centres[i], cy);
+            let d = d * s;
+            let dot = [cx - d * 0.5, cyb - d * 0.5, d, d];
             p.rect(Layer::Overlay, dot, [d * 0.5; 4], style::with_alpha(IDLE_DOT[k], quiet));
             p.rect(Layer::Overlay, dot, [d * 0.5; 4], style::with_alpha(DOTS[i], act * flat));
             if shown > 0.0005 {
@@ -303,11 +327,16 @@ impl Ui {
                     p.images.insert(src.clone(), Arc::new(rasterize(look(i, dark), pressed, px)), images::ICON);
                 }
                 let b = BOX * d / DIAMETER;
-                p.picture_part(Layer::Overlay, [cx - b * 0.5, cy - b * 0.5, b, b], &src, px, shown);
-                p.icon(Layer::Overlay, icon, [cx, cy], DIAMETER, style::with_alpha(GLYPHS[i], glyphs));
+                p.picture_part(Layer::Overlay, [cx - b * 0.5, cyb - b * 0.5, b, b], &src, px, shown);
+                p.icon(Layer::Overlay, icon, [cx, cyb], DIAMETER * s, style::with_alpha(GLYPHS[i], glyphs));
             }
             p.hit(hit, area);
         }
+    }
+
+    /// The controls' capsule now (a press on them presses all of it, `FlexPress`).
+    pub(super) fn controls_rect(&self) -> [f32; 4] {
+        layout(self.val(Key::WinGrow, 0.0).clamp(0.0, 1.0)).0
     }
 
     /// A press on the window controls counts only once they have grown: a press on the small dots just grows them,
@@ -331,14 +360,15 @@ impl Ui {
 
     /// A press here moves the window: the strip at the top where there is nothing to press. The window controls, and
     /// a page's own controls while it is at rest, stay pressable; content scrolled up under the strip does not (a
-    /// title bar is not see-through to clicks); a sheet's dimmed backdrop does not stop the window from moving.
+    /// title bar is not see-through to clicks); a sheet's dimmed backdrop and 最近更新 opened full screen do not stop the
+    /// window from moving.
     pub fn title_drag_at(&self, pt: [f32; 2]) -> bool {
         if pt[1] >= TITLE_BAR || pt[0] < 0.0 || pt[0] > self.size[0] {
             return false;
         }
         match self.hit_at(pt) {
-            None | Some(Hit::SheetScrim) => true,
-            Some(Hit::WinClose | Hit::WinMinimize | Hit::WinZoom | Hit::MenuScrim | Hit::MenuCard | Hit::SheetCard) => false,
+            None | Some(Hit::SheetScrim | Hit::NewsView) => true,
+            Some(Hit::WinClose | Hit::WinMinimize | Hit::WinZoom | Hit::NewsClose | Hit::MenuScrim | Hit::MenuCard | Hit::SheetCard) => false,
             Some(_) => self.scroll[self.page()].value > 1.0,
         }
     }
@@ -382,11 +412,12 @@ mod tests {
     fn controls_grow_from_ipados_to_macos() {
         let (cap, c, d) = layout(0.0);
         assert_eq!((cap[2], cap[3], d), (41.0, 22.0, 6.0));
-        assert_eq!(cap[1] + cap[3] * 0.5, TITLE_BAR * 0.5, "on the strip's centre line");
+        assert_eq!(cap[1] + cap[3] * 0.5, ROW_CY, "on the top row's centre line");
+        assert_eq!(cap[0], ROW_EDGE, "as far from the left edge as the row's other items from theirs");
         assert!((c[0] - cap[0] - 10.0).abs() < 1e-5 && (c[1] - c[0] - 10.5).abs() < 1e-5 && (cap[0] + cap[2] - c[2] - 10.0).abs() < 1e-5, "{c:?}");
         let (big, c, d) = layout(1.0);
         assert_eq!(d, DIAMETER);
-        assert_eq!(c, [25.0, 48.0, 71.0], "macOS: the first 18 pt from the left, 14 pt buttons 9 pt apart");
+        assert_eq!(c, [37.0, 60.0, 83.0], "14 pt buttons 9 pt apart, the first inside the capsule's padding");
         assert_eq!(big[3], DIAMETER + 2.0 * PAD);
         assert_eq!(c[0] - big[0], big[3] * 0.5, "the left end round with the close button");
         assert_eq!(big[0] + big[2] - c[2], big[3] * 0.5, "the right end round with the zoom button");

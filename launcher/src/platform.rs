@@ -25,8 +25,8 @@ mod imp {
     use windows::Win32::System::Ole::CF_UNICODETEXT;
     use windows::Win32::System::Threading::CreateMutexW;
     use windows::Win32::UI::Shell::{
-        FileOpenDialog, IFileOpenDialog, IShellItem, ShellExecuteW, FOS_ALLOWMULTISELECT, FOS_FILEMUSTEXIST, FOS_FORCEFILESYSTEM, FOS_PICKFOLDERS,
-        SIGDN_FILESYSPATH,
+        FileOpenDialog, FileSaveDialog, IFileOpenDialog, IFileSaveDialog, IShellItem, ShellExecuteW, FOS_ALLOWMULTISELECT, FOS_FILEMUSTEXIST,
+        FOS_FORCEFILESYSTEM, FOS_OVERWRITEPROMPT, FOS_PICKFOLDERS, SIGDN_FILESYSPATH,
     };
     use windows::Win32::UI::WindowsAndMessaging::{
         FindWindowW, IsHungAppWindow, IsIconic, MessageBoxW, SetForegroundWindow, ShowWindow, SystemParametersInfoW, IDYES, MB_ICONWARNING, MB_SETFOREGROUND,
@@ -215,6 +215,30 @@ mod imp {
         out
     }
 
+    /// Where to save a file: Windows' save dialog (`patterns` like "*.png", described as `kind`, `name` suggested,
+    /// `extension` added when the name has none); None when it was cancelled.
+    pub fn save_file(title: &str, kind: &str, patterns: &str, name: &str, extension: &str) -> Option<PathBuf> {
+        let _com = Com::init();
+        // SAFETY: as in `pick_folder`; the filter strings outlive the dialog that reads them.
+        unsafe {
+            let dlg: IFileSaveDialog = CoCreateInstance(&FileSaveDialog, None, CLSCTX_INPROC_SERVER).ok()?;
+            let opts = dlg.GetOptions().ok()?;
+            dlg.SetOptions(opts | FOS_FORCEFILESYSTEM | FOS_OVERWRITEPROMPT).ok()?;
+            let _ = dlg.SetTitle(&HSTRING::from(title));
+            let (k, spec) = (HSTRING::from(kind), HSTRING::from(patterns));
+            let types = [windows::Win32::UI::Shell::Common::COMDLG_FILTERSPEC { pszName: PCWSTR(k.as_ptr()), pszSpec: PCWSTR(spec.as_ptr()) }];
+            let _ = dlg.SetFileTypes(&types);
+            let _ = dlg.SetFileName(&HSTRING::from(name));
+            let _ = dlg.SetDefaultExtension(&HSTRING::from(extension));
+            dlg.Show(HWND::default()).ok()?;
+            let item: IShellItem = dlg.GetResult().ok()?;
+            let p = item.GetDisplayName(SIGDN_FILESYSPATH).ok()?;
+            let s = p.to_string().ok();
+            CoTaskMemFree(Some(p.0 as *const _));
+            s.map(PathBuf::from)
+        }
+    }
+
     pub struct Instance(HANDLE);
 
     impl Drop for Instance {
@@ -266,8 +290,7 @@ mod imp {
                 found => {
                     let ask = "S1mp1e 已經在執行，但沒有回應。\n\n要結束它，重新開啟 S1mp1e 嗎？";
                     // SAFETY: two strings that outlive the call; no owner window.
-                    let answer =
-                        unsafe { MessageBoxW(HWND::default(), &HSTRING::from(ask), w!("S1mp1e"), MB_YESNO | MB_ICONWARNING | MB_SETFOREGROUND) };
+                    let answer = unsafe { MessageBoxW(HWND::default(), &HSTRING::from(ask), w!("S1mp1e"), MB_YESNO | MB_ICONWARNING | MB_SETFOREGROUND) };
                     if answer != IDYES || !end_other_launchers(found) {
                         return None;
                     }
@@ -405,6 +428,9 @@ mod imp {
     pub fn pick_folder(_: &str) -> Option<PathBuf> {
         None
     }
+    pub fn save_file(_: &str, _: &str, _: &str, _: &str, _: &str) -> Option<PathBuf> {
+        None
+    }
     pub struct Instance;
     pub fn single_instance() -> Option<Instance> {
         Some(Instance)
@@ -413,7 +439,7 @@ mod imp {
 }
 
 pub use imp::{
-    clipboard_text, fatal, open_url, paint_splash, pick_files, pick_folder, reduce_motion, relaunched_outside_redirection_guard, set_clipboard_text,
+    clipboard_text, fatal, open_url, paint_splash, pick_files, pick_folder, reduce_motion, relaunched_outside_redirection_guard, save_file, set_clipboard_text,
     single_instance, title_bar_dark,
 };
 

@@ -14,7 +14,12 @@
 //!    with its opacity (only while a group is in use; the two textures are dropped when idle).
 
 mod light;
+mod luma;
+mod pano;
+mod skin3d;
 pub mod text;
+
+pub use pano::{PanoImage, Snow, FADE_SECS};
 
 use crate::glass::GlassGpu;
 use crate::scene::{PillGpu, RectGpu, Scene, SpriteGpu, VibrantGpu, MAX_GROUPS};
@@ -63,7 +68,8 @@ impl Layer {
             sample_count: 1,
             dimension: wgpu::TextureDimension::D2,
             format: FMT,
-            usage: wgpu::TextureUsages::RENDER_ATTACHMENT | wgpu::TextureUsages::TEXTURE_BINDING,
+            // COPY_SRC: `back`'s small level is read back for luma-following glass (luma.rs)
+            usage: wgpu::TextureUsages::RENDER_ATTACHMENT | wgpu::TextureUsages::TEXTURE_BINDING | wgpu::TextureUsages::COPY_SRC,
             view_formats: &[],
         });
         let views: Vec<wgpu::TextureView> = (0..mips)
@@ -96,6 +102,10 @@ struct Pipes {
     sprite_layout: wgpu::BindGroupLayout,
     vibrant_layout: wgpu::BindGroupLayout,
     rect_layout: wgpu::BindGroupLayout,
+    pano_layout: wgpu::BindGroupLayout,
+    /// the panorama into `back` / straight into the window (software drawing's once-per-size background)
+    pano_pipe: wgpu::RenderPipeline,
+    pano_pipe_surface: wgpu::RenderPipeline,
     cover_pipe: wgpu::RenderPipeline,
     /// the background straight into the window's format (software drawing scales it once per size with this)
     cover_pipe_surface: wgpu::RenderPipeline,
@@ -132,6 +142,16 @@ struct Targets {
     /// the scroll edges (at most two bands): their uniforms and bind groups over the backdrop's blurred levels
     frost_ubos: [wgpu::Buffer; 2],
     frost_groups: Vec<wgpu::BindGroup>,
+}
+
+/// The page under a modal layer (menus, sheets, alerts): drawn first in the window's own format, then sampled as the
+/// modal pass's background the way the background image is (`fs_cover` with an identity transform).
+struct PageTarget {
+    size: (u32, u32),
+    _texture: wgpu::Texture,
+    view: wgpu::TextureView,
+    _ubo: wgpu::Buffer,
+    group: wgpu::BindGroup,
 }
 
 /// The two window-sized textures blur groups need, made on first use and dropped after a second without groups.
@@ -240,6 +260,14 @@ pub struct Renderer {
     sprite_group: wgpu::BindGroup,
     atlas_generation: u64,
     background: (wgpu::TextureView, [u32; 2]),
+    /// the background panorama (none: the picture above): what is shown, what fades in over it and since when, the
+    /// camera's turn (radians) the software background was last drawn at
+    pano_ubo: wgpu::Buffer,
+    pano_cur: Option<pano::CubeTex>,
+    pano_next: Option<pano::CubeTex>,
+    pano_group: Option<wgpu::BindGroup>,
+    pano_fade: Option<std::time::Instant>,
+    pano_yaw: f32,
     targets: Targets,
     pub fonts: Fonts,
     content_text: TextLayer,
@@ -252,6 +280,13 @@ pub struct Renderer {
     group_texts: Vec<TextLayer>,
     groups: Option<GroupTargets>,
     groups_idle: u32,
+    /// the finished page a modal layer is drawn over (made on first use, dropped after 90 frames without one)
+    page: Option<PageTarget>,
+    page_idle: u32,
+    /// the page backdrop's luma, read back for luma-following glass
+    luma: luma::LumaReadback,
+    /// the account page's 3D skin (made the first time it is shown)
+    skin3d: Option<skin3d::Skin3d>,
     /// the window the surface draws into: last, so it outlives the surface
     window: WindowRef,
 }
@@ -410,7 +445,8 @@ impl Renderer {
         let sel_text = TextLayer::new(&device, &queue, text_fmt);
         let sbos = [&glass_sbo, &pill_sbo, &lens_sbo];
         let targets = Targets::new(&pipes, &device, &frame_ubo, &vibrant_ubo, sbos, &background, config.width, config.height);
-        let light_bg = software.then(|| light_background(&device, &queue, &pipes, &targets, &config));
+        let pano_ubo = buffer(&device, "panorama", std::mem::size_of::<pano::PanoUbo>(), wgpu::BufferUsages::UNIFORM);
+        let light_bg = software.then(|| light_background(&device, &queue, &pipes, &targets, &config, None));
         // rewritten every frame a group is drawn (buffer() adds COPY_DST)
         let ubo = |label| buffer(&device, label, std::mem::size_of::<XformUbo>(), wgpu::BufferUsages::UNIFORM);
         let group_ubos = (0..MAX_GROUPS).map(|_| [ubo("group across"), ubo("group down")]).collect();
@@ -451,6 +487,12 @@ impl Renderer {
             sprite_group,
             atlas_generation: 0,
             background,
+            pano_ubo,
+            pano_cur: None,
+            pano_next: None,
+            pano_group: None,
+            pano_fade: None,
+            pano_yaw: 0.0,
             targets,
             fonts,
             content_text,
@@ -462,8 +504,17 @@ impl Renderer {
             group_texts: Vec::new(),
             groups: None,
             groups_idle: 0,
+            page: None,
+            page_idle: 0,
+            luma: luma::LumaReadback::new(),
+            skin3d: None,
             window,
         })
+    }
+
+    /// The newest backdrop luma read back from the GPU, if one finished since the last call.
+    pub fn take_luma(&mut self) -> Option<crate::glass::LumaMap> {
+        self.luma.take(&self.device)
     }
 
     /// Make the blur-group textures for the current size (once), and text layers for `n` groups.
@@ -507,8 +558,88 @@ impl Renderer {
         self.groups = None;
         self.targets = Targets::new(&self.pipes, &self.device, &self.frame_ubo, &self.vibrant_ubo, sbos, &self.background, width, height);
         if self.software {
-            self.light_bg = Some(light_background(&self.device, &self.queue, &self.pipes, &self.targets, &self.config));
+            self.redraw_light_background();
         }
+    }
+
+    /// Show a panorama as the background (None: back to the picture). `fade`: cross-dissolve from the one shown
+    /// (FADE_SECS; software drawing switches at once).
+    pub fn set_panorama(&mut self, img: Option<&PanoImage>, fade: bool) {
+        match img {
+            None => {
+                self.pano_cur = None;
+                self.pano_next = None;
+                self.pano_fade = None;
+                self.pano_group = None;
+            }
+            Some(img) => {
+                let tex = pano::CubeTex::upload(&self.device, &self.queue, img);
+                if fade && self.pano_cur.is_some() && !self.software {
+                    self.pano_next = Some(tex);
+                    self.pano_fade = Some(std::time::Instant::now());
+                } else {
+                    self.pano_cur = Some(tex);
+                    self.pano_next = None;
+                    self.pano_fade = None;
+                }
+                self.pano_group = self.make_pano_group();
+            }
+        }
+        if self.software {
+            self.redraw_light_background();
+        }
+    }
+
+    /// The background is changing by itself (a cross-fade): keep drawing frames.
+    pub fn background_fading(&self) -> bool {
+        self.pano_fade.is_some()
+    }
+
+    fn make_pano_group(&self) -> Option<wgpu::BindGroup> {
+        let a = &self.pano_cur.as_ref()?.view;
+        let b = self.pano_next.as_ref().map_or(a, |t| &t.view);
+        Some(self.device.create_bind_group(&wgpu::BindGroupDescriptor {
+            label: Some("panorama"),
+            layout: &self.pipes.pano_layout,
+            entries: &[
+                wgpu::BindGroupEntry { binding: 0, resource: self.pano_ubo.as_entire_binding() },
+                wgpu::BindGroupEntry { binding: 1, resource: wgpu::BindingResource::TextureView(a) },
+                wgpu::BindGroupEntry { binding: 2, resource: wgpu::BindingResource::TextureView(b) },
+                wgpu::BindGroupEntry { binding: 3, resource: wgpu::BindingResource::Sampler(&self.pipes.trilinear) },
+            ],
+        }))
+    }
+
+    /// This frame's camera and cross-fade into the panorama's uniforms; a finished fade makes the new one current.
+    fn pano_frame(&mut self, yaw: f32, snow: Snow) {
+        let mut blend = 0.0;
+        if let Some(t0) = self.pano_fade {
+            let t = t0.elapsed().as_secs_f32() / FADE_SECS;
+            if t >= 1.0 {
+                self.pano_cur = self.pano_next.take();
+                self.pano_fade = None;
+                self.pano_group = self.make_pano_group();
+            } else {
+                blend = pano::fade_curve(t);
+            }
+        }
+        if self.pano_group.is_some() {
+            let aspect = self.config.width as f32 / self.config.height.max(1) as f32;
+            let ubo = pano::PanoUbo::new(yaw, aspect, blend, snow, self.config.height as f32, self.scale);
+            self.queue.write_buffer(&self.pano_ubo, 0, bytemuck::bytes_of(&ubo));
+        }
+    }
+
+    /// Software drawing's window-sized background, again (size or panorama changed): the panorama at the camera's
+    /// last turn, or the picture.
+    fn redraw_light_background(&mut self) {
+        if self.pano_group.is_some() {
+            let aspect = self.config.width as f32 / self.config.height.max(1) as f32;
+            let ubo = pano::PanoUbo::new(self.pano_yaw, aspect, 0.0, Snow::default(), self.config.height as f32, self.scale);
+            self.queue.write_buffer(&self.pano_ubo, 0, bytemuck::bytes_of(&ubo));
+        }
+        let pano = self.pano_group.as_ref();
+        self.light_bg = Some(light_background(&self.device, &self.queue, &self.pipes, &self.targets, &self.config, pano));
     }
 
     /// Which adapter draws the window (for the log).
@@ -626,6 +757,11 @@ impl Renderer {
     }
 
     /// Upload the picture slots that changed.
+    /// A scene that is not drawn (a recording's skipped frame) still hands its pictures to the GPU: they are made once.
+    pub fn sync_pictures(&mut self, scene: &Scene) {
+        self.sync_images(&scene.image_uploads);
+    }
+
     fn sync_images(&mut self, uploads: &[crate::ui::images::Upload]) {
         for (x, y, side, rgba) in uploads {
             self.queue.write_texture(
@@ -707,8 +843,9 @@ impl Renderer {
             self.group_texts[i].prepare(f, &self.device, &self.queue, size, self.scale, &g.2)?;
         }
 
-        let p = &self.pipes;
         let mut enc = self.device.create_command_encoder(&wgpu::CommandEncoderDescriptor { label: Some("frame (software)") });
+        let skin = self.skin_pass(&mut enc, scene, self.config.format);
+        let p = &self.pipes;
         let copied = match (&self.light_bg, self.copy_bg) {
             (Some(bg), true) => {
                 enc.copy_texture_to_texture(bg.as_image_copy(), target_tex.as_image_copy(), wgpu::Extent3d { width: w, height: h, depth_or_array_layers: 1 });
@@ -719,13 +856,24 @@ impl Renderer {
         {
             let mut pass = if copied { begin_load(&mut enc, target, "software") } else { begin(&mut enc, target, "software", None) };
             if !copied {
-                pass.set_pipeline(&p.cover_pipe_surface);
-                pass.set_bind_group(0, &self.targets.cover_group, &[]);
+                match &self.pano_group {
+                    Some(g) => {
+                        pass.set_pipeline(&p.pano_pipe_surface);
+                        pass.set_bind_group(0, g, &[]);
+                    }
+                    None => {
+                        pass.set_pipeline(&p.cover_pipe_surface);
+                        pass.set_bind_group(0, &self.targets.cover_group, &[]);
+                    }
+                }
                 pass.draw(0..3, 0..1);
             }
             let (rect, sprite) = (&p.rect_pipe_surface, &p.sprite_pipe_surface);
             draw_range(&mut pass, rect, &self.rect_group, &rr[0]);
             draw_range(&mut pass, sprite, &self.sprite_group, &sr[0]);
+            if let (true, Some(sk)) = (skin, &self.skin3d) {
+                sk.composite(&mut pass, self.config.format);
+            }
             self.content_text.render(&mut pass)?;
             draw_range(&mut pass, rect, &self.rect_group, &rr[1]);
             draw_range(&mut pass, rect, &self.rect_group, &rr[2]);
@@ -756,16 +904,77 @@ impl Renderer {
 
     fn draw(&mut self, scene: &Scene, atlas: &IconAtlas, target: &wgpu::TextureView, target_tex: &wgpu::Texture) -> Result<()> {
         if self.software {
-            return self.draw_light(scene, atlas, target, target_tex);
+            return match scene.modal {
+                Some(_) => self.draw_light(&scene.flattened(), atlas, target, target_tex),
+                None => self.draw_light(scene, atlas, target, target_tex),
+            };
         }
+        // a modal layer: the page first, finished, into its own texture; then the modal layer over it, its glass
+        // refracting the page as drawn (iOS: the alert / menu / sheet over the dimmed app)
+        let Some(modal) = scene.modal.as_deref() else {
+            self.page_idle = self.page_idle.saturating_add(1);
+            if self.page_idle > 90 {
+                self.page = None;
+            }
+            return self.draw_full(scene, atlas, target, None);
+        };
+        self.page_idle = 0;
+        self.ensure_page();
+        let page = self.page.take().context("page target")?;
+        let done = self.draw_full(scene, atlas, &page.view, None).and_then(|()| self.draw_full(modal, atlas, target, Some(&page.group)));
+        self.page = Some(page);
+        done
+    }
+
+    /// The account page's 3D skin for this scene, drawn into its own texture when it changed (made the first time it
+    /// is shown); whether its picture goes onto the page (in `format`).
+    fn skin_pass(&mut self, enc: &mut wgpu::CommandEncoder, scene: &Scene, format: wgpu::TextureFormat) -> bool {
+        if scene.skin.is_none() && self.skin3d.is_none() {
+            return false;
+        }
+        let device = &self.device;
+        let sk = self.skin3d.get_or_insert_with(|| skin3d::Skin3d::new(device));
+        sk.prepare(&self.device, &self.queue, enc, scene.skin.as_ref(), self.scale, [self.config.width, self.config.height], format)
+    }
+
+    /// The page texture at the window's size.
+    fn ensure_page(&mut self) {
+        let size = (self.config.width, self.config.height);
+        if self.page.as_ref().is_some_and(|pg| pg.size == size) {
+            return;
+        }
+        let texture = self.device.create_texture(&wgpu::TextureDescriptor {
+            label: Some("page under a modal layer"),
+            size: wgpu::Extent3d { width: size.0, height: size.1, depth_or_array_layers: 1 },
+            mip_level_count: 1,
+            sample_count: 1,
+            dimension: wgpu::TextureDimension::D2,
+            format: self.config.format,
+            usage: wgpu::TextureUsages::RENDER_ATTACHMENT | wgpu::TextureUsages::TEXTURE_BINDING,
+            view_formats: &[],
+        });
+        let view = texture.create_view(&wgpu::TextureViewDescriptor::default());
+        let ubo = uniform(&self.device, &XformUbo { xform: [1.0, 1.0, 0.0, 0.0] });
+        let group = full_group(&self.device, &self.pipes.full_layout, &ubo, &view, &self.pipes.linear);
+        self.page = Some(PageTarget { size, _texture: texture, view, _ubo: ubo, group });
+    }
+
+    /// The full drawing path. `backdrop`: draw over this (a finished page) instead of the background image.
+    fn draw_full(&mut self, scene: &Scene, atlas: &IconAtlas, target: &wgpu::TextureView, backdrop: Option<&wgpu::BindGroup>) -> Result<()> {
         let (w, h) = (self.config.width as f32, self.config.height as f32);
         self.sync_atlas(atlas);
         self.sync_images(&scene.image_uploads);
+        if backdrop.is_none() {
+            self.pano_frame(scene.bg_yaw, scene.bg_snow);
+        }
         self.queue.write_buffer(&self.frame_ubo, 0, bytemuck::bytes_of(&FrameUbo { screen: [w, h, self.scale, scene.time] }));
         self.queue.write_buffer(&self.vibrant_ubo, 0, bytemuck::bytes_of(&scene.vibrant));
         let n = scene.glass.len().min(MAX_GLASS);
         if n > 0 {
-            self.queue.write_buffer(&self.glass_sbo, 0, bytemuck::cast_slice(&scene.glass[..n]));
+            // glass groups (iOS glass containers) merge in glass.wgsl: give each member its group's record
+            let mut glass = scene.glass[..n].to_vec();
+            crate::glass::resolve_groups(&mut glass);
+            self.queue.write_buffer(&self.glass_sbo, 0, bytemuck::cast_slice(&glass));
         }
         let np = scene.pills.len().min(MAX_PILLS);
         if np > 0 {
@@ -830,17 +1039,34 @@ impl Renderer {
             self.group_texts[i].prepare(f, &self.device, &self.queue, size, self.scale, &g.texts)?;
         }
 
+        let mut enc = self.device.create_command_encoder(&wgpu::CommandEncoderDescriptor { label: Some("frame") });
+        // 0) the account page's 3D skin into its own texture (when it changed)
+        let skin = self.skin_pass(&mut enc, scene, FMT);
         let t = &self.targets;
         let p = &self.pipes;
-        let mut enc = self.device.create_command_encoder(&wgpu::CommandEncoderDescriptor { label: Some("frame") });
         // 1) background + page content → back, blurred mips
         {
             let mut pass = begin(&mut enc, &t.back.mips[0], "content", None);
-            pass.set_pipeline(&p.cover_pipe);
-            pass.set_bind_group(0, &t.cover_group, &[]);
+            match (backdrop, &self.pano_group) {
+                (Some(g), _) => {
+                    pass.set_pipeline(&p.cover_pipe);
+                    pass.set_bind_group(0, g, &[]);
+                }
+                (None, Some(g)) => {
+                    pass.set_pipeline(&p.pano_pipe);
+                    pass.set_bind_group(0, g, &[]);
+                }
+                (None, None) => {
+                    pass.set_pipeline(&p.cover_pipe);
+                    pass.set_bind_group(0, &t.cover_group, &[]);
+                }
+            }
             pass.draw(0..3, 0..1);
             draw_range(&mut pass, &p.rect_pipe, &self.rect_group, &rect_ranges[0]);
             draw_range(&mut pass, &p.sprite_pipe, &self.sprite_group, &sprite_ranges[0]);
+            if let (true, Some(sk)) = (skin, &self.skin3d) {
+                sk.composite(&mut pass, FMT);
+            }
             self.content_text.render(&mut pass)?;
         }
         t.back.build_mips(&mut enc, p);
@@ -876,6 +1102,11 @@ impl Renderer {
         // the glass over a scroll edge sees the edge as it now is (blurred), as iOS's bars sit over their pocket
         if !frost.is_empty() {
             t.back.build_mips(&mut enc, p);
+        }
+        // the page as the glass sees it, at a coarse level, for the CPU's luma-following glass (iOS samples its backdrop's
+        // luma the same way: the look and face of each glass, and the content on it, follow it)
+        if backdrop.is_none() {
+            self.luma.encode(&self.device, &mut enc, &t.back._texture);
         }
         // 2) layer1 = back + glass, then its mips
         {
@@ -956,6 +1187,9 @@ impl Renderer {
             }
         }
         self.queue.submit([enc.finish()]);
+        if backdrop.is_none() {
+            self.luma.after_submit();
+        }
         self.content_text.trim();
         self.top_text.trim();
         self.text.trim();
@@ -1020,6 +1254,20 @@ impl Pipes {
             label: Some("rects"),
             entries: &[uniform_entry(0, wgpu::ShaderStages::VERTEX_FRAGMENT), storage(1)],
         });
+        let cube = |binding| wgpu::BindGroupLayoutEntry {
+            binding,
+            visibility: wgpu::ShaderStages::FRAGMENT,
+            ty: wgpu::BindingType::Texture {
+                sample_type: wgpu::TextureSampleType::Float { filterable: true },
+                view_dimension: wgpu::TextureViewDimension::Cube,
+                multisampled: false,
+            },
+            count: None,
+        };
+        let pano_layout = device.create_bind_group_layout(&wgpu::BindGroupLayoutDescriptor {
+            label: Some("panorama"),
+            entries: &[uniform_entry(0, wgpu::ShaderStages::FRAGMENT), cube(1), cube(2), sampler_entry(3)],
+        });
         let module = |label: &'static str, src: &'static str| {
             device.create_shader_module(wgpu::ShaderModuleDescriptor { label: Some(label), source: wgpu::ShaderSource::Wgsl(src.into()) })
         };
@@ -1028,6 +1276,7 @@ impl Pipes {
         let overlay_src = module("overlay.wgsl", include_str!("overlay.wgsl"));
         let vibrant_src = module("vibrant.wgsl", include_str!("vibrant.wgsl"));
         let rect_src = module("rect.wgsl", include_str!("rect.wgsl"));
+        let pano_src = module("pano.wgsl", include_str!("pano.wgsl"));
         let sprite_src = module("sprite.wgsl", include_str!("sprite.wgsl"));
         let layout = |l: &wgpu::BindGroupLayout| {
             device.create_pipeline_layout(&wgpu::PipelineLayoutDescriptor { label: None, bind_group_layouts: &[Some(l)], ..Default::default() })
@@ -1037,10 +1286,13 @@ impl Pipes {
         let sprite_pl = layout(&sprite_layout);
         let vibrant_pl = layout(&vibrant_layout);
         let rect_pl = layout(&rect_layout);
+        let pano_pl = layout(&pano_layout);
         let premul = Some(wgpu::BlendState::PREMULTIPLIED_ALPHA_BLENDING);
         let strip = wgpu::PrimitiveTopology::TriangleStrip;
         let list = wgpu::PrimitiveTopology::TriangleList;
         Pipes {
+            pano_pipe: pipeline(device, &pano_pl, &pano_src, "vs_pano", "fs_pano", FMT, None, list),
+            pano_pipe_surface: pipeline(device, &pano_pl, &pano_src, "vs_pano", "fs_pano", surface_format, None, list),
             cover_pipe: pipeline(device, &full_pl, &shaders, "vs_full", "fs_cover", FMT, None, list),
             cover_pipe_surface: pipeline(device, &full_pl, &shaders, "vs_full", "fs_cover", surface_format, None, list),
             down_pipe: pipeline(device, &full_pl, &shaders, "vs_full", "fs_down", FMT, None, list),
@@ -1073,6 +1325,7 @@ impl Pipes {
             sprite_layout,
             vibrant_layout,
             rect_layout,
+            pano_layout,
         }
     }
 }
@@ -1240,7 +1493,14 @@ fn full_group(device: &wgpu::Device, layout: &wgpu::BindGroupLayout, ubo: &wgpu:
 
 /// Software drawing's background: the picture scaled to cover the window, in the window's format, drawn once (one
 /// pass over the window; then each frame only copies it).
-fn light_background(device: &wgpu::Device, queue: &wgpu::Queue, p: &Pipes, t: &Targets, config: &wgpu::SurfaceConfiguration) -> wgpu::Texture {
+fn light_background(
+    device: &wgpu::Device,
+    queue: &wgpu::Queue,
+    p: &Pipes,
+    t: &Targets,
+    config: &wgpu::SurfaceConfiguration,
+    pano: Option<&wgpu::BindGroup>,
+) -> wgpu::Texture {
     let tex = device.create_texture(&wgpu::TextureDescriptor {
         label: Some("background, window-sized"),
         size: wgpu::Extent3d { width: config.width, height: config.height, depth_or_array_layers: 1 },
@@ -1255,8 +1515,16 @@ fn light_background(device: &wgpu::Device, queue: &wgpu::Queue, p: &Pipes, t: &T
     let mut enc = device.create_command_encoder(&wgpu::CommandEncoderDescriptor { label: Some("background, window-sized") });
     {
         let mut pass = begin(&mut enc, &view, "background, window-sized", None);
-        pass.set_pipeline(&p.cover_pipe_surface);
-        pass.set_bind_group(0, &t.cover_group, &[]);
+        match pano {
+            Some(g) => {
+                pass.set_pipeline(&p.pano_pipe_surface);
+                pass.set_bind_group(0, g, &[]);
+            }
+            None => {
+                pass.set_pipeline(&p.cover_pipe_surface);
+                pass.set_bind_group(0, &t.cover_group, &[]);
+            }
+        }
         pass.draw(0..3, 0..1);
     }
     queue.submit([enc.finish()]);

@@ -1,7 +1,9 @@
 //! S1mp1e launcher (Rust + wgpu).
 //!
 //! Environment switches for checking it without screen capture:
-//! - `S1MP1E_SHOT=<file.png>` (+ `S1MP1E_PAGE=0..3`): settle the UI, save the launcher's own frame as PNG, exit.
+//! - `S1MP1E_SHOT=<file.png>` (+ `S1MP1E_PAGE=0..5`): settle the UI, save the launcher's own frame as PNG, exit.
+//!   `S1MP1E_SHOT_CORE=<seconds>`: run the real core instead of the sample snapshot and shoot after that long (real
+//!   worlds, mods, LAN), for pages that show the player's own data.
 //! - `S1MP1E_FAKE=1`: run the UI on a built-in sample snapshot instead of the core (UI work and screenshots).
 //! - `S1MP1E_EXIT_AFTER=<seconds>`: exit by itself (memory measurement runs).
 //! - `S1MP1E_BG=<image>`: background image (default: assets/background.jpg next to the executable or the crate).
@@ -18,6 +20,7 @@ mod motion;
 mod platform;
 mod render;
 mod scene;
+mod skin3d;
 mod tabbar;
 mod ui;
 
@@ -31,12 +34,20 @@ use winit::event::{ElementState, MouseButton, MouseScrollDelta, WindowEvent};
 use winit::event_loop::{ActiveEventLoop, ControlFlow, EventLoop, EventLoopProxy};
 use winit::window::{CursorIcon, ResizeDirection, Window, WindowId};
 
-#[derive(Debug, Clone, Copy)]
 enum UserEvent {
     Core,
     /// the renderer thread is done (what it made waits in App::made)
     Renderer,
+    /// a background panorama decoded (what it shows, whether to cross-fade into it)
+    Backdrop(Box<anyhow::Result<render::PanoImage>>, (ui::backdrop::Scene, Option<ui::backdrop::Time>), bool),
 }
+
+/// The background panorama's faces are at most this big (px; the lake's are 2048).
+const PANO_MAX: u32 = 2048;
+/// The panorama turning alone (nothing else moving) is drawn this often (s): 60 a second, 30 when the window is not
+/// the active one.
+const BG_FRAME: f32 = 1.0 / 60.0;
+const BG_FRAME_INACTIVE: f32 = 1.0 / 30.0;
 
 /// What the renderer thread hands back: the renderer (or why there is none) and lines for the log.
 type Made = (Result<render::Renderer>, Vec<String>);
@@ -92,7 +103,7 @@ impl Script {
             _ => return None,
         };
         let every = dev::var("S1MP1E_EVERY").and_then(|s| s.parse().ok()).unwrap_or(6);
-        let csv = String::from("t,lens_x,w,h,sx,sy,tx,p,sel_op,btn,big_glow,glow_x,glow_op,glow_s\n");
+        let csv = String::from("t,lens_x,w,h,sx,sy,tx,p,sel_op,btn,big_glow,glow_x,glow_op,glow_s,psx,psy,pdx,pdy\n");
         Some((Script { events: ev, next: 0, frame: 0, end, every, dir, csv }, selected))
     }
 }
@@ -126,6 +137,8 @@ struct App {
     title_press: Option<(Instant, [f32; 2])>,
     /// the window edge under the pointer (its resize cursor is showing)
     edge: Option<ResizeDirection>,
+    /// the cursor showing (a hand over the 3D skin, a closed one while it is dragged)
+    cursor: CursorIcon,
     /// since when no frame could be shown in the window (the GPU timing out every time): after UNSHOWN_LIMIT the
     /// software renderer takes over
     unshown_since: Option<Instant>,
@@ -140,6 +153,8 @@ struct App {
     made: Arc<std::sync::Mutex<Option<Made>>>,
     /// the files that remember a GPU that took the launcher down (None in test runs)
     gpu_marks: Option<GpuMarks>,
+    /// the next frame of the turning panorama is due then (nothing else moving)
+    bg_due: Option<Instant>,
 }
 
 /// How long the renderer may take to be made (s): longer, and the GPU's driver is taken as hung.
@@ -168,7 +183,9 @@ impl GpuMarks {
             return (true, Some("上次啟動在準備顯示卡時中斷，這次改用 Windows 軟體繪圖".into()));
         }
         match std::fs::read_to_string(&self.software) {
-            Ok(v) if v.trim() == env!("CARGO_PKG_VERSION") => (true, Some("這台電腦的顯示卡之前無法繪圖，使用 Windows 軟體繪圖（下一個版本會再試顯示卡）".into())),
+            Ok(v) if v.trim() == env!("CARGO_PKG_VERSION") => {
+                (true, Some("這台電腦的顯示卡之前無法繪圖，使用 Windows 軟體繪圖（下一個版本會再試顯示卡）".into()))
+            }
             _ => (false, None),
         }
     }
@@ -313,8 +330,12 @@ impl App {
         };
         let (slot, proxy) = (self.made.clone(), self.proxy.clone());
         self.making_since = Some(Instant::now());
+        // the background panorama is decoded beside it: the first frame already shows it
+        let what = self.ui.backdrop_shown;
+        let game_dir = self.ui.snap.settings.game_dir.clone();
         let spawned = std::thread::Builder::new().name("renderer".into()).spawn(move || {
             let mut notes = Vec::new();
+            let pano = std::thread::Builder::new().name("backdrop".into()).spawn(move || ui::backdrop::decode(what, game_dir.as_deref(), PANO_MAX)).ok();
             let gpu = if software { None } else { Some(pollster::block_on(render::Renderer::new(target.clone(), &bg, false))) };
             let made = match gpu {
                 Some(Ok(r)) => Ok(r),
@@ -329,6 +350,17 @@ impl App {
                     })
                 }
             };
+            let made = made.map(|mut r| {
+                match pano.map(|h| h.join()) {
+                    Some(Ok(Ok(img))) => {
+                        r.set_panorama(Some(&img), false);
+                        notes.push(format!("背景全景：每面 {} px，{:.0} MB", img.size, img.bytes() as f64 / 1048576.0));
+                    }
+                    Some(Ok(Err(e))) => notes.push(format!("背景全景載入失敗，改用圖片：{e:#}")),
+                    _ => notes.push("背景全景載入失敗，改用圖片".into()),
+                }
+                r
+            });
             if let Ok(mut s) = slot.lock() {
                 *s = Some((made, notes));
             }
@@ -360,6 +392,8 @@ impl App {
                 }
                 self.ui.scale = r.scale();
                 self.ui.size = [r.size()[0] as f32 / r.scale(), r.size()[1] as f32 / r.scale()];
+                // software drawing draws its background once per size: the panorama stands still there
+                self.ui.bg_still = r.software();
                 self.renderer = Some(r);
                 self.flush_notes();
                 window.request_redraw();
@@ -455,10 +489,26 @@ impl App {
         let (gx, gop, gs) = st.glow.as_ref().map_or((0.0, 0.0, 1.0), |g| (g.centre[0], g.opacity, g.scale));
         let i = st.ios;
         sc.csv.push_str(&format!(
-            "{t:.4},{:.3},{:.3},{:.3},{:.5},{:.5},{:.3},{:.4},{:.4},{:.5},{:.4},{gx:.2},{gop:.4},{gs:.4}\n",
-            i[0], i[1], i[2], i[3], i[4], i[5], i[6], st.selection_opacity, st.button_scale, st.big_glow
+            "{t:.4},{:.3},{:.3},{:.3},{:.5},{:.5},{:.3},{:.4},{:.4},{:.5},{:.4},{gx:.2},{gop:.4},{gs:.4},{:.5},{:.5},{:.3},{:.3}\n",
+            i[0],
+            i[1],
+            i[2],
+            i[3],
+            i[4],
+            i[5],
+            i[6],
+            st.selection_opacity,
+            st.button_scale,
+            st.big_glow,
+            st.platter_scale[0],
+            st.platter_scale[1],
+            st.platter_drift[0],
+            st.platter_drift[1]
         ));
         if sc.frame.is_multiple_of(sc.every) {
+            if let Some(m) = r.take_luma() {
+                self.ui.luma = Some(m);
+            }
             let scene = self.ui.frame(&mut r.fonts, &mut self.atlas);
             let s = r.scale();
             let o = ui::bar::origin(self.ui.size[0], self.ui.size[1]);
@@ -522,7 +572,7 @@ impl ApplicationHandler<UserEvent> for App {
         }
         let Some(bg) = self.background.take() else { return self.fail(el, anyhow::anyhow!("背景圖片沒有載入")) };
         self.start_renderer(el, &window, bg);
-        if self.core.is_none() && !dev::on("S1MP1E_FAKE") && self.script.is_none() && self.shot.is_none() && self.seq.is_none() {
+        if self.core.is_none() && !dev::on("S1MP1E_FAKE") && self.script.is_none() && (self.shot.is_none() || shot_core().is_some()) && self.seq.is_none() {
             let proxy = self.proxy.clone();
             match core::Core::start(move || {
                 let _ = proxy.send_event(UserEvent::Core);
@@ -548,13 +598,40 @@ impl ApplicationHandler<UserEvent> for App {
                 }
                 el.set_control_flow(ControlFlow::WaitUntil(t0 + limit));
             }
-            _ => el.set_control_flow(ControlFlow::Wait),
+            _ => match self.bg_due {
+                Some(due) => el.set_control_flow(ControlFlow::WaitUntil(due)),
+                None => el.set_control_flow(ControlFlow::Wait),
+            },
+        }
+    }
+
+    /// The turning panorama's next frame is due: draw it.
+    fn new_events(&mut self, _el: &ActiveEventLoop, cause: winit::event::StartCause) {
+        if let winit::event::StartCause::ResumeTimeReached { .. } = cause {
+            if self.bg_due.is_some_and(|d| Instant::now() >= d) {
+                self.bg_due = None;
+                if let Some(w) = &self.window {
+                    w.request_redraw();
+                }
+            }
         }
     }
 
     fn user_event(&mut self, el: &ActiveEventLoop, event: UserEvent) {
-        if let UserEvent::Renderer = event {
-            self.take_renderer(el);
+        match event {
+            UserEvent::Renderer => self.take_renderer(el),
+            UserEvent::Backdrop(img, what, fade) => {
+                // only what is still wanted (a quicker later choice wins)
+                if what == self.ui.backdrop_shown {
+                    match (*img, self.renderer.as_mut()) {
+                        (Ok(img), Some(r)) => r.set_panorama(Some(&img), fade),
+                        (Err(e), _) => self.notes.push(format!("背景全景載入失敗：{e:#}")),
+                        _ => {}
+                    }
+                    self.flush_notes();
+                }
+            }
+            UserEvent::Core => {}
         }
         if let Some(core) = &self.core {
             let events = core.poll();
@@ -569,7 +646,9 @@ impl ApplicationHandler<UserEvent> for App {
 
     fn window_event(&mut self, el: &ActiveEventLoop, _id: WindowId, event: WindowEvent) {
         let Some(window) = self.window.clone() else { return };
-        let scripted = self.script.is_some();
+        // scripted runs (S1MP1E_SCRIPT, S1MP1E_SEQ) ignore the real mouse and keyboard: a cursor resting over the window
+        // would hover a control in every recorded frame
+        let scripted = self.script.is_some() || self.seq.is_some();
         match event {
             WindowEvent::CloseRequested => el.exit(),
             WindowEvent::Resized(size) => {
@@ -585,6 +664,13 @@ impl ApplicationHandler<UserEvent> for App {
             // the title bar's buttons go grey while another window is active
             WindowEvent::Focused(active) => {
                 self.ui.window_active = active;
+                // the game's title screen may have changed the background meanwhile
+                if active && self.shot.is_none() && self.script.is_none() && self.seq.is_none() {
+                    let sel = ui::backdrop::load(self.ui.snap.settings.game_dir.as_deref());
+                    if sel != self.ui.backdrop {
+                        self.ui.set_backdrop(sel, false);
+                    }
+                }
                 window.request_redraw();
             }
             WindowEvent::ThemeChanged(theme) => {
@@ -599,19 +685,15 @@ impl ApplicationHandler<UserEvent> for App {
             WindowEvent::CursorMoved { position, .. } if !scripted => {
                 let pt = self.to_pt(position.x, position.y);
                 // the resize cursor at the window's edges
-                let edge = self.resize_edge(&window, pt);
-                if edge != self.edge {
-                    self.edge = edge;
-                    window.set_cursor(edge.map_or(CursorIcon::Default, resize_cursor));
-                }
+                self.edge = self.resize_edge(&window, pt);
                 self.ui.pointer_move(pt);
+                self.sync_cursor(&window);
                 window.request_redraw();
             }
             WindowEvent::CursorLeft { .. } if !scripted => {
-                if self.edge.take().is_some() {
-                    window.set_cursor(CursorIcon::Default);
-                }
+                self.edge = None;
                 self.ui.pointer_move([-100.0, -100.0]);
+                self.sync_cursor(&window);
                 window.request_redraw();
             }
             WindowEvent::MouseInput { state, button: MouseButton::Left, .. } if !scripted => {
@@ -627,6 +709,7 @@ impl ApplicationHandler<UserEvent> for App {
                     },
                     ElementState::Released => self.ui.pointer_up(pt),
                 }
+                self.sync_cursor(&window);
                 self.flush(el, &window);
                 window.request_redraw();
             }
@@ -743,11 +826,36 @@ impl ApplicationHandler<UserEvent> for App {
                             }
                         }
                     }
+                    // S1MP1E_SWEEP=<from>:<to>: the cursor draws a figure 8 over the window between those frames (it turns
+                    // the global light); every frame's light goes to light.csv in the shot folder
+                    let sweep = dev::var("S1MP1E_SWEEP").and_then(|v| {
+                        let (a, b) = v.split_once(':')?;
+                        Some((a.trim().parse::<u32>().ok()?, b.trim().parse::<u32>().ok()?))
+                    });
+                    if let Some((a, b)) = sweep {
+                        if n >= a && n <= b {
+                            let ph = (n - a) as f32 / 120.0;
+                            let [w, h] = self.ui.size;
+                            self.ui.pointer_move([w * (0.5 + 0.35 * (ph * 2.6).sin()), h * (0.5 + 0.25 * (ph * 1.7).sin())]);
+                        }
+                    }
                     if n == 120 {
                         self.ui.close_menu();
                         self.ui.close_sheet();
                     }
                     self.ui.advance(DT);
+                    if sweep.is_some() {
+                        let g = glass::global_light::current();
+                        let (st, motion, on, inten) = self.ui.global_light.debug();
+                        let line = format!("{n},{:.2},{:.3},{:.4},{st},{motion:.3},{on},{inten:.3}\n", g.angle.to_degrees(), g.opacity, g.cos_spread);
+                        let _ = std::fs::create_dir_all(&dir);
+                        if let Ok(mut f) = std::fs::OpenOptions::new().create(true).append(true).open(dir.join("light.csv")) {
+                            let _ = std::io::Write::write_all(&mut f, line.as_bytes());
+                        }
+                    }
+                    if let Some(m) = r.take_luma() {
+                        self.ui.luma = Some(m);
+                    }
                     let scene = self.ui.frame(&mut r.fonts, &mut self.atlas);
                     let every = dev::var("S1MP1E_EVERY").and_then(|s| s.parse().ok()).unwrap_or(3u32);
                     // S1MP1E_CROP=x,y,w,h (px) and S1MP1E_FROM / S1MP1E_TO (frames): only that part, only those frames
@@ -762,6 +870,9 @@ impl ApplicationHandler<UserEvent> for App {
                         if let Err(e) = r.screenshot(&scene, &self.atlas, &dir.join(format!("s{n:04}.png")), crop) {
                             return self.fail(el, e);
                         }
+                    } else {
+                        // not drawn: its pictures still go to the GPU (they are made once, and would be missing after)
+                        r.sync_pictures(&scene);
                     }
                     self.seq = Some((dir, n + 1));
                     if t >= 1.8 {
@@ -787,6 +898,9 @@ impl ApplicationHandler<UserEvent> for App {
                     self.ui.advance(dt);
                 }
                 let Some(r) = self.renderer.as_mut() else { return };
+                if let Some(m) = r.take_luma() {
+                    self.ui.luma = Some(m);
+                }
                 let scene = self.ui.frame(&mut r.fonts, &mut self.atlas);
                 self.frames += 1;
                 if self.frames == 1 && self.shot.is_some() {
@@ -795,7 +909,7 @@ impl ApplicationHandler<UserEvent> for App {
                     }
                 }
                 if let Some(path) = self.shot.clone() {
-                    if self.frames >= 4 {
+                    if self.frames >= 4 && shot_core().is_none_or(|wait| self.started.elapsed() >= wait) {
                         if let Err(e) = r.screenshot(&scene, &self.atlas, &path, None) {
                             return self.fail(el, e);
                         }
@@ -834,8 +948,17 @@ impl ApplicationHandler<UserEvent> for App {
                     self.last = None;
                     return;
                 }
+                // a background the picker (or the clock, or the game) asked for: decoded off this thread
+                if let Some((what, fade)) = self.ui.backdrop_want.take() {
+                    let (proxy, game_dir) = (self.proxy.clone(), self.ui.snap.settings.game_dir.clone());
+                    let _ = std::thread::Builder::new().name("backdrop".into()).spawn(move || {
+                        let img = ui::backdrop::decode(what, game_dir.as_deref(), PANO_MAX);
+                        let _ = proxy.send_event(UserEvent::Backdrop(Box::new(img), what, fade));
+                    });
+                }
                 let t = self.started.elapsed().as_secs_f32();
-                let mut again = self.shot.is_some() || self.ui.animating();
+                let fading = self.renderer.as_ref().is_some_and(|r| r.background_fading());
+                let mut again = self.shot.is_some() || self.ui.animating() || fading;
                 if let Some(limit) = self.exit_after {
                     if t >= limit {
                         el.exit();
@@ -844,7 +967,12 @@ impl ApplicationHandler<UserEvent> for App {
                     again = true;
                 }
                 if again {
+                    self.bg_due = None;
                     window.request_redraw();
+                } else if self.ui.bg_spinning() {
+                    // only the panorama turns: its own pace (the dt clamp keeps the turn smooth across the wait)
+                    let step = if self.ui.window_active { BG_FRAME } else { BG_FRAME_INACTIVE };
+                    self.bg_due = Some(now + std::time::Duration::from_secs_f32(step));
                 } else {
                     self.last = None;
                 }
@@ -858,6 +986,21 @@ impl App {
     /// The last CursorMoved position (winit sends one before every click inside the window).
     fn ui_pointer(&self) -> [f32; 2] {
         self.ui.pointer()
+    }
+
+    /// The cursor for what is under the pointer: a window edge's resize arrows, an open hand over the 3D skin (a
+    /// closed one while it turns), else the arrow.
+    fn sync_cursor(&mut self, window: &Window) {
+        let want = match (self.edge, self.ui.skin_cursor()) {
+            (Some(d), _) => resize_cursor(d),
+            (None, Some(true)) => CursorIcon::Grabbing,
+            (None, Some(false)) => CursorIcon::Grab,
+            (None, None) => CursorIcon::Default,
+        };
+        if want != self.cursor {
+            self.cursor = want;
+            window.set_cursor(want);
+        }
     }
 }
 
@@ -1056,10 +1199,15 @@ fn main() {
     }
 }
 
+/// `S1MP1E_SHOT_CORE=<seconds>`: a screenshot of the real core's data, taken that long after the start.
+fn shot_core() -> Option<std::time::Duration> {
+    dev::var("S1MP1E_SHOT_CORE").and_then(|s| s.trim().parse::<f32>().ok()).filter(|s| *s > 0.0).map(std::time::Duration::from_secs_f32)
+}
+
 fn run() -> Result<()> {
     let shot = dev::var("S1MP1E_SHOT").map(PathBuf::from);
     let mut script = None;
-    let mut selected = dev::var("S1MP1E_PAGE").and_then(|s| s.parse().ok()).unwrap_or(0usize).min(4);
+    let mut selected = dev::var("S1MP1E_PAGE").and_then(|s| s.parse().ok()).unwrap_or(0usize).min(5);
     if let (Some(name), Some(dir)) = (dev::var("S1MP1E_SCRIPT"), dev::var("S1MP1E_RECORD")) {
         let dir = PathBuf::from(dir);
         std::fs::create_dir_all(&dir).with_context(|| format!("create {}", dir.display()))?;
@@ -1085,8 +1233,24 @@ fn run() -> Result<()> {
     let event_loop = EventLoop::<UserEvent>::with_user_event().build()?;
     event_loop.set_control_flow(ControlFlow::Wait);
     let mut ui = ui::Ui::new(selected);
-    if dev::on("S1MP1E_FAKE") || shot.is_some() || script.is_some() || seq {
+    // the 原版 scene needs an installed game's panorama (looked for on a thread); the game's title screen finds the
+    // lake's pictures in .minecraft\s1mp1e-mods\panorama (written once, then only when they change)
+    ui::backdrop::probe_vanilla(None);
+    if shot.is_none() && script.is_none() && !dev::on("S1MP1E_FAKE") && !seq {
+        let _ = std::thread::Builder::new().name("backdrop export".into()).spawn(|| {
+            let _ = ui::backdrop::export_for_game(None);
+        });
+    }
+    if dev::on("S1MP1E_FAKE") || (shot.is_some() && shot_core().is_none()) || script.is_some() || seq {
         ui.snap = fake_snapshot();
+        // S1MP1E_SKIN=<png> (+ S1MP1E_SKIN_SLIM=1): the sample Microsoft account's skin, S1MP1E_SKIN2 the offline one's
+        // (there is no core to fetch them); their faces come from them as from the core's
+        for (var, id) in [("S1MP1E_SKIN", "a"), ("S1MP1E_SKIN2", "offline:Alex")] {
+            if let Some(b) = dev::var(var).and_then(|p| std::fs::read(p).ok()) {
+                let slim = id == "a" && dev::on("S1MP1E_SKIN_SLIM");
+                ui.on_core(vec![core::Event::Skin { id: id.into(), png: Arc::new(b), slim }]);
+            }
+        }
         // test hooks for the appearance
         if dev::on("S1MP1E_LIGHT") {
             ui.snap.settings.appearance = core::Appearance::Light;
@@ -1117,6 +1281,7 @@ fn run() -> Result<()> {
         gesture_from: None,
         title_press: None,
         edge: None,
+        cursor: CursorIcon::Default,
         unshown_since: None,
         notes: Vec::new(),
         frame_log: dev::var("S1MP1E_FRAMELOG").map(PathBuf::from),
@@ -1124,6 +1289,7 @@ fn run() -> Result<()> {
         making_since: None,
         made: Arc::default(),
         gpu_marks: None,
+        bg_due: None,
     };
     // a real start remembers a GPU that took it down (test runs leave the player's data alone)
     if !dev::on("S1MP1E_FAKE") && app.shot.is_none() && app.script.is_none() && app.seq.is_none() {

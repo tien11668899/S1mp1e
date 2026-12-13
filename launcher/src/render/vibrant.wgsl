@@ -24,6 +24,10 @@ struct Vibrant {
     bar: vec4<f32>,         // platter centre px, half size pt
     glow: vec4<f32>,        // little glow centre px, sigma pt, peak alpha
     big: vec4<f32>,         // big glow opacity, little glow vibrantColorMatrix a, b
+    // pressed glass capsules / an open menu (ui::flex): 5 vec4 each — clip box A (centre px, half pt), clip box B
+    // (half 0 = none), (radius A, radius B, BigGlow opacity, -), LittleGlow (centre px, sigma pt, peak), its matrix (a, b)
+    flex: array<vec4<f32>, 20>,
+    flex_n: vec4<f32>,
 };
 
 @group(0) @binding(0) var<uniform> vib: Vibrant;
@@ -82,6 +86,12 @@ fn coverage(d: f32) -> f32 {
     return sat(0.5 - d / max(fwidth(d), 1e-4));
 }
 
+// coverage() without screen-space derivatives, for loops (`d` in pt, a pixel is 1/s pt): Direct3D's FXC — the
+// compiler on Windows' software renderer — refuses gradient instructions in a loop it cannot unroll
+fn coverage_px(d: f32, s: f32) -> f32 {
+    return sat(0.5 - d * s);
+}
+
 @fragment
 fn fs_vibrant(in: FOut) -> @location(0) vec4<f32> {
     let s = vib.screen.z;
@@ -135,6 +145,39 @@ fn fs_vibrant(in: FOut) -> @location(0) vec4<f32> {
             let a = vib.glow.w * exp(-r * r / (2.0 * vib.glow.z * vib.glow.z)) * in_bar;
             let luma = dot(out, LUMA);
             let v = vib.big.y * out + vec3<f32>(vib.big.z * luma);
+            out = mix(out, clamp(v, vec3<f32>(0.0), vec3<f32>(1.0)), a);
+        }
+    }
+
+    // the same two glows on pressed glass capsules and menus, each clipped to its own shape (at most 4: the array
+    // holds 20 vec4; a fixed bound and no gradients inside, so FXC can compile it)
+    let nf = min(u32(vib.flex_n.x), 4u);
+    for (var i = 0u; i < 4u; i = i + 1u) {
+        if (i >= nf) {
+            break;
+        }
+        let fa = vib.flex[i * 5u];
+        let fb = vib.flex[i * 5u + 1u];
+        let fr = vib.flex[i * 5u + 2u];
+        let fg = vib.flex[i * 5u + 3u];
+        let fm = vib.flex[i * 5u + 4u];
+        var cov = coverage_px(rounded_box((px - fa.xy) / s, fa.zw, fr.x), s);
+        if (fb.z > 0.0) {
+            cov = max(cov, coverage_px(rounded_box((px - fb.xy) / s, fb.zw, fr.y), s));
+        }
+        if (cov <= 0.0) {
+            continue;
+        }
+        if (fr.z > 0.0) {
+            let luma = dot(out, LUMA);
+            let v = 1.2 * out + vec3<f32>(-0.2 * luma + 0.05);
+            out = mix(out, clamp(v, vec3<f32>(0.0), vec3<f32>(1.0)), fr.z * cov);
+        }
+        if (fg.w > 0.0) {
+            let r = length(px - fg.xy) / s;
+            let a = fg.w * exp(-r * r / (2.0 * fg.z * fg.z)) * cov;
+            let luma = dot(out, LUMA);
+            let v = fm.x * out + vec3<f32>(fm.y * luma);
             out = mix(out, clamp(v, vec3<f32>(0.0), vec3<f32>(1.0)), a);
         }
     }
