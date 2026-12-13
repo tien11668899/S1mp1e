@@ -1,0 +1,19 @@
+{
+  "s1mp1e.particle.copper_fire_flame": "銅火焰",
+  "s1mp1e.particle.firefly": "螢火蟲",
+  "s1mp1e.particle.geyser": "硫磺湧泉",
+  "s1mp1e.particle.geyser_base": "硫磺湧泉底部",
+  "s1mp1e.particle.geyser_plume": "硫磺湧泉噴柱",
+  "s1mp1e.particle.geyser_poof": "硫磺湧泉噴氣",
+  "s1mp1e.particle.noxious_gas": "有毒氣體",
+  "s1mp1e.particle.noxious_gas_cloud": "有毒氣體雲",
+  "s1mp1e.particle.orange_poplar_leaves": "橙色楊木樹葉",
+  "s1mp1e.particle.pale_oak_leaves": "蒼白橡木樹葉",
+  "s1mp1e.particle.pause_mob_growth": "暫停生物成長",
+  "s1mp1e.particle.red_poplar_leaves": "紅色楊木樹葉",
+  "s1mp1e.particle.reset_mob_growth": "重設生物成長",
+  "s1mp1e.particle.sulfur_bubbles": "硫磺氣泡",
+  "s1mp1e.particle.sulfur_cube_goo": "硫磺立方怪黏液",
+  "s1mp1e.particle.tinted_leaves": "染色樹葉",
+  "s1mp1e.particle.yellow_poplar_leaves": "黃色楊木樹葉"
+}
