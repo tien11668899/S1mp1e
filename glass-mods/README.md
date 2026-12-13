@@ -30,6 +30,12 @@ tooltips and buttons). No tint, no gameplay hooks.
 | `glass-1.21.11.jar` | 1.21.11 | Fabric (Mojang mappings, source `versions/mc12111`; 1.21.11 only — its GUI, sampler and shader-uniform APIs already follow 26.x) |
 | `glass-26.2.jar`   | 26.2   | Fabric |
 | `glass-26.3.jar`   | 26.3   | Fabric |
+| `glass-26.4.jar`   | 26.4   | Fabric (Mojang mappings, source `versions/mc264`, ported from `mc263`) |
+
+Fonts: the 26.3 and 26.4 jars draw text in **Noto Sans TC** (SIL Open Font License 1.1, its licence ships next to it
+as `assets/s1mp1e/font/OFL.txt`). Apple's PingFang is not shipped: its licence does not allow redistribution. A
+PingFang TC the player installed on their own PC is used instead when present (`dev.s1mp1e.client.gui.TextFont`).
+The glyph buttons use the launcher's own symbols, not SF Symbols.
 
 ## ⚠️ Fabric builds HARD-DEPEND on Fabric API
 
